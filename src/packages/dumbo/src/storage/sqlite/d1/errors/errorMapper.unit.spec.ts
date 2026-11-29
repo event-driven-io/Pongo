@@ -230,6 +230,28 @@ describe('mapD1Error', () => {
       assert.ok(result instanceof TransientDatabaseError);
     });
 
+    for (const message of [
+      'Internal error in D1 DB storage caused object to be reset.',
+      'Internal error while starting up D1 DB storage caused object to be reset.',
+      'Replica disconnected from primary.',
+      "Can't read from request stream because client disconnected.",
+    ]) {
+      it(`maps "${message}" to ConnectionError`, () => {
+        const result = mapD1Error(d1Error(message));
+        assert.ok(result instanceof ConnectionError);
+        assert.ok(result instanceof TransientDatabaseError);
+      });
+    }
+
+    it('does not treat a storage timeout reset as transient', () => {
+      const result = mapD1Error(
+        d1Error(
+          'D1 DB storage operation exceeded timeout which caused object to be reset.',
+        ),
+      );
+      assert.ok(!(result instanceof TransientDatabaseError));
+    });
+
     it('maps D1 DB reset to ConnectionError', () => {
       const result = mapD1Error(
         d1Error('D1 DB reset because its code was updated.'),
@@ -295,17 +317,12 @@ describe('mapD1Error', () => {
       );
     });
 
-    it('maps D1_ERROR + SQLITE_CANTOPEN to ConnectionError', () => {
+    it('maps D1_ERROR + SQLITE_CANTOPEN to InvalidOperationError', () => {
       const result = mapD1Error(
         d1Error('D1_ERROR: SQLITE_CANTOPEN: unable to open database file'),
       );
-      assert.ok(result instanceof ConnectionError);
-      assert.ok(result instanceof TransientDatabaseError);
-      assert.ok(
-        DumboError.isInstanceOf(result, {
-          errorType: ConnectionError.ErrorType,
-        }),
-      );
+      assert.ok(result instanceof InvalidOperationError);
+      assert.ok(!(result instanceof TransientDatabaseError));
     });
 
     it('maps D1_ERROR + SQLITE_NOMEM to InsufficientResourcesError', () => {
@@ -334,12 +351,12 @@ describe('mapD1Error', () => {
       );
     });
 
-    it('maps D1_ERROR + SQLITE_CORRUPT to SystemError', () => {
+    it('maps D1_ERROR + SQLITE_CORRUPT to a DumboError that is not transient', () => {
       const result = mapD1Error(
         d1Error('D1_ERROR: SQLITE_CORRUPT: database disk image is malformed'),
       );
-      assert.ok(result instanceof SystemError);
-      assert.ok(result instanceof TransientDatabaseError);
+      assert.ok(!(result instanceof TransientDatabaseError));
+      assert.strictEqual(result.errorCode, 500);
     });
 
     it('maps D1_ERROR + SQLITE_TOOBIG to DataError', () => {
@@ -447,26 +464,28 @@ describe('mapD1Error', () => {
       assert.ok(result instanceof TransientDatabaseError);
     });
 
-    it('maps D1_ERROR + SQLITE_NOTADB to ConnectionError', () => {
+    it('maps D1_ERROR + SQLITE_NOTADB to InvalidOperationError', () => {
       const result = mapD1Error(
         d1Error('D1_ERROR: SQLITE_NOTADB: file is not a database'),
       );
-      assert.ok(result instanceof ConnectionError);
-      assert.ok(result instanceof TransientDatabaseError);
+      assert.ok(result instanceof InvalidOperationError);
+      assert.ok(!(result instanceof TransientDatabaseError));
     });
 
-    it('maps D1_ERROR + SQLITE_INTERNAL to SystemError', () => {
+    it('maps D1_ERROR + SQLITE_INTERNAL to a DumboError that is not transient', () => {
       const result = mapD1Error(
         d1Error('D1_ERROR: SQLITE_INTERNAL: internal error'),
       );
-      assert.ok(result instanceof SystemError);
+      assert.ok(!(result instanceof TransientDatabaseError));
+      assert.strictEqual(result.errorCode, 500);
     });
 
-    it('maps D1_ERROR + SQLITE_NOLFS to SystemError', () => {
+    it('maps D1_ERROR + SQLITE_NOLFS to a DumboError that is not transient', () => {
       const result = mapD1Error(
         d1Error('D1_ERROR: SQLITE_NOLFS: large file support is disabled'),
       );
-      assert.ok(result instanceof SystemError);
+      assert.ok(!(result instanceof TransientDatabaseError));
+      assert.strictEqual(result.errorCode, 500);
     });
 
     it('maps D1_ERROR + SQLITE_MISUSE to InvalidOperationError', () => {
@@ -526,10 +545,8 @@ describe('mapD1Error', () => {
       assert.ok(result instanceof InvalidOperationError);
     });
 
-    it('maps SQLITE_CORRUPT in bare message to SystemError', () => {
-      const result = mapD1Error(
-        d1Error('SQLITE_CORRUPT: database disk image is malformed'),
-      );
+    it('maps SQLITE_IOERR in bare message to SystemError', () => {
+      const result = mapD1Error(d1Error('SQLITE_IOERR: disk I/O error'));
       assert.ok(result instanceof SystemError);
     });
   });

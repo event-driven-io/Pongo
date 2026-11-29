@@ -40,11 +40,41 @@ const asError = (error: unknown): Error | undefined =>
   error instanceof Error ? error : undefined;
 
 /**
+ * Node.js socket error codes for a connection that failed or dropped and may
+ * succeed on a new attempt. `ENOTFOUND` is not here, as an unknown host
+ * usually means a wrong connection string.
+ */
+const transientSocketErrorCodes = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ECONNABORTED',
+  'ETIMEDOUT',
+  'EPIPE',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+]);
+
+/**
+ * Messages of errors that the `pg` driver and `pg-pool` throw without a code
+ * when a connection fails or drops. "Connection terminated" without
+ * "unexpectedly" is left out, as the driver throws it when the application
+ * closed the connection.
+ */
+const transientPgDriverErrorMessages = new Set([
+  'Connection terminated unexpectedly',
+  'timeout expired',
+  'timeout exceeded when trying to connect',
+  'Client has encountered a connection error and is not queryable',
+]);
+
+/**
  * Maps a PostgreSQL error (from the `pg` driver) to a typed DumboError
  * based on the SQLSTATE code.
  *
  * SQLSTATE reference: https://www.postgresql.org/docs/current/errcodes-appendix.html
- * Transient classification based on Npgsql's PostgresException.IsTransient.
+ * Transient classification based on Npgsql's PostgresException.IsTransient,
+ * which also treats socket and timeout errors as transient.
  *
  * Falls back to a generic DumboError (500) if the error is not a recognized PostgreSQL error.
  */
@@ -52,6 +82,14 @@ export const mapPostgresError = (error: unknown): DumboError => {
   if (DumboError.isInstanceOf<DumboError>(error)) return error;
 
   const code = getPostgresErrorCode(error);
+
+  if (
+    (code !== undefined && transientSocketErrorCodes.has(code)) ||
+    (code === undefined &&
+      transientPgDriverErrorMessages.has(getErrorMessage(error) ?? ''))
+  )
+    return new ConnectionError(getErrorMessage(error), asError(error));
+
   if (!code)
     return new DumboError({
       errorCode: 500,

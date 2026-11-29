@@ -8,7 +8,7 @@ import {
   sqliteAmbientClientConnection,
   type SQLiteDriverType,
 } from '../../core';
-import { mapSqliteError } from '../../core/errors';
+import { mapDurableObjectSQLiteError } from '../errors';
 import {
   cloudflareDurableObjectSQLiteTransactionFactory,
   type CloudflareDurableObjectSQLiteTransaction,
@@ -62,7 +62,7 @@ export const cloudflareDurableObjectSQLiteConnection = (
         options.transactionOptions,
       ),
       serializer: options.serializer,
-      errorMapper: mapSqliteError,
+      errorMapper: mapDurableObjectSQLiteError,
     });
 
   return connection;

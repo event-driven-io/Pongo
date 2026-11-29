@@ -203,6 +203,59 @@ describe('mapPostgresError', () => {
     });
   });
 
+  describe('socket errors', () => {
+    for (const code of [
+      'ECONNREFUSED',
+      'ECONNRESET',
+      'ECONNABORTED',
+      'ETIMEDOUT',
+      'EPIPE',
+      'EAI_AGAIN',
+      'EHOSTUNREACH',
+      'ENETUNREACH',
+    ]) {
+      it(`maps ${code} to ConnectionError`, () => {
+        const result = mapPostgresError(pgError(code, `connect ${code}`));
+        assert.ok(result instanceof ConnectionError);
+        assert.ok(result instanceof TransientDatabaseError);
+      });
+    }
+
+    it('does not treat an unknown host as transient', () => {
+      const result = mapPostgresError(
+        pgError('ENOTFOUND', 'getaddrinfo ENOTFOUND unknown-host'),
+      );
+      assert.ok(!(result instanceof TransientDatabaseError));
+      assert.strictEqual(result.errorCode, 500);
+    });
+  });
+
+  describe('pg driver connection errors', () => {
+    for (const message of [
+      'Connection terminated unexpectedly',
+      'timeout expired',
+      'timeout exceeded when trying to connect',
+      'Client has encountered a connection error and is not queryable',
+    ]) {
+      it(`maps "${message}" to ConnectionError`, () => {
+        const result = mapPostgresError(new Error(message));
+        assert.ok(result instanceof ConnectionError);
+        assert.ok(result instanceof TransientDatabaseError);
+      });
+    }
+
+    it('does not treat a connection closed by the application as transient', () => {
+      for (const message of [
+        'Connection terminated',
+        'Client was closed and is not queryable',
+      ]) {
+        const result = mapPostgresError(new Error(message));
+        assert.ok(!(result instanceof TransientDatabaseError));
+        assert.strictEqual(result.errorCode, 500);
+      }
+    });
+  });
+
   describe('operator intervention (class 57)', () => {
     it('maps 57P01 (admin shutdown) to AdminShutdownError', () => {
       const result = mapPostgresError(pgError('57P01'));

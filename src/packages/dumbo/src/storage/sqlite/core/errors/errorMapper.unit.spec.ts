@@ -2,7 +2,6 @@ import assert from 'assert';
 import { describe, it } from 'vitest';
 import {
   CheckViolationError,
-  ConnectionError,
   DataError,
   DeadlockError,
   DumboError,
@@ -235,8 +234,8 @@ describe('mapSqliteError', () => {
     });
   });
 
-  describe('connection errors', () => {
-    it('maps SQLITE_CANTOPEN to ConnectionError', () => {
+  describe('errors that need a fix before a retry can succeed', () => {
+    it('maps SQLITE_CANTOPEN to InvalidOperationError', () => {
       const result = mapSqliteError(
         sqliteError(
           'SQLITE_CANTOPEN',
@@ -244,16 +243,11 @@ describe('mapSqliteError', () => {
           'SQLITE_CANTOPEN: unable to open database file',
         ),
       );
-      assert.ok(result instanceof ConnectionError);
-      assert.ok(result instanceof TransientDatabaseError);
-      assert.ok(
-        DumboError.isInstanceOf(result, {
-          errorType: ConnectionError.ErrorType,
-        }),
-      );
+      assert.ok(result instanceof InvalidOperationError);
+      assert.ok(!(result instanceof TransientDatabaseError));
     });
 
-    it('maps SQLITE_NOTADB to ConnectionError', () => {
+    it('maps SQLITE_NOTADB to InvalidOperationError', () => {
       const result = mapSqliteError(
         sqliteError(
           'SQLITE_NOTADB',
@@ -261,8 +255,40 @@ describe('mapSqliteError', () => {
           'SQLITE_NOTADB: file is not a database',
         ),
       );
-      assert.ok(result instanceof ConnectionError);
-      assert.ok(result instanceof TransientDatabaseError);
+      assert.ok(result instanceof InvalidOperationError);
+      assert.ok(!(result instanceof TransientDatabaseError));
+    });
+
+    it('maps SQLITE_CORRUPT to a DumboError that is not transient', () => {
+      const result = mapSqliteError(
+        sqliteError(
+          'SQLITE_CORRUPT',
+          11,
+          'SQLITE_CORRUPT: database disk image is malformed',
+        ),
+      );
+      assert.ok(!(result instanceof TransientDatabaseError));
+      assert.strictEqual(result.errorCode, 500);
+    });
+
+    it('maps SQLITE_INTERNAL to a DumboError that is not transient', () => {
+      const result = mapSqliteError(
+        sqliteError('SQLITE_INTERNAL', 2, 'SQLITE_INTERNAL: internal error'),
+      );
+      assert.ok(!(result instanceof TransientDatabaseError));
+      assert.strictEqual(result.errorCode, 500);
+    });
+
+    it('maps SQLITE_NOLFS to a DumboError that is not transient', () => {
+      const result = mapSqliteError(
+        sqliteError(
+          'SQLITE_NOLFS',
+          22,
+          'SQLITE_NOLFS: large file support is disabled',
+        ),
+      );
+      assert.ok(!(result instanceof TransientDatabaseError));
+      assert.strictEqual(result.errorCode, 500);
     });
   });
 
@@ -301,38 +327,6 @@ describe('mapSqliteError', () => {
           errorType: SystemError.ErrorType,
         }),
       );
-    });
-
-    it('maps SQLITE_CORRUPT to SystemError', () => {
-      const result = mapSqliteError(
-        sqliteError(
-          'SQLITE_CORRUPT',
-          11,
-          'SQLITE_CORRUPT: database disk image is malformed',
-        ),
-      );
-      assert.ok(result instanceof SystemError);
-      assert.ok(result instanceof TransientDatabaseError);
-    });
-
-    it('maps SQLITE_INTERNAL to SystemError', () => {
-      const result = mapSqliteError(
-        sqliteError('SQLITE_INTERNAL', 2, 'SQLITE_INTERNAL: internal error'),
-      );
-      assert.ok(result instanceof SystemError);
-      assert.ok(result instanceof TransientDatabaseError);
-    });
-
-    it('maps SQLITE_NOLFS to SystemError', () => {
-      const result = mapSqliteError(
-        sqliteError(
-          'SQLITE_NOLFS',
-          22,
-          'SQLITE_NOLFS: large file support is disabled',
-        ),
-      );
-      assert.ok(result instanceof SystemError);
-      assert.ok(result instanceof TransientDatabaseError);
     });
   });
 
