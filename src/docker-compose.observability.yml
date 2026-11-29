@@ -1,0 +1,7 @@
+services:
+  otel-lgtm:
+    image: grafana/otel-lgtm:0.41.0
+    ports:
+      - '3000:3000'
+      - '4317:4317'
+      - '4318:4318'

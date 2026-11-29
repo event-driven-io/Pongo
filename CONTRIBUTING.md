@@ -109,6 +109,22 @@ npm run build
 npm run test
 ```
 
+### 3.5. See what a test run did
+
+When a test fails, hangs or runs slowly, its traces show what happened inside: which steps ran, how long each took, and which one never finished. Start the local collector, a single container with Grafana, Tempo and Loki:
+
+```shell
+docker compose -f docker-compose.observability.yml up -d
+```
+
+Then run the tests with the collector's address set. Without it, the tests export nothing:
+
+```shell
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 npx vitest run packages/dumbo/src/storage/postgresql/pg/execute/errorMapper.int.spec.ts
+```
+
+Open Grafana at <http://localhost:3000> and search Tempo for the service `pongo-tests`. Each test has a `vitest.test.runner.run.test` span, with the test name in its `vitest.test.name` attribute and its hooks inside it. A step that hangs is the one whose span never arrives, because a span is exported only when it ends. Stop the collector with `docker compose -f docker-compose.observability.yml down`.
+
 If any of those steps didn't work for you, please contact us on [Discord channel](https://discord.gg/VzvxR5Rb38).
 
 ## Project structure

@@ -47,6 +47,8 @@ Available test suites:
 - `npm run test:e2e`: run the end-to-end usage scenarios.
 - `npm test`: run the unit, integration, and end-to-end test suites.
 
+To find out why a test fails, hangs or runs slowly, look at its traces before guessing. Start the collector with `docker compose -f docker-compose.observability.yml up -d` from `src`, run the test with `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318`, and query Tempo through Grafana at <http://localhost:3000> for the service `pongo-tests`. Each test has a `vitest.test.runner.run.test` span with its name in `vitest.test.name`. A step that hangs has no span, because spans are exported when they end.
+
 ## Verification
 
 The completion hook runs `npm run agent:check` automatically. See `.agents/README.md` for how skills and the change-check hooks work.
