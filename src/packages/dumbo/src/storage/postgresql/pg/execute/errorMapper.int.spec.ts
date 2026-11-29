@@ -6,6 +6,7 @@ import assert from 'assert';
 import { afterAll, beforeAll, describe, it } from 'vitest';
 import {
   CheckViolationError,
+  ConnectionError,
   DataError,
   DumboError,
   ForeignKeyViolationError,
@@ -29,6 +30,50 @@ describe('PostgreSQL error mapping', () => {
 
   afterAll(async () => {
     await database.close();
+  });
+
+  describe('connection failures', () => {
+    it('maps a refused connection to ConnectionError', async () => {
+      const pool = pgPool({
+        connectionString: 'postgresql://postgres:postgres@127.0.0.1:1/postgres',
+      });
+      try {
+        await assert.rejects(
+          () => pool.execute.query(SQL`SELECT 1`),
+          (error) => {
+            assert.ok(error instanceof ConnectionError);
+            assert.ok(
+              DumboError.isInstanceOf(error, {
+                errorCode: TransientDatabaseError.ErrorCode,
+              }),
+            );
+            return true;
+          },
+        );
+      } finally {
+        await pool.close();
+      }
+    });
+
+    it('maps a refused connection inside a transaction to ConnectionError', async () => {
+      const pool = pgPool({
+        connectionString: 'postgresql://postgres:postgres@127.0.0.1:1/postgres',
+      });
+      try {
+        await assert.rejects(
+          () =>
+            pool.withTransaction((transaction) =>
+              transaction.execute.query(SQL`SELECT 1`),
+            ),
+          (error) => {
+            assert.ok(error instanceof ConnectionError);
+            return true;
+          },
+        );
+      } finally {
+        await pool.close();
+      }
+    });
   });
 
   describe('integrity constraint violations', () => {

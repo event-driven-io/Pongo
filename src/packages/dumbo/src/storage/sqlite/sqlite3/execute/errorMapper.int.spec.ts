@@ -10,6 +10,7 @@ import {
   LockNotAvailableError,
   NotNullViolationError,
   SQL,
+  TransientDatabaseError,
   UniqueConstraintError,
 } from '../../../../core';
 import { sqlite3Pool } from '../../../../sqlite3';
@@ -255,6 +256,43 @@ describe('SQLite3 error mapping', () => {
         );
       } finally {
         await pool.execute.command(SQL`DROP TABLE IF EXISTS test_inner`);
+      }
+    });
+  });
+
+  describe('errors that need a fix before a retry can succeed', () => {
+    it('maps a database file in a missing folder to InvalidOperationError', async () => {
+      pool = sqlite3Pool({ fileName: '/nonexistent-dir/database.db' });
+
+      await assert.rejects(
+        () => pool.execute.query(SQL`SELECT 1`),
+        (error) => {
+          assert.ok(error instanceof InvalidOperationError);
+          assert.ok(!(error instanceof TransientDatabaseError));
+          return true;
+        },
+      );
+    });
+
+    it('maps a file that is not a database to InvalidOperationError', async () => {
+      const testFile = `/tmp/test-notadb-${Date.now()}.db`;
+      fs.writeFileSync(
+        testFile,
+        'this is not an SQLite database file'.repeat(10),
+      );
+      pool = sqlite3Pool({ fileName: testFile });
+
+      try {
+        await assert.rejects(
+          () => pool.execute.query(SQL`SELECT * FROM sqlite_master`),
+          (error) => {
+            assert.ok(error instanceof InvalidOperationError);
+            assert.ok(!(error instanceof TransientDatabaseError));
+            return true;
+          },
+        );
+      } finally {
+        fs.rmSync(testFile, { force: true });
       }
     });
   });

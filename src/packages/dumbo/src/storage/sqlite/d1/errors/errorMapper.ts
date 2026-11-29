@@ -88,9 +88,9 @@ const mapEmbeddedSqliteCode = (
     case 'SQLITE_PROTOCOL':
       return new LockNotAvailableError(message, innerError);
     case 'SQLITE_CANTOPEN':
-      return new ConnectionError(message, innerError);
+      return new InvalidOperationError(message, innerError);
     case 'SQLITE_NOTADB':
-      return new ConnectionError(message, innerError);
+      return new InvalidOperationError(message, innerError);
     case 'SQLITE_NOMEM':
       return new InsufficientResourcesError(message, innerError);
     case 'SQLITE_FULL':
@@ -98,11 +98,9 @@ const mapEmbeddedSqliteCode = (
     case 'SQLITE_IOERR':
       return new SystemError(message, innerError);
     case 'SQLITE_CORRUPT':
-      return new SystemError(message, innerError);
     case 'SQLITE_INTERNAL':
-      return new SystemError(message, innerError);
     case 'SQLITE_NOLFS':
-      return new SystemError(message, innerError);
+      return new DumboError({ errorCode: 500, message, innerError });
     case 'SQLITE_TOOBIG':
       return new DataError(message, innerError);
     case 'SQLITE_MISMATCH':
@@ -145,8 +143,13 @@ const mapEmbeddedSqliteCode = (
  * | `D1_DUMP_ERROR:`      | Error during database dump                   |
  * | `D1_SESSION_ERROR:`   | Session bookmark / constraint error           |
  *
- * D1 also surfaces platform-level messages (no prefix) for transient errors:
+ * D1 also surfaces platform-level messages (no prefix) for transient errors,
+ * following the "Retry the operation" rows of
+ * https://developers.cloudflare.com/d1/observability/debug-d1/:
  *   - "Network connection lost."
+ *   - "Internal error in D1 DB storage caused object to be reset."
+ *   - "Replica disconnected from primary."
+ *   - "Can't read from request stream because client disconnected."
  *   - "D1 DB is overloaded. Too many requests queued."
  *   - "Memory limit would be exceeded by this operation."
  *   - "Cannot resolve D1 DB due to transient issue on remote node."
@@ -193,7 +196,10 @@ export const mapD1Error = (error: unknown): DumboError => {
   if (
     upper.includes('NETWORK CONNECTION LOST') ||
     upper.includes('CANNOT RESOLVE D1 DB DUE TO TRANSIENT ISSUE') ||
-    upper.includes('D1 DB RESET BECAUSE')
+    upper.includes('D1 DB RESET BECAUSE') ||
+    upper.includes('STORAGE CAUSED OBJECT TO BE RESET') ||
+    upper.includes('REPLICA DISCONNECTED FROM PRIMARY') ||
+    upper.includes("CAN'T READ FROM REQUEST STREAM BECAUSE CLIENT DISCONNECTED")
   )
     return new ConnectionError(message, innerError);
 

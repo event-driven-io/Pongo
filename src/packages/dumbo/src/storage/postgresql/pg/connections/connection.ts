@@ -7,6 +7,7 @@ import {
   type DatabaseTransaction,
 } from '../../../../core';
 import type { PostgreSQLDriverType } from '../../core';
+import { mapPostgresError } from '../../core/errors/errorMapper';
 import { pgSQLExecutor } from '../execute';
 import { pgTransaction, type PgTransactionOptions } from './transaction';
 
@@ -58,6 +59,16 @@ export type PgPoolClientConnectionOptions = PgPoolClientOptions & {
   transactionOptions?: PgTransactionOptions;
 };
 
+const mappingConnectErrors =
+  <Client>(connect: () => Promise<Client>) =>
+  async (): Promise<Client> => {
+    try {
+      return await connect();
+    } catch (error) {
+      throw mapPostgresError(error);
+    }
+  };
+
 export const pgClientConnection = (
   options: PgClientConnectionOptions,
 ): PgClientConnection => {
@@ -65,7 +76,7 @@ export const pgClientConnection = (
 
   return createConnection({
     driverType: PgDriverType,
-    connect,
+    connect: mappingConnectErrors(connect),
     close,
     transactionFactory: (connect, connection) =>
       transactionFactoryWithDbClient({
@@ -85,7 +96,7 @@ export const pgPoolClientConnection = (
 
   return createConnection({
     driverType: PgDriverType,
-    connect,
+    connect: mappingConnectErrors(connect),
     close,
     transactionFactory: (connect, connection) =>
       transactionFactoryWithDbClient({

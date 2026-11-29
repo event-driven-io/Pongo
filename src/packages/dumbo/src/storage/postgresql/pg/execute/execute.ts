@@ -36,9 +36,14 @@ export const pgExecute = async <Result = void>(
   poolOrClient: pg.Pool | pg.PoolClient | pg.Client,
   handle: (client: pg.PoolClient | pg.Client) => Promise<Result>,
 ) => {
-  const client = isPgNativePool(poolOrClient)
-    ? await poolOrClient.connect()
-    : poolOrClient;
+  let client: pg.PoolClient | pg.Client;
+  try {
+    client = isPgNativePool(poolOrClient)
+      ? await poolOrClient.connect()
+      : poolOrClient;
+  } catch (error) {
+    throw mapPostgresError(error);
+  }
 
   try {
     return await handle(client);

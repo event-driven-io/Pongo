@@ -1,6 +1,5 @@
 import {
   CheckViolationError,
-  ConnectionError,
   DataError,
   DeadlockError,
   DumboError,
@@ -123,14 +122,14 @@ export const mapSqliteError = (error: unknown): DumboError => {
     case 'SQLITE_PROTOCOL':
       return new LockNotAvailableError(message, innerError);
 
-    // ── Connection / open errors ──
+    // ── Open errors that need a fix of the path, permissions or file ──
     // SQLITE_CANTOPEN (14): unable to open database file
     case 'SQLITE_CANTOPEN':
-      return new ConnectionError(message, innerError);
+      return new InvalidOperationError(message, innerError);
 
     // SQLITE_NOTADB (26): file is not a database
     case 'SQLITE_NOTADB':
-      return new ConnectionError(message, innerError);
+      return new InvalidOperationError(message, innerError);
 
     // ── Resource exhaustion ──
     // SQLITE_NOMEM (7): out of memory
@@ -146,17 +145,14 @@ export const mapSqliteError = (error: unknown): DumboError => {
     case 'SQLITE_IOERR':
       return new SystemError(message, innerError);
 
+    // ── Errors that a retry can't clear ──
     // SQLITE_CORRUPT (11): database file is corrupted
-    case 'SQLITE_CORRUPT':
-      return new SystemError(message, innerError);
-
     // SQLITE_INTERNAL (2): internal SQLite malfunction
-    case 'SQLITE_INTERNAL':
-      return new SystemError(message, innerError);
-
     // SQLITE_NOLFS (22): large file support unavailable
+    case 'SQLITE_CORRUPT':
+    case 'SQLITE_INTERNAL':
     case 'SQLITE_NOLFS':
-      return new SystemError(message, innerError);
+      return new DumboError({ errorCode: 500, message, innerError });
 
     // ── Data errors ──
     // SQLITE_TOOBIG (18): string or BLOB too large

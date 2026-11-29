@@ -49,6 +49,7 @@ export type CloudflareDurableObjectSQLiteDumboConnectionOptions =
 
 useCloudflareDurableObjectSQLiteDumboDriver();
 
+export * from './errors';
 export * from './execute';
 export * from './pool';
 export * from './transactions';
