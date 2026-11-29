@@ -2,6 +2,7 @@
   "extends": "./tsconfig.shared.json",
   "include": [
     "./vitest.types.config.ts",
+    "./vitest.otel.ts",
     "./packages/**/*.ts",
     "./docs/**/*.ts",
     "./docs/**/*.mts",

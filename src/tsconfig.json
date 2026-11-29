@@ -6,6 +6,7 @@
     "vitest.config.ts",
     "vitest.types.config.ts",
     "vitest.shared.ts",
+    "vitest.otel.ts",
     "packages/*/vitest.config.ts",
     "packages/*/vitest.*.config.ts"
   ],

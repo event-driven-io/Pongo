@@ -1,5 +1,14 @@
 import { defineConfig } from 'vitest/config';
 
+export const openTelemetry = {
+  experimental: {
+    openTelemetry: {
+      enabled: process.env.OTEL_EXPORTER_OTLP_ENDPOINT !== undefined,
+      sdkPath: new URL('./vitest.otel.ts', import.meta.url).pathname,
+    },
+  },
+};
+
 export default defineConfig({
   resolve: {
     tsconfigPaths: true,

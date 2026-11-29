@@ -1,8 +1,10 @@
 import { defineConfig } from 'vitest/config';
+import { openTelemetry } from './vitest.shared.ts';
 
 export default defineConfig({
   test: {
     ...(process.env.CI ? {} : { maxWorkers: '50%' }),
+    ...openTelemetry,
     projects: [
       'packages/pongo-shims/vitest.config.ts',
       'packages/dumbo/vitest.unit.config.ts',
