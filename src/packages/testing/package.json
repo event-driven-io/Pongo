@@ -16,11 +16,11 @@
     "./mongodb/globalSetup": "./src/mongodb/sharedMongoDBGlobalSetup.ts"
   },
   "peerDependencies": {
-    "@testcontainers/mongodb": "^12.2.1",
-    "@testcontainers/postgresql": "^12.2.1",
-    "mongodb": "^7.7.0",
+    "@testcontainers/mongodb": "^12.2.2",
+    "@testcontainers/postgresql": "^12.2.2",
+    "mongodb": "^7.10.0",
     "pg": "^8.23.1",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "peerDependenciesMeta": {
     "@testcontainers/mongodb": {

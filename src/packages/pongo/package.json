@@ -135,12 +135,12 @@
     "@event-driven-io/dumbo": "0.13.0-rc.3",
     "@event-driven-io/pongo-shims": "0.17.0-rc.3",
     "cli-table3": "^0.6.5",
-    "commander": "^15.0.0",
-    "lru-cache": "^11.5.3",
+    "commander": "^15.1.0",
+    "lru-cache": "^11.5.4",
     "uuid": "^14.0.3"
   },
   "peerDependencies": {
-    "@cloudflare/workers-types": "^5.20261024.1",
+    "@cloudflare/workers-types": "^5.20261202.1",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.1",
     "sqlite3": "^6.0.1"
@@ -160,10 +160,10 @@
     }
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261024.1",
-    "@types/node": "^24.19.2",
+    "@cloudflare/workers-types": "5.20261202.1",
+    "@types/node": "^24.19.4",
     "@types/pg": "^8.23.1",
-    "mongodb": "^7.7.0",
+    "mongodb": "^7.10.0",
     "pg": "^8.23.1",
     "sqlite3": "^6.0.1"
   }
