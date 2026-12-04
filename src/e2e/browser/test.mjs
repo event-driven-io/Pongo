@@ -124,4 +124,30 @@ describe('installed Pongo packages in a browser', () => {
     });
     expect(pageErrors).toEqual([]);
   });
+
+  it('runs waiting connection callbacks in arrival order after the held connection is released without Node globals', async () => {
+    // Given
+    await page.goto(server.resolvedUrls.local[0]);
+    await page.waitForFunction(() => window.runQueuedPoolWork !== undefined);
+
+    // When
+    const observedCalls = await page.evaluate(() => window.runQueuedPoolWork());
+
+    // Then
+    expect(observedCalls).toEqual({
+      callsStartedWhileConnectionHeld: ['holding call'],
+      callStartOrder: [
+        'holding call',
+        'first waiting call',
+        'second waiting call',
+      ],
+      callResults: [
+        'holding call result',
+        'first waiting call result',
+        'second waiting call result',
+      ],
+      processType: 'undefined',
+    });
+    expect(pageErrors).toEqual([]);
+  });
 });

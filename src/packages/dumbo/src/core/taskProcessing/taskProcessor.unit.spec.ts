@@ -1,4 +1,5 @@
 import assert from 'assert';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { beforeEach, describe, it } from 'vitest';
 import { DumboError } from '../errors';
 import {
@@ -27,6 +28,242 @@ describe('TaskProcessor', () => {
     const result = await processor.enqueue(task);
 
     assert.ok(result, 'Task should be processed successfully');
+  });
+
+  it('starts an idle task before enqueue returns', async () => {
+    // Given
+    let taskStarted = false;
+
+    // When
+    const taskResult = processor.enqueue(() => {
+      taskStarted = true;
+      return Promise.resolve();
+    });
+
+    // Then
+    assert.strictEqual(taskStarted, true);
+    await taskResult;
+  });
+
+  describe.each([
+    { runningCaller: 'a caller without context', runningContext: undefined },
+    { runningCaller: 'another caller', runningContext: 'running caller' },
+  ])(
+    'when the running task belongs to $runningCaller',
+    ({ runningContext }) => {
+      it('runs queued work in its own caller context after the running task finishes', async () => {
+        // Given
+        const callerContext = new AsyncLocalStorage<string | undefined>();
+        const singleTaskProcessor = taskProcessor({
+          maxActiveTasks: 1,
+          maxQueueSize: 10,
+        });
+        const finishRunningTask = Promise.withResolvers<void>();
+        const runningTask = callerContext.run(runningContext, () =>
+          singleTaskProcessor.enqueue(() => finishRunningTask.promise),
+        );
+
+        try {
+          // When
+          const queuedTask = callerContext.run('queued caller', () =>
+            singleTaskProcessor.enqueue(async () => {
+              const contextBeforeAwait = callerContext.getStore();
+              await Promise.resolve();
+              return {
+                contextBeforeAwait,
+                contextAfterAwait: callerContext.getStore(),
+              };
+            }),
+          );
+          finishRunningTask.resolve();
+          const observedContext = await queuedTask;
+
+          // Then
+          assert.deepStrictEqual(observedContext, {
+            contextBeforeAwait: 'queued caller',
+            contextAfterAwait: 'queued caller',
+          });
+        } finally {
+          finishRunningTask.resolve();
+          await runningTask;
+          await singleTaskProcessor.stop();
+          callerContext.disable();
+        }
+      });
+
+      it('runs queued work in its own caller context after a manually held slot is released', async () => {
+        // Given
+        const callerContext = new AsyncLocalStorage<string | undefined>();
+        const singleTaskProcessor = taskProcessor({
+          maxActiveTasks: 1,
+          maxQueueSize: 10,
+        });
+        const releaseHeldSlot = await callerContext.run(runningContext, () =>
+          singleTaskProcessor.enqueue(
+            ({ release }) => Promise.resolve(release),
+            { releaseMode: 'manual' },
+          ),
+        );
+
+        try {
+          // When
+          const queuedTask = callerContext.run('queued caller', () =>
+            singleTaskProcessor.enqueue(async () => {
+              const contextBeforeAwait = callerContext.getStore();
+              await Promise.resolve();
+              return {
+                contextBeforeAwait,
+                contextAfterAwait: callerContext.getStore(),
+              };
+            }),
+          );
+          releaseHeldSlot();
+          const observedContext = await queuedTask;
+
+          // Then
+          assert.deepStrictEqual(observedContext, {
+            contextBeforeAwait: 'queued caller',
+            contextAfterAwait: 'queued caller',
+          });
+        } finally {
+          releaseHeldSlot();
+          await singleTaskProcessor.stop();
+          callerContext.disable();
+        }
+      });
+    },
+  );
+
+  it('does not inherit the running caller context when queued without a caller context', async () => {
+    // Given
+    const callerContext = new AsyncLocalStorage<string>();
+    const singleTaskProcessor = taskProcessor({
+      maxActiveTasks: 1,
+      maxQueueSize: 10,
+    });
+    const finishRunningTask = Promise.withResolvers<void>();
+    const runningTask = callerContext.run('running caller', () =>
+      singleTaskProcessor.enqueue(() => finishRunningTask.promise),
+    );
+
+    try {
+      // When
+      const queuedTask = singleTaskProcessor.enqueue(async () => {
+        const contextBeforeAwait = callerContext.getStore();
+        await Promise.resolve();
+        return {
+          contextBeforeAwait,
+          contextAfterAwait: callerContext.getStore(),
+        };
+      });
+      finishRunningTask.resolve();
+      const observedContext = await queuedTask;
+
+      // Then
+      assert.deepStrictEqual(observedContext, {
+        contextBeforeAwait: undefined,
+        contextAfterAwait: undefined,
+      });
+    } finally {
+      finishRunningTask.resolve();
+      await runningTask;
+      await singleTaskProcessor.stop();
+      callerContext.disable();
+    }
+  });
+
+  it('runs queued work in its own caller context after another task in its group finishes', async () => {
+    // Given
+    const callerContext = new AsyncLocalStorage<string>();
+    const groupedProcessor = taskProcessor({
+      maxActiveTasks: 2,
+      maxQueueSize: 10,
+    });
+    const finishGroupTask = Promise.withResolvers<void>();
+    const runningGroupTask = callerContext.run('running caller', () =>
+      groupedProcessor.enqueue(() => finishGroupTask.promise, {
+        taskGroupId: 'account',
+      }),
+    );
+
+    try {
+      // When
+      const queuedGroupTask = callerContext.run('queued caller', () =>
+        groupedProcessor.enqueue(
+          () => Promise.resolve(callerContext.getStore()),
+          { taskGroupId: 'account' },
+        ),
+      );
+      finishGroupTask.resolve();
+      const observedContext = await queuedGroupTask;
+
+      // Then
+      assert.strictEqual(observedContext, 'queued caller');
+    } finally {
+      finishGroupTask.resolve();
+      await runningGroupTask;
+      await groupedProcessor.stop();
+      callerContext.disable();
+    }
+  });
+
+  it('does not run a dispatched task if its caller aborts before the callback starts', async () => {
+    // Given
+    const singleTaskProcessor = taskProcessor({
+      maxActiveTasks: 1,
+      maxQueueSize: 10,
+    });
+    const releaseHeldSlot = await singleTaskProcessor.enqueue(
+      ({ release }) => Promise.resolve(release),
+      { releaseMode: 'manual' },
+    );
+    const controller = new AbortController();
+    const cancellationReason = new Error('caller left');
+    let queuedTaskStarted = false;
+    const queuedTask = singleTaskProcessor.enqueue(
+      () => {
+        queuedTaskStarted = true;
+        return Promise.resolve();
+      },
+      { abort: { signal: controller.signal } },
+    );
+
+    // When
+    releaseHeldSlot();
+    queueMicrotask(() => controller.abort(cancellationReason));
+
+    // Then
+    await assert.rejects(queuedTask, cancellationReason);
+    await singleTaskProcessor.waitForEndOfProcessing();
+    assert.strictEqual(queuedTaskStarted, false);
+  });
+
+  it('does not run a dispatched task if the processor stops before the callback starts', async () => {
+    // Given
+    const singleTaskProcessor = taskProcessor({
+      maxActiveTasks: 1,
+      maxQueueSize: 10,
+    });
+    const releaseHeldSlot = await singleTaskProcessor.enqueue(
+      ({ release }) => Promise.resolve(release),
+      { releaseMode: 'manual' },
+    );
+    let queuedTaskStarted = false;
+    const queuedTask = singleTaskProcessor.enqueue(() => {
+      queuedTaskStarted = true;
+      return Promise.resolve();
+    });
+
+    // When
+    releaseHeldSlot();
+    queueMicrotask(() => {
+      void singleTaskProcessor.stop({ force: true });
+    });
+
+    // Then
+    await assert.rejects(queuedTask, /TaskProcessor has been stopped/);
+    await singleTaskProcessor.waitForEndOfProcessing();
+    assert.strictEqual(queuedTaskStarted, false);
   });
 
   it('should process multiple tasks concurrently', async () => {
