@@ -126,11 +126,11 @@
     "dist"
   ],
   "dependencies": {
-    "ansis": "^4.4.0",
+    "ansis": "^4.5.0",
     "uuid": "^14.0.3"
   },
   "peerDependencies": {
-    "@cloudflare/workers-types": "^5.20261024.1",
+    "@cloudflare/workers-types": "^5.20261202.1",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.1",
     "sqlite3": "^6.0.1"
@@ -150,8 +150,8 @@
     }
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261024.1",
-    "@types/node": "^24.19.2",
+    "@cloudflare/workers-types": "5.20261202.1",
+    "@types/node": "^24.19.4",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.1",
     "sqlite3": "^6.0.1"

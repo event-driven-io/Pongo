@@ -17,7 +17,7 @@ const sharedConfig = {
     level: 'error',
   },
   banner: {
-    dts: '/* Bundled and adapted from mongodb 7.7.0 and bson 7.3.3 under Apache-2.0. See NOTICE and licenses for attribution and license terms. */',
+    dts: '/* Bundled and adapted from mongodb 7.10.0 and bson 7.3.4 under Apache-2.0. See NOTICE and licenses for attribution and license terms. */',
   },
 } satisfies UserConfig;
 

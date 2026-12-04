@@ -1,10 +1,10 @@
 This package redistributes bundled TypeScript declarations from:
 
-mongodb 7.7.0
+mongodb 7.10.0
 https://github.com/mongodb/node-mongodb-native
 Licensed under Apache-2.0; see licenses/mongodb-LICENSE.md.
 
-bson 7.3.3
+bson 7.3.4
 https://github.com/mongodb/js-bson
 Licensed under Apache-2.0; see licenses/bson-LICENSE.md.
 
