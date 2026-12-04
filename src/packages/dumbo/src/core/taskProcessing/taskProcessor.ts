@@ -144,7 +144,9 @@ export const taskProcessor = (processorOptions: TaskProcessorOptions) => {
           resolveTask();
         };
 
-        if (didAbortBeforeStart) {
+        if (didAbortBeforeStart || abortScope.signal.aborted) {
+          abortScope.dispose();
+          reject(Abort.reason(abortScope));
           release();
           return;
         }
@@ -202,6 +204,15 @@ export const taskProcessor = (processorOptions: TaskProcessorOptions) => {
     scheduleExpiration();
     if (!isProcessing) {
       ensureProcessing();
+    }
+
+    if (!didStart) {
+      const start = createDeferred<void>();
+      const execution = start.promise.then(taskWithContext);
+      queuedItem.task = () => {
+        start.resolve();
+        return execution;
+      };
     }
 
     return promise;
