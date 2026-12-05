@@ -98,7 +98,9 @@ Dumbo then writes the new hash of each changed migration into the history, witho
 
 ### Concurrent migrations
 
-When two calls migrate the same database at the same time, both may find the same migration missing. One applies it. The other fails with `UniqueConstraintError`, and its transaction rolls back. When you retry the failed call, it finds the migration recorded and succeeds.
+PostgreSQL uses an advisory lock to run migrations one batch at a time. After acquiring the lock, each run checks migration history again and reports migrations already applied with the same SQL hash as skipped. Calls that find no pending migrations return without taking the lock.
+
+SQLite has no migration lock. Concurrent runs can still fail with `UniqueConstraintError`. Retry the failed call after the other run completes.
 
 ### Checking database objects
 

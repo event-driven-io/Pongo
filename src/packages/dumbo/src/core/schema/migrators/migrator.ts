@@ -87,6 +87,16 @@ export type RunSQLMigrationsResult = {
   skipped: SQLMigration[];
 };
 
+type PreparedSQLMigration = {
+  migration: SQLMigration;
+  sqls: SQL[];
+  sqlHash: string;
+};
+
+type PendingSQLMigration = PreparedSQLMigration & {
+  overrideHash: boolean;
+};
+
 export class PendingMigrationsError extends Error {
   readonly pendingMigrations: ReadonlyArray<SQLMigration>;
   constructor(pendingMigrations: ReadonlyArray<SQLMigration>) {
@@ -104,10 +114,15 @@ export const ensureSQLMigrations = async (
   partialOptions?: Partial<MigratorOptions>,
 ): Promise<void> => {
   const options = migratorOptionsFor(pool.driverType, partialOptions);
-  const pending = await pendingSQLMigrations(
+  const history = await readMigrationHistory(
     pool.driverType,
     options.execute ?? pool.execute,
+    options,
+  );
+  const { pending } = await inspectSQLMigrations(
+    pool.driverType,
     migrations,
+    history,
     options,
   );
   if (pending.length)
@@ -119,47 +134,27 @@ export const runSQLMigrations = async (
   migrations: ReadonlyArray<SQLMigration>,
   partialOptions?: Partial<MigratorOptions> & MigrationHashMismatchOptions,
 ): Promise<RunSQLMigrationsResult> => {
-  const options = migratorOptionsFor(pool.driverType, partialOptions);
-  if (
-    options.dryRun === 'transactional' &&
-    getDatabaseMetadata(pool.driverType)?.capabilities.supportsTransactions ===
-      false
-  )
-    throw new InvalidOperationError(
-      `${pool.driverType} does not support transactions, so it cannot run a transactional dry run. Use dryRun: 'diff' instead.`,
-    );
+  const options = {
+    ...migratorOptionsFor(pool.driverType, partialOptions),
+    overrideMigrationHashes: partialOptions?.overrideMigrationHashes === true,
+  };
+  validateMigrationDryRun(pool.driverType, options.dryRun);
 
-  const pending = await pendingSQLMigrations(
+  const history = await readMigrationHistory(
     pool.driverType,
     options.execute ?? pool.execute,
-    migrations,
     options,
-    partialOptions?.overrideMigrationHashes === true,
   );
-  const applied = pending
-    .filter(({ overridesHash }) => !overridesHash)
-    .map(({ migration }) => migration);
-  const result = {
-    applied,
-    skipped: migrations.filter((migration) => !applied.includes(migration)),
-  };
+  const { prepared, pending } = await inspectSQLMigrations(
+    pool.driverType,
+    migrations,
+    history,
+    options,
+  );
+  if (pending.length === 0 || options.dryRun === 'diff')
+    return migrationRunResult(migrations, pending);
 
-  if (pending.length === 0 || options.dryRun === 'diff') return result;
-
-  if (options.execute) {
-    await applySQLMigrations(
-      pool.driverType,
-      options.execute,
-      pending,
-      options,
-    );
-    return result;
-  }
-
-  return pool.withTransaction(async ({ execute }) => {
-    await applySQLMigrations(pool.driverType, execute, pending, options);
-    return { success: options.dryRun !== 'transactional', result };
-  }, options.transactionOptions);
+  return runPendingSQLMigrations(pool, migrations, prepared, pending, options);
 };
 
 const migratorOptionsFor = (
@@ -191,87 +186,135 @@ const migratorOptionsFor = (
   };
 };
 
-const applySQLMigrations = async (
+const validateMigrationDryRun = (
   driverType: DatabaseDriverType,
-  execute: SQLExecutor,
-  pending: {
-    migration: SQLMigration;
-    sqls: SQL[];
-    sqlHash: string;
-    overridesHash: boolean;
-  }[],
-  options: MigratorOptions,
-): Promise<void> => {
+  dryRun: MigratorOptions['dryRun'],
+): void => {
+  const supportsTransactions =
+    getDatabaseMetadata(driverType)?.capabilities.supportsTransactions;
+  if (dryRun === 'transactional' && supportsTransactions === false)
+    throw new InvalidOperationError(
+      `${driverType} does not support transactions, so it cannot run a transactional dry run. Use dryRun: 'diff' instead.`,
+    );
+};
+
+const runPendingSQLMigrations = async (
+  pool: Dumbo,
+  migrations: ReadonlyArray<SQLMigration>,
+  prepared: ReadonlyArray<PreparedSQLMigration>,
+  pending: ReadonlyArray<PendingSQLMigration>,
+  options: MigratorOptions & { overrideMigrationHashes?: boolean },
+): Promise<RunSQLMigrationsResult> => {
+  validateMigrationNames(pending);
+
+  const databaseLock = options.lock?.databaseLock ?? NoDatabaseLock;
+  const lockOptions: DatabaseLockOptions = {
+    lockId: MIGRATIONS_LOCK_ID,
+    ...options.lock?.options,
+  };
+  const applyWithLock = (execute: SQLExecutor) =>
+    databaseLock.withAcquire(
+      execute,
+      async () => {
+        const pendingUnderLock =
+          databaseLock === NoDatabaseLock
+            ? pending
+            : selectPendingMigrations(
+                prepared,
+                await readMigrationHistory(pool.driverType, execute, options),
+                options,
+              );
+        await applySQLMigrations(
+          pool.driverType,
+          execute,
+          pendingUnderLock,
+          options,
+        );
+        return migrationRunResult(migrations, pendingUnderLock);
+      },
+      lockOptions,
+    );
+
+  if (options.execute) return applyWithLock(options.execute);
+
+  return pool.withTransaction(
+    async ({ execute }) => ({
+      success: options.dryRun !== 'transactional',
+      result: await applyWithLock(execute),
+    }),
+    options.transactionOptions,
+  );
+};
+
+const validateMigrationNames = (
+  pending: ReadonlyArray<PendingSQLMigration>,
+): void => {
   for (const { migration } of pending) {
     if (migration.name.length > maxMigrationNameLength)
       throw new InvalidOperationError(
         `Migration name "${migration.name}" is ${migration.name.length} characters long, exceeding the maximum of ${maxMigrationNameLength} characters.`,
       );
   }
+};
 
+const applySQLMigrations = async (
+  driverType: DatabaseDriverType,
+  execute: SQLExecutor,
+  pending: ReadonlyArray<PendingSQLMigration>,
+  options: MigratorOptions,
+): Promise<void> => {
+  if (pending.length === 0) return;
   const databaseType = fromDatabaseDriverType(driverType).databaseType;
-
-  const databaseLock = options.lock?.databaseLock ?? NoDatabaseLock;
-
-  const lockOptions: DatabaseLockOptions = {
-    lockId: MIGRATIONS_LOCK_ID,
-    ...options.lock?.options,
-  };
-
   const migrationTable = migrationTableComponentFor(options.migrationTable);
   const migrationTableReference = migrationTable.fullName;
-  const coreMigrations = migrationTable.migrations();
+  const formatter = getFormatter(databaseType);
+  for (const migration of migrationTable.migrations()) {
+    const sqls = migration.sqls.filter(
+      (sql) => !rendersNothing(sql, formatter),
+    );
+    if (sqls.length === 0) continue;
+    await execute.batchCommand(sqls, { timeoutMS: options.migrationTimeoutMS });
+  }
 
-  await databaseLock.withAcquire(
-    execute,
-    async () => {
-      const formatter = getFormatter(databaseType);
-      for (const migration of coreMigrations) {
-        const sqls = migration.sqls.filter(
-          (sql) => !rendersNothing(sql, formatter),
-        );
-        if (sqls.length === 0) continue;
+  for (const { migration, sqlHash, sqls, overrideHash } of pending) {
+    const record = { name: migration.name, sqlHash };
+    try {
+      await execute.batchCommand(
+        [
+          overrideHash
+            ? overrideMigrationHashSQL(record, migrationTableReference)
+            : recordMigrationSQL(record, migrationTableReference),
+          ...sqls,
+        ],
+        { timeoutMS: options.migrationTimeoutMS },
+      );
+      tracer.info(
+        overrideHash ? 'migration-hash-overridden' : 'migration-applied',
+        {
+          migrationName: migration.name,
+        },
+      );
+    } catch (error) {
+      tracer.error('migration-error', {
+        migationName: migration.name,
+        error,
+      });
+      throw error;
+    }
+  }
+};
 
-        await execute.batchCommand(sqls, {
-          timeoutMS: options.migrationTimeoutMS,
-        });
-      }
-
-      for (const { migration, sqlHash, sqls, overridesHash } of pending) {
-        const newMigration = {
-          name: migration.name,
-          sqlHash,
-        };
-        try {
-          await execute.batchCommand(
-            [
-              overridesHash
-                ? overrideMigrationHashSQL(
-                    newMigration,
-                    migrationTableReference,
-                  )
-                : recordMigrationSQL(newMigration, migrationTableReference),
-              ...sqls,
-            ],
-            { timeoutMS: options.migrationTimeoutMS },
-          );
-          tracer.info(
-            overridesHash ? 'migration-hash-overridden' : 'migration-applied',
-            {
-              migrationName: migration.name,
-            },
-          );
-        } catch (error) {
-          tracer.error('migration-error', {
-            migationName: migration.name,
-            error: error,
-          });
-          throw error;
-        }
-      }
-    },
-    lockOptions,
-  );
+const migrationRunResult = (
+  migrations: ReadonlyArray<SQLMigration>,
+  pending: ReadonlyArray<PendingSQLMigration>,
+): RunSQLMigrationsResult => {
+  const applied = pending
+    .filter(({ overrideHash }) => !overrideHash)
+    .map(({ migration }) => migration);
+  return {
+    applied,
+    skipped: migrations.filter((migration) => !applied.includes(migration)),
+  };
 };
 
 export const rendersNothing = (sql: SQL, formatter: SQLFormatter): boolean =>
@@ -297,13 +340,11 @@ export const combineMigrations = (
   ...migration: Pick<SQLMigration, 'sqls'>[]
 ): SQL[] => migration.flatMap((m) => m.sqls);
 
-const pendingSQLMigrations = async (
+const readMigrationHistory = async (
   driverType: DatabaseDriverType,
   execute: SQLExecutor,
-  migrations: ReadonlyArray<SQLMigration>,
   options: MigratorOptions,
-  overrideMigrationHashes = false,
-) => {
+): Promise<Map<string, string>> => {
   const databaseType = fromDatabaseDriverType(driverType).databaseType;
   const metadata = getDatabaseMetadata(driverType);
   if (!metadata)
@@ -330,62 +371,93 @@ const pendingSQLMigrations = async (
     );
     for (const { name, sqlHash } of rows) history.set(name, sqlHash);
   }
+  return history;
+};
 
+const inspectSQLMigrations = async (
+  driverType: DatabaseDriverType,
+  migrations: ReadonlyArray<SQLMigration>,
+  history: ReadonlyMap<string, string>,
+  options: MigratorOptions & { overrideMigrationHashes?: boolean },
+): Promise<{
+  prepared: PreparedSQLMigration[];
+  pending: PendingSQLMigration[];
+}> => {
+  const databaseType = fromDatabaseDriverType(driverType).databaseType;
   const formatter = getFormatter(databaseType);
-
-  const pending: {
-    migration: SQLMigration;
-    sqls: SQL[];
-    sqlHash: string;
-    overridesHash: boolean;
-  }[] = [];
+  const prepared: PreparedSQLMigration[] = [];
+  const pending: PendingSQLMigration[] = [];
   for (const migration of migrations) {
     const sqls = combineMigrations(migration).filter(
       (sql) => !rendersNothing(sql, formatter),
     );
     if (sqls.length === 0) continue;
-
     const sqlHash = await getMigrationHash(sqls, formatter);
-    const recordedHash = history.get(migration.name);
-
-    if (recordedHash === undefined) {
-      pending.push({ migration, sqls, sqlHash, overridesHash: false });
-      continue;
-    }
-
-    if (recordedHash === sqlHash) {
-      tracer.info('migration-already-applied', {
-        migrationName: migration.name,
-      });
-      continue;
-    }
-
-    if (overrideMigrationHashes) {
-      pending.push({ migration, sqls: [], sqlHash, overridesHash: true });
-      continue;
-    }
-
-    if (
-      migration.ignoreHashMismatch !== true &&
-      options.ignoreMigrationHashMismatch !== true
-    ) {
-      const error = new InvalidOperationError(
-        `Migration hash mismatch for "${migration.name}". Aborting migration.`,
-      );
-      tracer.error('migration-error', {
-        migationName: migration.name,
-        error: error,
-      });
-      throw error;
-    }
-
-    tracer.warn('migration-hash-mismatch', {
-      migrationName: migration.name,
-      expectedHash: sqlHash,
-      actualHash: recordedHash,
-    });
+    const preparedMigration = { migration, sqls, sqlHash };
+    const pendingMigration = selectPendingMigration(
+      preparedMigration,
+      history.get(migration.name),
+      options,
+    );
+    prepared.push(preparedMigration);
+    if (pendingMigration) pending.push(pendingMigration);
   }
-  return pending;
+  return { prepared, pending };
+};
+
+const selectPendingMigrations = (
+  prepared: ReadonlyArray<PreparedSQLMigration>,
+  history: ReadonlyMap<string, string>,
+  options: MigratorOptions & { overrideMigrationHashes?: boolean },
+): PendingSQLMigration[] =>
+  prepared
+    .map((migration) =>
+      selectPendingMigration(
+        migration,
+        history.get(migration.migration.name),
+        options,
+      ),
+    )
+    .filter((migration) => migration !== undefined);
+
+const selectPendingMigration = (
+  { migration, sqls, sqlHash }: PreparedSQLMigration,
+  recordedHash: string | undefined,
+  options: MigratorOptions & { overrideMigrationHashes?: boolean },
+): PendingSQLMigration | undefined => {
+  if (recordedHash === undefined)
+    return { migration, sqls, sqlHash, overrideHash: false };
+
+  if (recordedHash === sqlHash) {
+    tracer.info('migration-already-applied', {
+      migrationName: migration.name,
+    });
+    return;
+  }
+
+  if (options.overrideMigrationHashes)
+    return { migration, sqls: [], sqlHash, overrideHash: true };
+
+  if (
+    migration.ignoreHashMismatch !== true &&
+    options.ignoreMigrationHashMismatch !== true
+  ) {
+    const error = new InvalidOperationError(
+      `Migration hash mismatch for "${migration.name}". Aborting migration.`,
+    );
+    tracer.error('migration-error', {
+      migationName: migration.name,
+      error,
+    });
+    throw error;
+  }
+
+  tracer.warn('migration-hash-mismatch', {
+    migrationName: migration.name,
+    expectedHash: sqlHash,
+    actualHash: recordedHash,
+  });
+  return undefined;
 };
 
 const recordMigrationSQL = (
