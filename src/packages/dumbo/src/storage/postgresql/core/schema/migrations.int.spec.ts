@@ -30,7 +30,6 @@ import {
   SQL,
   sqlMigration,
   tableComponent,
-  UniqueConstraintError,
   type DatabaseLock,
   type SQLMigration,
 } from '../../../../core';
@@ -208,6 +207,13 @@ describe('Migration Integration Tests', () => {
 
     const result = await runSQLMigrations(pool, [migration], {
       dryRun: 'diff',
+      lock: {
+        databaseLock: {
+          ...AdvisoryLock,
+          withAcquire: () =>
+            assert.fail('A diff preview acquired the migration lock'),
+        },
+      },
     });
 
     assert.deepStrictEqual(result.applied, [migration]);
@@ -373,41 +379,178 @@ describe('Migration Integration Tests', () => {
     assert.ok(await tableExists(pool.execute, 'concurrent_table'));
   });
 
-  it('fails with a UniqueConstraintError when a concurrent run already applied the same migration', async () => {
-    const migration = sqlMigration('duplicated_concurrent_migration', [
-      SQL`CREATE TABLE duplicated_concurrent_table (id SERIAL PRIMARY KEY);`,
-    ]);
+  it.each(['own transaction', 'provided executor'] as const)(
+    'skips a migration applied by a concurrent run with %s',
+    async (execution) => {
+      const migration = sqlMigration('duplicated_concurrent_migration', [
+        SQL`CREATE TABLE duplicated_concurrent_table (id SERIAL PRIMARY KEY);`,
+      ]);
 
-    const checksDone = [
-      Promise.withResolvers<void>(),
-      Promise.withResolvers<void>(),
-    ];
-    const bothChecksDone = Promise.all(
-      checksDone.map(({ promise }) => promise),
-    );
-    const lockAfterBothChecks = (
-      checkDone: PromiseWithResolvers<void>,
-    ): DatabaseLock => ({
+      const checksDone = [
+        Promise.withResolvers<void>(),
+        Promise.withResolvers<void>(),
+      ];
+      const bothChecksDone = Promise.all(
+        checksDone.map(({ promise }) => promise),
+      );
+      const lockAfterBothChecks = (
+        checkDone: PromiseWithResolvers<void>,
+      ): DatabaseLock => ({
+        ...AdvisoryLock,
+        withAcquire: async (execute, handle, options) => {
+          checkDone.resolve();
+          await bothChecksDone;
+          return AdvisoryLock.withAcquire(execute, handle, options);
+        },
+      });
+
+      const results = await Promise.all(
+        checksDone.map((checkDone) => {
+          const options = {
+            lock: { databaseLock: lockAfterBothChecks(checkDone) },
+          };
+          return execution === 'provided executor'
+            ? pool.withTransaction(async ({ execute }) => ({
+                success: true,
+                result: await runSQLMigrations(pool, [migration], {
+                  ...options,
+                  execute,
+                }),
+              }))
+            : runSQLMigrations(pool, [migration], options);
+        }),
+      );
+
+      assert.deepStrictEqual(
+        results.filter(({ applied }) => applied.length > 0),
+        [{ applied: [migration], skipped: [] }],
+      );
+      assert.deepStrictEqual(
+        results.filter(({ skipped }) => skipped.length > 0),
+        [{ applied: [], skipped: [migration] }],
+      );
+      assert.strictEqual(
+        await count(
+          pool.execute.query<{ count: number }>(
+            SQL`SELECT COUNT(*)::int AS count FROM dmb_migrations WHERE name = ${migration.name}`,
+          ),
+        ),
+        1,
+      );
+      assert.ok(await tableExists(pool.execute, 'duplicated_concurrent_table'));
+    },
+  );
+
+  it('applies the remaining migrations after another run applied part of the batch', async () => {
+    const first = sqlMigration('concurrent:001', [
+      SQL`CREATE TABLE concurrent_result (id INTEGER PRIMARY KEY);`,
+    ]);
+    const second = sqlMigration('concurrent:002', [
+      SQL`INSERT INTO concurrent_result (id) VALUES (1);`,
+    ]);
+    const migrationTable = { schemaName: 'ops', tableName: 'app_migrations' };
+    const lockAfterFirstMigration: DatabaseLock = {
       ...AdvisoryLock,
       withAcquire: async (execute, handle, options) => {
-        checkDone.resolve();
-        await bothChecksDone;
+        await runSQLMigrations(pool, [first], { migrationTable });
         return AdvisoryLock.withAcquire(execute, handle, options);
+      },
+    };
+
+    const result = await runSQLMigrations(pool, [first, second], {
+      migrationTable,
+      lock: { databaseLock: lockAfterFirstMigration },
+    });
+
+    assert.deepStrictEqual(result, { applied: [second], skipped: [first] });
+    assert.deepStrictEqual(
+      (await pool.execute.query(SQL`SELECT id FROM concurrent_result`)).rows,
+      [{ id: 1 }],
+    );
+  });
+
+  it('rejects a migration hash recorded by another run before acquiring the lock', async () => {
+    const migration = sqlMigration('concurrent:hash', [
+      SQL`CREATE TABLE concurrent_hash (id INTEGER PRIMARY KEY);`,
+    ]);
+    const changed = sqlMigration(migration.name, [
+      SQL`CREATE TABLE concurrent_hash (id TEXT PRIMARY KEY);`,
+    ]);
+    const lockAfterChangedMigration: DatabaseLock = {
+      ...AdvisoryLock,
+      withAcquire: async (execute, handle, options) => {
+        await runSQLMigrations(pool, [changed]);
+        return AdvisoryLock.withAcquire(execute, handle, options);
+      },
+    };
+
+    await assert.rejects(
+      runSQLMigrations(pool, [migration], {
+        lock: { databaseLock: lockAfterChangedMigration },
+      }),
+      {
+        message: `Migration hash mismatch for "${migration.name}". Aborting migration.`,
+      },
+    );
+    assert.deepStrictEqual(await runSQLMigrations(pool, [changed]), {
+      applied: [],
+      skipped: [changed],
+    });
+  });
+
+  it('skips recorded migrations without acquiring the migration lock', async () => {
+    const migration = sqlMigration('concurrent:already-applied', [
+      SQL`CREATE TABLE already_applied (id INTEGER PRIMARY KEY);`,
+    ]);
+    await runSQLMigrations(pool, [migration]);
+
+    const result = await runSQLMigrations(pool, [migration], {
+      lock: {
+        databaseLock: {
+          ...AdvisoryLock,
+          withAcquire: () =>
+            assert.fail('Already applied migrations acquired the lock'),
+        },
       },
     });
 
-    const results = await Promise.allSettled(
-      checksDone.map((checkDone) =>
-        runSQLMigrations(pool, [migration], {
-          lock: { databaseLock: lockAfterBothChecks(checkDone) },
-        }),
-      ),
-    );
+    assert.deepStrictEqual(result, { applied: [], skipped: [migration] });
+  });
 
-    const rejected = results.filter((result) => result.status === 'rejected');
-    assert.strictEqual(rejected.length, 1);
-    assert.ok(rejected[0]!.reason instanceof UniqueConstraintError);
-    assert.ok(await tableExists(pool.execute, 'duplicated_concurrent_table'));
+  it('rejects a changed recorded hash before applying the remaining migrations', async () => {
+    const recorded = sqlMigration('concurrent:recorded', [
+      SQL`CREATE TABLE recorded_result (id INTEGER PRIMARY KEY);`,
+    ]);
+    const changed = sqlMigration(recorded.name, [
+      SQL`CREATE TABLE recorded_result (id TEXT PRIMARY KEY);`,
+    ]);
+    const remaining = sqlMigration('concurrent:remaining', [
+      SQL`CREATE TABLE remaining_result (id INTEGER PRIMARY KEY);`,
+    ]);
+    await runSQLMigrations(pool, [recorded]);
+
+    const lockAfterHashOverride: DatabaseLock = {
+      ...AdvisoryLock,
+      withAcquire: async (execute, handle, options) => {
+        await runSQLMigrations(pool, [changed], {
+          overrideMigrationHashes: true,
+        });
+        return AdvisoryLock.withAcquire(execute, handle, options);
+      },
+    };
+
+    await assert.rejects(
+      runSQLMigrations(pool, [recorded, remaining], {
+        lock: { databaseLock: lockAfterHashOverride },
+      }),
+      {
+        message: `Migration hash mismatch for "${recorded.name}". Aborting migration.`,
+      },
+    );
+    assert.strictEqual(
+      await tableExists(pool.execute, 'remaining_result'),
+      false,
+    );
   });
 
   it('should correctly apply a migration if the hash matches the previous migration with the same name', async () => {

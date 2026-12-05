@@ -132,9 +132,11 @@ Under `EnsureMigrated` and `None`, `rename()` registers the rename migration, an
 
 ## Several application instances
 
-When several instances, or concurrent first operations in one instance, try to apply the same migration at the same time, one of them applies it. The others fail with Dumbo's `UniqueConstraintError`, and their migration transactions roll back. When you retry such an operation, Pongo finds the migration recorded and continues.
+PostgreSQL uses an advisory lock to run migrations one batch at a time. After acquiring the lock, each run checks migration history again. If another run has already applied a migration with the same SQL hash, it skips that migration.
 
-To avoid these failures, migrate in a deployment step and run the instances with `autoMigration: 'EnsureMigrated'`.
+SQLite has no migration lock, so concurrent migration runs can still fail with Dumbo's `UniqueConstraintError`. Retry the failed operation after the other run completes.
+
+You can also apply migrations in a separate deployment step. Set `autoMigration: 'EnsureMigrated'` on application instances so they check that all required migrations have been applied without running migrations themselves.
 
 ## Composing schemas with Dumbo
 

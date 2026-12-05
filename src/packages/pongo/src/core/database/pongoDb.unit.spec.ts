@@ -10,6 +10,7 @@ import {
   SQL,
   SQLFormatter,
   SQLTableReference,
+  toTransactionResult,
   type Abort,
   type AnyConnection,
   type ConnectionPool,
@@ -139,10 +140,14 @@ const createTestDb = <
       options?: DatabaseTransactionOptions,
     ) => {
       withTransactionOptions = options;
-      return handle(
-        { execute: pool.execute } as ReturnType<ConnectionPool['transaction']>,
-        { abort },
-      );
+      return toTransactionResult(
+        await handle(
+          { execute: pool.execute } as ReturnType<
+            ConnectionPool['transaction']
+          >,
+          { abort },
+        ),
+      ).result;
     },
   } as unknown as ConnectionPool;
 

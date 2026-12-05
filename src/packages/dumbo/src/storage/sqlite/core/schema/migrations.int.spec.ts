@@ -18,6 +18,7 @@ import {
   databaseComponent,
   databaseSchemaComponent,
   extensionComponent,
+  ensureSQLMigrations,
   indexComponent,
   migrationTableComponentFor,
   runSQLMigrations,
@@ -192,6 +193,37 @@ describe('Migration Integration Tests', () => {
           false,
         );
       });
+
+      it.each(['running', 'checking'] as const)(
+        'reports an earlier hash mismatch before formatting a later migration when %s migrations',
+        async (operation) => {
+          const original = sqlMigration('error-order:first', [
+            SQL`CREATE TABLE error_order_result (id INTEGER PRIMARY KEY);`,
+          ]);
+          await runSQLMigrations(pool, [original]);
+
+          const changed = sqlMigration(original.name, [
+            SQL`CREATE TABLE error_order_result (id TEXT PRIMARY KEY);`,
+          ]);
+          const later = sqlMigration('error-order:second', [
+            SQL`SELECT ${{ sqlTokenType: 'UNREGISTERED_MIGRATION_TEST_TOKEN' }}`,
+          ]);
+          const check =
+            operation === 'running' ? runSQLMigrations : ensureSQLMigrations;
+
+          await assert.rejects(check(pool, [changed, later]), {
+            message: `Migration hash mismatch for "${original.name}". Aborting migration.`,
+          });
+          assert.deepStrictEqual(
+            (
+              await pool.execute.query<{ name: string }>(
+                SQL`SELECT name FROM dmb_migrations ORDER BY id`,
+              )
+            ).rows,
+            [{ name: original.name }],
+          );
+        },
+      );
 
       it('hashes only the statements it actually runs', async () => {
         const withDeadToken = sqlMigration('hash-filter:001', [
