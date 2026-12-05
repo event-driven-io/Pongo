@@ -45,7 +45,7 @@ describe('MongoDB Compatibility Tests', () => {
 
   // Postgres reports the id match apart from the version guard in a single
   // statement, so an optimistic-concurrency conflict still counts as matched.
-  const matchedCountOnConflict = 1;
+  const matchedCountOnConflict = 1n;
 
   beforeAll(async () => {
     database = await sharedPostgreSQLDatabase();
@@ -350,8 +350,8 @@ describe('MongoDB Compatibility Tests', () => {
 
         //Then
         assert(updateResult.successful);
-        assert(updateResult.modifiedCount === 1);
-        assert(updateResult.matchedCount === 1);
+        assert.strictEqual(updateResult.modifiedCount, 1n);
+        assert.strictEqual(updateResult.matchedCount, 1n);
 
         const pongoDoc = await users.findOne({
           _id: user._id!,
@@ -377,8 +377,8 @@ describe('MongoDB Compatibility Tests', () => {
 
         //Then
         assert(updateResult.successful);
-        assert(updateResult.modifiedCount === 1);
-        assert(updateResult.matchedCount === 1);
+        assert.strictEqual(updateResult.modifiedCount, 1n);
+        assert.strictEqual(updateResult.matchedCount, 1n);
 
         const pongoDoc = await users.findOne({
           _id: user._id!,
@@ -402,8 +402,8 @@ describe('MongoDB Compatibility Tests', () => {
 
         //Then
         assert(updateResult.successful);
-        assert(updateResult.modifiedCount === 1);
-        assert(updateResult.matchedCount === 1);
+        assert.strictEqual(updateResult.modifiedCount, 1n);
+        assert.strictEqual(updateResult.matchedCount, 1n);
 
         const pongoDoc = await users.findOne({
           _id: user._id!,
@@ -430,7 +430,7 @@ describe('MongoDB Compatibility Tests', () => {
 
           //Then
           assert(updateResult.successful === false);
-          assert(updateResult.modifiedCount === 0);
+          assert.strictEqual(updateResult.modifiedCount, 0n);
           assert(updateResult.matchedCount === matchedCountOnConflict);
 
           const pongoDoc = await users.findOne({
@@ -457,8 +457,8 @@ describe('MongoDB Compatibility Tests', () => {
 
         // then
         assert(updateResult.successful);
-        assert(updateResult.modifiedCount === 1);
-        assert(updateResult.matchedCount === 1);
+        assert.strictEqual(updateResult.modifiedCount, 1n);
+        assert.strictEqual(updateResult.matchedCount, 1n);
 
         const pongoDoc = await users.findOne({ _id: user._id! });
         assert.deepStrictEqual(pongoDoc, {
@@ -596,8 +596,8 @@ describe('MongoDB Compatibility Tests', () => {
 
         //Then
         assert(updateResult.successful);
-        assert(updateResult.modifiedCount === 1);
-        assert(updateResult.matchedCount === 1);
+        assert.strictEqual(updateResult.modifiedCount, 1n);
+        assert.strictEqual(updateResult.matchedCount, 1n);
 
         const pongoDoc = await users.findOne({
           _id: user._id!,
@@ -623,8 +623,8 @@ describe('MongoDB Compatibility Tests', () => {
 
         //Then
         assert(updateResult.successful);
-        assert(updateResult.modifiedCount === 1);
-        assert(updateResult.matchedCount === 1);
+        assert.strictEqual(updateResult.modifiedCount, 1n);
+        assert.strictEqual(updateResult.matchedCount, 1n);
 
         const pongoDoc = await users.findOne({
           _id: user._id!,
@@ -651,7 +651,7 @@ describe('MongoDB Compatibility Tests', () => {
 
           //Then
           assert(updateResult.successful === false);
-          assert(updateResult.modifiedCount === 0);
+          assert.strictEqual(updateResult.modifiedCount, 0n);
           assert(updateResult.matchedCount === matchedCountOnConflict);
 
           const pongoDoc = await users.findOne({
@@ -678,8 +678,8 @@ describe('MongoDB Compatibility Tests', () => {
 
         // then
         assert(updateResult.successful);
-        assert(updateResult.modifiedCount === 1);
-        assert(updateResult.matchedCount === 1);
+        assert.strictEqual(updateResult.modifiedCount, 1n);
+        assert.strictEqual(updateResult.matchedCount, 1n);
 
         const pongoDoc = await users.findOne({ _id: user._id! });
         assert.deepStrictEqual(pongoDoc, {
@@ -844,8 +844,8 @@ describe('MongoDB Compatibility Tests', () => {
 
         //Then
         assert(deleteResult.successful);
-        assert(deleteResult.deletedCount === 1);
-        assert(deleteResult.matchedCount === 1);
+        assert.strictEqual(deleteResult.deletedCount, 1n);
+        assert.strictEqual(deleteResult.matchedCount, 1n);
 
         const pongoDoc = await users.findOne({
           _id: user._id!,
@@ -866,8 +866,8 @@ describe('MongoDB Compatibility Tests', () => {
 
         //Then
         assert(deleteResult.successful);
-        assert(deleteResult.deletedCount === 1);
-        assert(deleteResult.matchedCount === 1);
+        assert.strictEqual(deleteResult.deletedCount, 1n);
+        assert.strictEqual(deleteResult.matchedCount, 1n);
 
         const pongoDoc = await users.findOne({
           _id: user._id!,
@@ -889,7 +889,7 @@ describe('MongoDB Compatibility Tests', () => {
 
           //Then
           assert(deleteResult.successful === false);
-          assert(deleteResult.deletedCount === 0);
+          assert.strictEqual(deleteResult.deletedCount, 0n);
           assert(deleteResult.matchedCount === matchedCountOnConflict);
 
           const pongoDoc = await users.findOne({
@@ -915,8 +915,8 @@ describe('MongoDB Compatibility Tests', () => {
 
         // then
         assert(deleteResult.successful);
-        assert(deleteResult.deletedCount === 1);
-        assert(deleteResult.matchedCount === 1);
+        assert.strictEqual(deleteResult.deletedCount, 1n);
+        assert.strictEqual(deleteResult.matchedCount, 1n);
 
         const pongoDoc = await users.findOne({ _id: user._id! });
         assert(pongoDoc === null);
@@ -1039,7 +1039,7 @@ describe('MongoDB Compatibility Tests', () => {
         assert(result.successful);
         assert(result.upsertedCount === 0);
         assert(result.upsertedId === null);
-        assert(result.modifiedCount === 1);
+        assert.strictEqual(result.modifiedCount, 1);
 
         const pongoDoc = await users.findOne({ _id: user._id! });
         assert.deepStrictEqual(pongoDoc, { ...user, age: 31, _version: 2n });
@@ -1075,7 +1075,7 @@ describe('MongoDB Compatibility Tests', () => {
 
         // then
         assert(result.successful);
-        assert(result.modifiedCount === 1);
+        assert.strictEqual(result.modifiedCount, 1n);
 
         const pongoDoc = await users.findOne({ _id: user._id! });
         assert.deepStrictEqual(pongoDoc, { ...user, age: 31, _version: 2n });
@@ -1111,7 +1111,7 @@ describe('MongoDB Compatibility Tests', () => {
 
         // then
         assert(result.successful);
-        assert(result.modifiedCount === 1);
+        assert.strictEqual(result.modifiedCount, 1n);
 
         const pongoDoc = await users.findOne({ _id: user._id! });
         assert.deepStrictEqual(pongoDoc, { ...user, age: 31, _version: 2n });
@@ -1130,7 +1130,7 @@ describe('MongoDB Compatibility Tests', () => {
 
         // then
         assert(result.successful === false);
-        assert(result.modifiedCount === 0);
+        assert.strictEqual(result.modifiedCount, 0n);
         assert(result.matchedCount === matchedCountOnConflict);
 
         const pongoDoc = await users.findOne({ _id: user._id! });

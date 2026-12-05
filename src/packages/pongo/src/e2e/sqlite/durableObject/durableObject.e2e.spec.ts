@@ -1559,6 +1559,80 @@ describe('Pongo Cloudflare Durable Object SQLite', () => {
     });
   });
 
+  describe('Count result types', () => {
+    it('preserves database count types in native operations', async () => {
+      const users = pongoDb.collection<User>('nativeCountTypes');
+
+      assert.strictEqual(await users.countDocuments(), 0);
+
+      const inserted = await users.insertMany([{ name: 'John', age: 25 }]);
+      assert.strictEqual(inserted.insertedCount, 1);
+
+      assert.strictEqual(await users.countDocuments(), 1);
+      assert.strictEqual(await users.countDocuments({ age: 25 }), 1);
+      assert.strictEqual(await users.countDocuments({ age: 99 }), 0);
+
+      const updated = await users.updateOne(
+        { name: 'John' },
+        { $set: { age: 26 } },
+      );
+      assert.strictEqual(updated.matchedCount, 1);
+      assert.strictEqual(updated.modifiedCount, 1);
+
+      const replaced = await users.replaceOne(
+        { name: 'John' },
+        { name: 'Jane', age: 27 },
+      );
+      assert.strictEqual(replaced.matchedCount, 1);
+      assert.strictEqual(replaced.modifiedCount, 1);
+
+      const updatedMany = await users.updateMany(
+        { name: 'Jane' },
+        { $set: { age: 28 } },
+      );
+      assert.strictEqual(updatedMany.matchedCount, 1);
+      assert.strictEqual(updatedMany.modifiedCount, 1);
+
+      const deleted = await users.deleteOne({ name: 'Jane' });
+      assert.strictEqual(deleted.matchedCount, 1);
+      assert.strictEqual(deleted.deletedCount, 1);
+
+      const deletedMany = await users.deleteMany({ name: 'Jane' });
+      assert.strictEqual(deletedMany.deletedCount, 0);
+    });
+
+    it('returns numeric counts through the MongoDB shim', async () => {
+      const users = mongoDb.collection<User>('shimCountTypes');
+
+      assert.strictEqual(await users.countDocuments(), 0);
+
+      await users.insertOne({ name: 'John', age: 25 });
+
+      assert.strictEqual(await users.countDocuments(), 1);
+      assert.strictEqual(await users.countDocuments({ age: 25 }), 1);
+      assert.strictEqual(await users.countDocuments({ age: 99 }), 0);
+      assert.strictEqual(await users.estimatedDocumentCount(), 1);
+      assert.strictEqual(await users.count({ age: 25 }), 1);
+
+      const updated = await users.updateOne(
+        { name: 'John' },
+        { $set: { age: 26 } },
+      );
+      assert.strictEqual(updated.matchedCount, 1);
+      assert.strictEqual(updated.modifiedCount, 1);
+
+      const replaced = await users.replaceOne(
+        { name: 'John' },
+        { name: 'Jane', age: 27 },
+      );
+      assert.strictEqual(replaced.matchedCount, 1);
+      assert.strictEqual(replaced.modifiedCount, 1);
+
+      const deleted = await users.deleteOne({ name: 'Jane' });
+      assert.strictEqual(deleted.deletedCount, 1);
+    });
+  });
+
   describe('No filter', () => {
     it('should filter and count without filter specified', async () => {
       const pongoCollection = pongoDb.collection<User>('nofilter');

@@ -212,3 +212,93 @@ describe('Mongo Collection shim operation options', () => {
     });
   }
 });
+
+describe('Mongo Collection shim numeric results', () => {
+  type User = { _id?: string; age: number };
+
+  for (const [count, expected] of [
+    [0, 0],
+    [3, 3],
+    [0n, 0],
+    [3n, 3],
+    [9007199254740991n, 9007199254740991],
+    [9007199254740993n, 9007199254740992],
+  ] as const) {
+    const value = `${count} (${typeof count})`;
+    const nativeCollection = {
+      countDocuments: () => Promise.resolve(count),
+      updateOne: () =>
+        Promise.resolve({
+          acknowledged: true,
+          matchedCount: count,
+          modifiedCount: count,
+          upsertedCount: 0,
+          upsertedId: null,
+        }),
+      replaceOne: () =>
+        Promise.resolve({
+          acknowledged: true,
+          matchedCount: count,
+          modifiedCount: count,
+          upsertedCount: 0,
+          upsertedId: null,
+        }),
+      deleteOne: () =>
+        Promise.resolve({
+          acknowledged: true,
+          deletedCount: count,
+        }),
+    } as unknown as PongoCollection<User>;
+
+    for (const name of [
+      'countDocuments',
+      'estimatedDocumentCount',
+      'count',
+    ] as const) {
+      it(`${name} returns a number when Pongo returns ${value}`, async () => {
+        const collection = new Collection<User>({} as ShimDb, nativeCollection);
+
+        assert.strictEqual(await collection[name](), expected);
+      });
+    }
+
+    for (const name of ['updateOne', 'replaceOne'] as const) {
+      it(`${name} returns numeric write counts when Pongo returns ${value}`, async () => {
+        const collection = new Collection<User>({} as ShimDb, nativeCollection);
+        const result = await collection[name]({ _id: 'user-1' }, { age: 41 });
+
+        assert.deepStrictEqual(result, {
+          acknowledged: true,
+          matchedCount: expected,
+          modifiedCount: expected,
+          upsertedCount: 0,
+          upsertedId: null,
+        });
+      });
+    }
+
+    it(`deleteOne returns a numeric write count when Pongo returns ${value}`, async () => {
+      const collection = new Collection<User>({} as ShimDb, nativeCollection);
+
+      assert.deepStrictEqual(await collection.deleteOne({ _id: 'user-1' }), {
+        acknowledged: true,
+        deletedCount: expected,
+      });
+    });
+  }
+
+  for (const count of [0, 3]) {
+    it(`deleteMany preserves the numeric count ${count} returned by Pongo`, async () => {
+      const nativeCollection = {
+        deleteMany: () =>
+          Promise.resolve({ acknowledged: true, deletedCount: count }),
+      } as unknown as PongoCollection<User>;
+      const collection = new Collection<User>({} as ShimDb, nativeCollection);
+
+      assert.deepStrictEqual(await collection.deleteMany({ _id: 'user-1' }), {
+        acknowledged: true,
+        deletedCount: count,
+      });
+    });
+  }
+});

@@ -213,8 +213,8 @@ export class Collection<T extends Document> implements MongoCollection<T> {
 
     return {
       acknowledged: result.acknowledged,
-      matchedCount: result.matchedCount,
-      modifiedCount: result.modifiedCount,
+      matchedCount: Number(result.matchedCount),
+      modifiedCount: Number(result.modifiedCount),
       upsertedCount: result.upsertedCount,
       upsertedId: result.upsertedId as unknown as InferIdType<T>,
     };
@@ -235,8 +235,8 @@ export class Collection<T extends Document> implements MongoCollection<T> {
 
     return {
       acknowledged: result.acknowledged,
-      matchedCount: result.matchedCount,
-      modifiedCount: result.modifiedCount,
+      matchedCount: Number(result.matchedCount),
+      modifiedCount: Number(result.modifiedCount),
       upsertedCount: result.upsertedCount,
       upsertedId: result.upsertedId as unknown as InferIdType<T>,
     };
@@ -271,7 +271,7 @@ export class Collection<T extends Document> implements MongoCollection<T> {
 
     return {
       acknowledged: result.acknowledged,
-      deletedCount: result.deletedCount,
+      deletedCount: Number(result.deletedCount),
     };
   }
   async deleteMany(
@@ -394,21 +394,25 @@ export class Collection<T extends Document> implements MongoCollection<T> {
     | Promise<IndexDescriptionCompact | IndexDescriptionInfo[]> {
     throw new NotImplementedError();
   }
-  estimatedDocumentCount(
+  async estimatedDocumentCount(
     options?: EstimatedDocumentCountOptions,
   ): Promise<number> {
-    return this.collection.countDocuments(
-      {},
-      toCollectionOperationOptions(options),
+    return Number(
+      await this.collection.countDocuments(
+        {},
+        toCollectionOperationOptions(options),
+      ),
     );
   }
-  countDocuments(
+  async countDocuments(
     filter?: Filter<T>,
     options?: CountDocumentsOptions & Abortable,
   ): Promise<number> {
-    return this.collection.countDocuments(
-      filter as PongoFilter<T>,
-      toCollectionOperationOptions(options),
+    return Number(
+      await this.collection.countDocuments(
+        filter as PongoFilter<T>,
+        toCollectionOperationOptions(options),
+      ),
     );
   }
   distinct<Key extends '_id' | keyof EnhancedOmit<T, '_id'>>(
@@ -562,10 +566,12 @@ export class Collection<T extends Document> implements MongoCollection<T> {
   initializeOrderedBulkOp(_options?: BulkWriteOptions): OrderedBulkOperation {
     throw new NotImplementedError();
   }
-  count(filter?: Filter<T>, options?: CountOptions): Promise<number> {
-    return this.collection.countDocuments(
-      (filter as PongoFilter<T>) ?? {},
-      toCollectionOperationOptions(options),
+  async count(filter?: Filter<T>, options?: CountOptions): Promise<number> {
+    return Number(
+      await this.collection.countDocuments(
+        (filter as PongoFilter<T>) ?? {},
+        toCollectionOperationOptions(options),
+      ),
     );
   }
   listSearchIndexes(

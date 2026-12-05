@@ -309,7 +309,7 @@ export interface PongoCollection<T extends PongoDocument> {
   deleteMany(
     filter?: PongoFilter<T> | SQL,
     options?: DeleteManyOptions,
-  ): Promise<PongoDeleteResult>;
+  ): Promise<PongoDeleteManyResult>;
   findOne(
     filter?: PongoFilter<T> | SQL,
     options?: CollectionOperationOptions,
@@ -335,7 +335,7 @@ export interface PongoCollection<T extends PongoDocument> {
   countDocuments(
     filter?: PongoFilter<T> | SQL,
     options?: CollectionOperationOptions,
-  ): Promise<number>;
+  ): Promise<number | bigint>;
   drop(options?: CollectionOperationOptions): Promise<boolean>;
   rename(
     newName: string,
@@ -644,8 +644,8 @@ export interface PongoInsertManyResult extends OperationResult {
 }
 
 export interface PongoUpdateResult extends OperationResult {
-  matchedCount: number;
-  modifiedCount: number;
+  matchedCount: number | bigint;
+  modifiedCount: number | bigint;
   upsertedId: string | null;
   upsertedCount: number;
   nextExpectedVersion: bigint;
@@ -657,11 +657,12 @@ export interface PongoUpdateManyResult extends OperationResult {
 }
 
 export interface PongoDeleteResult extends OperationResult {
-  matchedCount: number;
-  deletedCount: number;
+  matchedCount: number | bigint;
+  deletedCount: number | bigint;
 }
 
 export interface PongoDeleteManyResult extends OperationResult {
+  matchedCount: number;
   deletedCount: number;
 }
 

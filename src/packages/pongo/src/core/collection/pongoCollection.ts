@@ -34,6 +34,7 @@ import {
   type OptionalUnlessRequiredIdAndVersion,
   type PongoCollection,
   type PongoDb,
+  type PongoDeleteManyResult,
   type PongoDeleteResult,
   type PongoDocument,
   type PongoFilter,
@@ -331,7 +332,7 @@ export const pongoCollection = <
   const deleteManyByIds = async (
     ids: Array<{ _id: string; _version?: bigint }>,
     options?: CollectionOperationOptions,
-  ): Promise<PongoDeleteResult & { deletedIds: Set<string> }> => {
+  ): Promise<PongoDeleteManyResult & { deletedIds: Set<string> }> => {
     await ensureMigrated(options);
 
     const result = await command<{ _id: string; deleted?: number }>(
@@ -347,7 +348,7 @@ export const pongoCollection = <
       await cacheDeleteMany([...deletedIds], options);
     }
 
-    return operationResult<PongoDeleteResult & { deletedIds: Set<string> }>(
+    return operationResult<PongoDeleteManyResult & { deletedIds: Set<string> }>(
       {
         successful: deletedIds.size > 0,
         deletedCount: deletedIds.size,
@@ -542,8 +543,8 @@ export const pongoCollection = <
           successful:
             result.rows.length > 0 &&
             result.rows[0]!.modified === result.rows[0]!.matched,
-          modifiedCount: Number(result.rows[0]?.modified ?? 0),
-          matchedCount: Number(result.rows[0]?.matched ?? 0),
+          modifiedCount: result.rows[0]?.modified ?? 0,
+          matchedCount: result.rows[0]?.matched ?? 0,
           upsertedId: null,
           upsertedCount: 0,
           nextExpectedVersion: BigInt(result.rows[0]?.version ?? 0n),
@@ -620,8 +621,8 @@ export const pongoCollection = <
       const opResult = operationResult<PongoUpdateResult>(
         {
           successful: result.rows.length > 0 && result.rows[0]!.modified > 0,
-          modifiedCount: Number(result.rows[0]?.modified ?? 0),
-          matchedCount: Number(result.rows[0]?.matched ?? 0),
+          modifiedCount: result.rows[0]?.modified ?? 0,
+          matchedCount: result.rows[0]?.matched ?? 0,
           upsertedId: null,
           upsertedCount: 0,
           nextExpectedVersion: BigInt(result.rows[0]?.version ?? 0n),
@@ -688,8 +689,8 @@ export const pongoCollection = <
       const opResult = operationResult<PongoDeleteResult>(
         {
           successful: result.rows.length > 0 && result.rows[0]!.deleted! > 0,
-          deletedCount: Number(result.rows[0]?.deleted ?? 0),
-          matchedCount: Number(result.rows[0]?.matched ?? 0),
+          deletedCount: result.rows[0]?.deleted ?? 0,
+          matchedCount: result.rows[0]?.matched ?? 0,
         },
         {
           operationName: 'deleteOne',
@@ -709,7 +710,7 @@ export const pongoCollection = <
     deleteMany: async (
       filter?: PongoFilter<T>,
       options?: DeleteManyOptions,
-    ): Promise<PongoDeleteResult> => {
+    ): Promise<PongoDeleteManyResult> => {
       const ids = filter ? getIdsFromIdOnlyFilter(filter) : null;
       if (ids)
         return deleteManyByIds(
@@ -721,7 +722,7 @@ export const pongoCollection = <
 
       const result = await command(SqlFor.deleteMany(filter ?? {}), options);
 
-      return operationResult<PongoDeleteResult>(
+      return operationResult<PongoDeleteManyResult>(
         {
           successful: (result.rowCount ?? 0) > 0,
           deletedCount: result.rowCount ?? 0,
@@ -926,11 +927,14 @@ export const pongoCollection = <
     countDocuments: async (
       filter?: PongoFilter<T>,
       options?: CollectionOperationOptions,
-    ): Promise<number> => {
+    ): Promise<number | bigint> => {
       await ensureMigrated(options);
 
       const { count } = await single(
-        query<{ count: number }>(SqlFor.countDocuments(filter ?? {}), options),
+        query<{ count: number | bigint }>(
+          SqlFor.countDocuments(filter ?? {}),
+          options,
+        ),
       );
       return count;
     },
@@ -987,8 +991,8 @@ export const pongoCollection = <
 };
 
 type UpdateSqlResult = {
-  matched: bigint;
-  modified: bigint;
+  matched: number | bigint;
+  modified: number | bigint;
   version: bigint;
 };
 
@@ -998,6 +1002,6 @@ type UpsertSqlResult = {
 };
 
 type DeleteSqlResult = {
-  matched: bigint | null;
-  deleted: bigint | null;
+  matched: number | bigint | null;
+  deleted: number | bigint | null;
 };
