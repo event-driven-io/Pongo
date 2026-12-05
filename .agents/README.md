@@ -4,9 +4,19 @@ The `.agents` folder holds the skills and hooks that coding agents use in this r
 
 ## Skills
 
-The skill body lives in `.agents/skills/<name>/SKILL.md`. Codex and OpenCode read it from there. Claude Code does not, so `.claude/commands/<name>.md` holds a pointer that tells it to read the skill file.
+The skill body lives in `.agents/skills/<name>/SKILL.md`. Codex and OpenCode read it from there. Claude Code does not, so `.claude/commands/<name>.md` holds a pointer that tells it to read the skill file. OpenCode also gets a pointer in `.opencode/commands/<name>.md`, which gives the `/name` slash command.
 
-To add a skill, write `SKILL.md` with `name` and `description` in the front matter. Then copy an existing pointer in `.claude/commands` and change the name and description.
+To add a skill, write `SKILL.md` with `name` and `description` in the front matter. Then copy an existing pointer in both `commands` folders and change the name and description.
+
+## Available workflows
+
+- `brainstorm` records questions and verbatim answers in a feature folder, then hands off to `specification` after confirmation.
+- `specification` and `plan` produce revisioned documents and use `review-specification` and `review-plan` to check them.
+- `implement-step` builds one plan step test-first. `run-plan` coordinates the remaining steps and keeps `todo.md`, `progress.md` and the review files with the plan.
+- `review-implementation` checks each step against the plan, specification and repository rules. Findings are reviewed again once after fixes; remaining implementation findings wait for the user at the end of the run.
+- `diataxis`, `docs-writer`, `readme-writer` and `dehallucinate-doc` support documentation work. The Pongo guidance uses this repository's packages, pages and verification rules.
+
+The planning skill keeps Emmett's explicit invocation setting: Codex uses `skills/plan/agents/openai.yaml`, and the Claude command uses `disable-model-invocation`.
 
 ## Change check
 
