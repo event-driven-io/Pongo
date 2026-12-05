@@ -199,6 +199,64 @@ const assertThrowsPongoError = (
 };
 
 describe('using a Pongo database', () => {
+  describe('database count values', () => {
+    for (const count of [
+      0,
+      3,
+      0n,
+      3n,
+      9007199254740993n,
+      9223372036854775807n,
+    ]) {
+      const value = `${count} (${typeof count})`;
+
+      it(`countDocuments preserves ${value} returned by the database`, async () => {
+        const { db } = await migratedTestDb({ poolRows: [{ count }] });
+
+        assert.strictEqual(
+          await db.collection('users').countDocuments(),
+          count,
+        );
+      });
+
+      const operations = [
+        {
+          name: 'updateOne',
+          invoke: (users: PongoCollection<{ _id: string; age: number }>) =>
+            users.updateOne({ _id: 'user-1' }, { $set: { age: 41 } }),
+        },
+        {
+          name: 'replaceOne',
+          invoke: (users: PongoCollection<{ _id: string; age: number }>) =>
+            users.replaceOne({ _id: 'user-1' }, { age: 41 }),
+        },
+        {
+          name: 'deleteOne',
+          invoke: (users: PongoCollection<{ _id: string; age: number }>) =>
+            users.deleteOne({ _id: 'user-1' }),
+        },
+      ];
+
+      for (const { name, invoke } of operations) {
+        it(`${name} preserves ${value} counts returned by the database`, async () => {
+          const { db } = await migratedTestDb({
+            poolRows: [
+              { matched: count, modified: count, deleted: count, version: 1n },
+            ],
+          });
+
+          const result = await invoke(db.collection('users'));
+
+          assert.strictEqual(result.matchedCount, count);
+          if ('modifiedCount' in result)
+            assert.strictEqual(result.modifiedCount, count);
+          if ('deletedCount' in result)
+            assert.strictEqual(result.deletedCount, count);
+        });
+      }
+    }
+  });
+
   it('accepts database schema and document schema settings together', () => {
     const { db } = createTestDb();
 

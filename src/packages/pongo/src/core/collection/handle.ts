@@ -7,7 +7,7 @@ import type {
   HandleOptions,
   OperationResult,
   OptionalUnlessRequiredIdAndVersion,
-  PongoDeleteResult,
+  PongoDeleteManyResult,
   PongoDocument,
   PongoHandleResult,
   PongoInsertManyResult,
@@ -45,7 +45,7 @@ export type DocumentCommandHandlerOptions<T extends PongoDocument> = {
     deleteManyByIds: (
       ids: Array<{ _id: string; _version?: bigint }>,
       options?: CollectionOperationOptions,
-    ) => Promise<PongoDeleteResult & { deletedIds: Set<string> }>;
+    ) => Promise<PongoDeleteManyResult & { deletedIds: Set<string> }>;
   };
 };
 

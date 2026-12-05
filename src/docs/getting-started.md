@@ -92,6 +92,14 @@ const anitaFromDb = await users.findOne({ _id: anitaId });
 const usersFromDb = await users.find({ age: { $lt: 40 } }).toArray();
 ```
 
+## Numeric results
+
+The native Pongo API preserves count values returned by the database driver. `countDocuments()` returns `number | bigint`. The `matchedCount` and `modifiedCount` fields from `updateOne()` and `replaceOne()`, and the `matchedCount` and `deletedCount` fields from `deleteOne()`, also use `number | bigint`.
+
+PostgreSQL SQL counts use `bigint`; the SQLite drivers return `number`. Counts computed from array lengths or driver row counts remain numbers. A method can therefore return different count types depending on its execution path, such as a replacement that uses upsert.
+
+The MongoDB shim converts these counts with `Number(...)` to match the MongoDB API. Integer values above `Number.MAX_SAFE_INTEGER` can lose precision during conversion. Use the native API when you need to preserve PostgreSQL count values without converting them to JavaScript numbers.
+
 ## Schema migrations
 
 By default, Pongo creates a collection's table on the first operation on that collection. To create the tables in a deployment step instead, register your collections and call `migrate()`:
