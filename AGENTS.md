@@ -17,6 +17,16 @@ Besides that:
 - `src/e2e`: end-to-end and bundle tests.
 - `samples`: usage examples.
 
+## Agent skills
+
+Shared skills live in `.agents/skills/<name>/SKILL.md`. That file is the canonical body, so edit the skill there.
+
+Codex and OpenCode read `.agents/skills/` directly. Claude Code does not, so `.claude/commands/<name>.md` holds a thin pointer that reads the skill file. OpenCode also gets a pointer in `.opencode/commands/<name>.md`, which exposes the skill as a `/name` slash command.
+
+When adding a skill, write the body in `.agents/skills/` with `name` and `description` in the front matter, then add both pointer files.
+
+See `.agents/README.md` for how skills and the change-check hooks work.
+
 ## Development
 
 Run development commands from `src`.
@@ -51,7 +61,7 @@ To find out why a test fails, hangs or runs slowly, look at its traces before gu
 
 ## Verification
 
-The completion hook runs `npm run agent:check` automatically. See `.agents/README.md` for how skills and the change-check hooks work.
+The completion hook runs `npm run agent:check` automatically.
 
 For documentation or agent-configuration changes, validate only the changed files and configuration. Application test suites are not required.
 
