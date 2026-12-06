@@ -5,7 +5,7 @@ import type {
   DumboDatabaseDriver,
   ExtractDumboDatabaseDriverOptions,
 } from '../../core';
-import type { pgDumboDriver, PgPool } from '../postgresql/pg';
+import type { pgDumboDriver, PgConnection, PgPool } from '../postgresql/pg';
 import type { AnySQLiteConnection } from '../sqlite/core';
 import type { d1DumboDriver } from '../sqlite/d1';
 import type { D1ConnectionPool } from '../sqlite/d1';
@@ -111,6 +111,40 @@ describe('typing Dumbo pools', () => {
     ).returns.toEqualTypeOf<PgPool>();
   });
 
+  it('preserves each pool when mapped options name the generic driver type', () => {
+    const createPool = <Store extends { dumboDriver: AnyDumboDatabaseDriver }>(
+      options: ExtractDumboDatabaseDriverOptions<Store['dumboDriver']>,
+    ) => dumbo<Store['dumboDriver']>(options);
+
+    expectTypeOf(
+      createPool<{ dumboDriver: typeof sqlite3DumboDriver }>,
+    ).returns.toEqualTypeOf<Sqlite3Pool>();
+    expectTypeOf(
+      createPool<{ dumboDriver: typeof pgDumboDriver }>,
+    ).returns.toEqualTypeOf<PgPool>();
+    expectTypeOf(
+      createPool<{ dumboDriver: typeof d1DumboDriver }>,
+    ).returns.toEqualTypeOf<D1ConnectionPool>();
+    expectTypeOf(
+      createPool<{
+        dumboDriver: typeof cloudflareDurableObjectSQLiteDumboDriver;
+      }>,
+    ).returns.toEqualTypeOf<CloudflareDurableObjectSQLiteConnectionPool>();
+
+    type CustomPool = ConnectionPool<SQLite3Connection> & {
+      custom: () => number;
+    };
+    type CustomDriver = DumboDatabaseDriver<
+      SQLite3Connection,
+      { token: string },
+      CustomPool
+    >;
+
+    expectTypeOf(
+      createPool<{ dumboDriver: CustomDriver }>,
+    ).returns.toEqualTypeOf<CustomPool>();
+  });
+
   it('accepts mapped options from a generic store without a required driver property', () => {
     const createPool = <Store extends { dumboDriver: AnyDumboDatabaseDriver }>(
       options: ExtractDumboDatabaseDriverOptions<Store['dumboDriver']>,
@@ -141,5 +175,48 @@ describe('typing Dumbo pools', () => {
     expectTypeOf<Record<string, never>>().not.toExtend<CustomOptions>();
     expectTypeOf<{ token: number }>().not.toExtend<CustomOptions>();
     expectTypeOf<{ connection: number }>().not.toExtend<SQLiteOptions>();
+  });
+
+  it('rejects invalid connections and serialization with an explicit driver type', () => {
+    type Driver = typeof sqlite3DumboDriver;
+
+    expectTypeOf<typeof dumbo<Driver>>().toExtend<
+      (options: {
+        driver: Driver;
+        connection: SQLite3Connection;
+      }) => Sqlite3Pool
+    >();
+    expectTypeOf<typeof dumbo<Driver>>().not.toExtend<
+      (options: { driver: Driver; connection: number }) => unknown
+    >();
+    expectTypeOf<typeof dumbo<Driver>>().not.toExtend<
+      (options: { driver: Driver; connection: PgConnection }) => unknown
+    >();
+    expectTypeOf<typeof dumbo<Driver>>().not.toExtend<
+      (options: {
+        driver: Driver;
+        connection: SQLite3Connection;
+        serialization: number;
+      }) => unknown
+    >();
+  });
+
+  it('requires custom driver options with an explicit driver type', () => {
+    type CustomPool = Sqlite3Pool & { custom: () => number };
+    type CustomDriver = DumboDatabaseDriver<
+      SQLite3Connection,
+      { token: string },
+      CustomPool
+    >;
+
+    expectTypeOf<typeof dumbo<CustomDriver>>().toExtend<
+      (options: { driver: CustomDriver; token: string }) => CustomPool
+    >();
+    expectTypeOf<typeof dumbo<CustomDriver>>().not.toExtend<
+      (options: { driver: CustomDriver }) => unknown
+    >();
+    expectTypeOf<typeof dumbo<CustomDriver>>().not.toExtend<
+      (options: { driver: CustomDriver; token: number }) => unknown
+    >();
   });
 });
