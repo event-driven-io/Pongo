@@ -64,9 +64,19 @@ A migrator is bound to one component and one history table. When either changes,
 - `execute`: the executor to read the history and apply migrations on. By default, Dumbo uses the pool and opens a transaction for the migrations.
 - `transactionOptions`: options for that transaction.
 - `lock`: the database lock taken while migrations run. On PostgreSQL, the default is an advisory lock.
-- `dryRun`, `ignoreMigrationHashMismatch`, `migrationTimeoutMS`: described below.
+- `dryRun`, `ignoreMigrationHashMismatch`, `migrationTimeoutMS`, `lockTimeoutMS`: described below.
 
-`migrate()` also accepts `execute`, `dryRun`, `ignoreMigrationHashMismatch`, `overrideMigrationHashes`, and `migrationTimeoutMS` per call. Pass `execute` to run the migrations in your own transaction, so they commit or roll back with it. Because your transaction can still roll back, the next call checks the database again.
+`migrate()` also accepts `execute`, `dryRun`, `ignoreMigrationHashMismatch`, `overrideMigrationHashes`, `migrationTimeoutMS`, and `lockTimeoutMS` per call. Pass `execute` to run the migrations in your own transaction, so they commit or roll back with it. Because your transaction can still roll back, the next call checks the database again.
+
+### PostgreSQL timeouts
+
+`migrationTimeoutMS` sets PostgreSQL's `statement_timeout` for migration statements and migration history queries. It limits each statement's lock waiting and execution time, rather than the total migration run.
+
+`lockTimeoutMS` sets PostgreSQL's `lock_timeout` for the same operations. It limits each lock acquisition wait without limiting execution after acquiring the lock. For example, `migrate({ lockTimeoutMS: 500, migrationTimeoutMS: 60_000 })` allows up to 500 ms per lock acquisition and 60 seconds per statement overall. A lock timeout throws `LockNotAvailableError`; a statement timeout throws `QueryCanceledError`. The caller can retry the migration after the blocking transaction ends.
+
+Use an integer from 0 to 2147483647 for `lockTimeoutMS`. Zero disables the lock timeout for the call. When no migration lock timeout is configured, Dumbo keeps the connection's existing setting. Dumbo restores the previous settings after each operation, or when the failed transaction rolls back. These PostgreSQL timeout settings have no effect on SQLite.
+
+`lock.options.timeoutMS` controls acquiring the advisory lock that coordinates migration runners. It is separate from lock waits inside migration statements. A short lock timeout reduces waiting, but an acquired table lock can still block traffic until the migration transaction ends.
 
 ### Previews and dry runs
 

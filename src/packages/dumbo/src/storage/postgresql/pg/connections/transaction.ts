@@ -12,7 +12,7 @@ import {
   type SQLExecutor,
 } from '../../../../core';
 import { pgSQLExecutor } from '../execute';
-import { statementTimeoutSQL } from '../execute/statementTimeout';
+import { statementTimeoutSQL } from '../execute/timeouts';
 import {
   PgDriverType,
   type PgConnection,

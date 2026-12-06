@@ -69,11 +69,13 @@ export type SQLQueryResultColumnMapping = {
 
 export type SQLQueryOptions = AbortOptions & {
   timeoutMS?: number | undefined;
+  lockTimeoutMS?: number | undefined;
   mapping?: SQLQueryResultColumnMapping;
 };
 
 export type SQLCommandOptions = AbortOptions & {
   timeoutMS?: number | undefined;
+  lockTimeoutMS?: number | undefined;
   mapping?: SQLQueryResultColumnMapping;
 };
 

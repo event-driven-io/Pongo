@@ -70,6 +70,7 @@ export type MigratorOptions = {
   dryRun?: MigrationDryRun | undefined;
   ignoreMigrationHashMismatch?: boolean | undefined;
   migrationTimeoutMS?: number | undefined;
+  lockTimeoutMS?: number | undefined;
 };
 
 export type MigrationHashMismatchOptions =
@@ -183,6 +184,7 @@ const migratorOptionsFor = (
       defaultOptions.ignoreMigrationHashMismatch,
     migrationTimeoutMS:
       partialOptions.migrationTimeoutMS ?? defaultOptions.migrationTimeoutMS,
+    lockTimeoutMS: partialOptions.lockTimeoutMS ?? defaultOptions.lockTimeoutMS,
   };
 };
 
@@ -273,7 +275,10 @@ const applySQLMigrations = async (
       (sql) => !rendersNothing(sql, formatter),
     );
     if (sqls.length === 0) continue;
-    await execute.batchCommand(sqls, { timeoutMS: options.migrationTimeoutMS });
+    await execute.batchCommand(sqls, {
+      timeoutMS: options.migrationTimeoutMS,
+      lockTimeoutMS: options.lockTimeoutMS,
+    });
   }
 
   for (const { migration, sqlHash, sqls, overrideHash } of pending) {
@@ -286,7 +291,10 @@ const applySQLMigrations = async (
             : recordMigrationSQL(record, migrationTableReference),
           ...sqls,
         ],
-        { timeoutMS: options.migrationTimeoutMS },
+        {
+          timeoutMS: options.migrationTimeoutMS,
+          lockTimeoutMS: options.lockTimeoutMS,
+        },
       );
       tracer.info(
         overrideHash ? 'migration-hash-overridden' : 'migration-applied',
@@ -360,6 +368,7 @@ const readMigrationHistory = async (
     migrationTable.tableName,
     {
       timeoutMS: options.migrationTimeoutMS,
+      lockTimeoutMS: options.lockTimeoutMS,
       databaseSchemaName: options.migrationTable?.schemaName,
     },
   );
@@ -367,7 +376,10 @@ const readMigrationHistory = async (
   if (migrationTableExists) {
     const { rows } = await execute.query<{ name: string; sqlHash: string }>(
       SQL`SELECT name, sql_hash AS "sqlHash" FROM ${migrationTable}`,
-      { timeoutMS: options.migrationTimeoutMS },
+      {
+        timeoutMS: options.migrationTimeoutMS,
+        lockTimeoutMS: options.lockTimeoutMS,
+      },
     );
     for (const { name, sqlHash } of rows) history.set(name, sqlHash);
   }

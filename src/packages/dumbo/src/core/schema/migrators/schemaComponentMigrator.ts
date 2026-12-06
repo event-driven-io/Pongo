@@ -19,7 +19,7 @@ export type SchemaComponentMigratorOptions<
 
 export type SchemaComponentMigrateOptions = Pick<
   MigratorOptions,
-  'execute' | 'dryRun' | 'migrationTimeoutMS'
+  'execute' | 'dryRun' | 'migrationTimeoutMS' | 'lockTimeoutMS'
 > &
   MigrationHashMismatchOptions;
 
@@ -35,7 +35,10 @@ export type SchemaComponentMigrator<
   ensureMigrated(
     options?: Pick<
       MigratorOptions,
-      'dryRun' | 'ignoreMigrationHashMismatch' | 'migrationTimeoutMS'
+      | 'dryRun'
+      | 'ignoreMigrationHashMismatch'
+      | 'migrationTimeoutMS'
+      | 'lockTimeoutMS'
     >,
   ): Promise<void>;
 }>;
@@ -68,7 +71,10 @@ export const schemaComponentMigrator = <Component extends AnySchemaComponent>(
   const ensureMigrated = async (
     overrides?: Pick<
       MigratorOptions,
-      'dryRun' | 'ignoreMigrationHashMismatch' | 'migrationTimeoutMS'
+      | 'dryRun'
+      | 'ignoreMigrationHashMismatch'
+      | 'migrationTimeoutMS'
+      | 'lockTimeoutMS'
     >,
   ): Promise<void> => {
     if (migrated) return;

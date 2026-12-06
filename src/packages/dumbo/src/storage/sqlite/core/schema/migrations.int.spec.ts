@@ -70,6 +70,19 @@ describe('Migration Integration Tests', () => {
         }
       });
 
+      it('accepts PostgreSQL lock timeout settings without changing SQLite migrations', async () => {
+        const migration = sqlMigration('create-users', [
+          SQL`CREATE TABLE users (id INTEGER)`,
+        ]);
+
+        const result = await runSQLMigrations(pool, [migration], {
+          lockTimeoutMS: 100,
+        });
+
+        assert.deepStrictEqual(result.applied, [migration]);
+        assert.strictEqual(await tableExists(pool.execute, 'users'), true);
+      });
+
       it('should apply multiple migrations sequentially', async () => {
         const firstMigration: SQLMigration = {
           name: 'initial_setup',
