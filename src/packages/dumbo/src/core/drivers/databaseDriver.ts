@@ -29,7 +29,11 @@ export type AnyDumboDatabaseDriver = DumboDatabaseDriver<AnyConnection, any>;
 
 export type ExtractDumboDatabaseDriverOptions<DatabaseDriver> =
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  DatabaseDriver extends DumboDatabaseDriver<any, infer O, any> ? O : never;
+  DatabaseDriver extends DumboDatabaseDriver<any, infer O, any>
+    ? 0 extends 1 & O
+      ? Record<string, O>
+      : O
+    : never;
 
 export type ExtractDumboTypeFromDriver<DatabaseDriver> =
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
