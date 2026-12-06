@@ -54,8 +54,8 @@ export const sqliteAmbientConnectionPool = <
 >(
   options: {
     driverType: SQLiteConnectionType['driverType'];
-  } & SQLiteAmbientConnectionPoolOptions<SQLiteConnectionType['driverType']>,
-): SQLiteAmbientConnectionPool<SQLiteConnectionType['driverType']> => {
+  } & SQLiteAmbientConnectionPoolOptions<SQLiteConnectionType>,
+): SQLiteAmbientConnectionPool<SQLiteConnectionType> => {
   const { connection, driverType } = options;
 
   return createAmbientConnectionPool<SQLiteConnectionType>({
