@@ -21,7 +21,9 @@ export function dumbo<
   ConnectionOptions extends DumboConnectionOptions<DatabaseDriver> =
     DumboConnectionOptions<DatabaseDriver>,
 >(
-  options: ConnectionOptions & { driver?: never },
+  options: (
+    ConnectionOptions | ExtractDumboDatabaseDriverOptions<DatabaseDriver>
+  ) & { driver?: never },
 ): ExtractDumboTypeFromDriver<DatabaseDriver>;
 
 export function dumbo<
