@@ -4,6 +4,7 @@ import {
   BatchCommandNoChangesError,
   InvalidOperationError,
   JSONSerializer,
+  LockNotAvailableError,
   QueryCanceledError,
   SQL,
   sqlExecutor,
@@ -13,17 +14,26 @@ import { pgSQLExecutor } from './execute';
 
 type RecordedCall = { text: string; params?: unknown[] };
 
-const respondAsPostgres = (text: string) =>
-  text.startsWith("SELECT current_setting('statement_timeout')")
-    ? { rowCount: 1, rows: [{ statement_timeout: '5s' }] }
-    : { rowCount: 0, rows: [] };
+const respondAsPostgres = (text: string) => {
+  if (text.startsWith("SELECT current_setting('statement_timeout')"))
+    return {
+      rowCount: 1,
+      rows: [{ statement_timeout: '5s', lock_timeout: '2s' }],
+    };
+  if (text.startsWith("SELECT current_setting('lock_timeout')"))
+    return { rowCount: 1, rows: [{ lock_timeout: '2s' }] };
+  return { rowCount: 0, rows: [] };
+};
 
 const fakePgClient = (
   respond: (text: string) => unknown = respondAsPostgres,
+  getTransactionStatus: PgClientOrPoolClient['getTransactionStatus'] = () =>
+    'I',
 ) => {
   const calls: RecordedCall[] = [];
 
   const client = {
+    getTransactionStatus,
     query: (text: string, params?: unknown[]) => {
       calls.push(params ? { text, params } : { text });
       return new Promise((resolve) => resolve(respond(text)));
@@ -39,6 +49,193 @@ const executorFor = (client: PgClientOrPoolClient) =>
   });
 
 describe('pg SQL executor', () => {
+  describe('with lockTimeoutMS', () => {
+    const setLockTimeout = {
+      text: "SELECT current_setting('lock_timeout') AS lock_timeout, set_config('lock_timeout', '50', false)",
+    };
+    const restoreLockTimeout = {
+      text: "SELECT set_config('lock_timeout', '2s', false)",
+    };
+
+    it('restores the previous lock timeout after a batch succeeds', async () => {
+      const { client, calls } = fakePgClient();
+
+      await executorFor(client).batchCommand([SQL`SELECT 1`, SQL`SELECT 2`], {
+        lockTimeoutMS: 50,
+      });
+
+      assert.deepStrictEqual(calls, [
+        setLockTimeout,
+        { text: 'SELECT 1' },
+        { text: 'SELECT 2' },
+        restoreLockTimeout,
+      ]);
+    });
+
+    it('reports lock contention and attempts to restore the previous lock timeout', async () => {
+      const { client, calls } = fakePgClient((text) => {
+        if (text === 'SELECT 1')
+          throw Object.assign(
+            new Error('canceling statement due to lock timeout'),
+            {
+              code: '55P03',
+            },
+          );
+        return respondAsPostgres(text);
+      });
+
+      await assert.rejects(
+        () => executorFor(client).query(SQL`SELECT 1`, { lockTimeoutMS: 50 }),
+        LockNotAvailableError,
+      );
+
+      assert.deepStrictEqual(calls, [
+        setLockTimeout,
+        { text: 'SELECT 1' },
+        restoreLockTimeout,
+      ]);
+    });
+
+    it('keeps the lock error when restoring the timeout fails in an aborted transaction', async () => {
+      const { client } = fakePgClient((text) => {
+        if (text === 'SELECT 1')
+          throw Object.assign(
+            new Error('canceling statement due to lock timeout'),
+            {
+              code: '55P03',
+            },
+          );
+        if (text.startsWith('SELECT set_config'))
+          throw Object.assign(new Error('transaction is aborted'), {
+            code: '25P02',
+          });
+        return respondAsPostgres(text);
+      });
+
+      await assert.rejects(
+        () => executorFor(client).query(SQL`SELECT 1`, { lockTimeoutMS: 50 }),
+        LockNotAvailableError,
+      );
+    });
+
+    it('sets both timeouts in one call and restores both in one call', async () => {
+      const { client, calls } = fakePgClient();
+
+      await executorFor(client).query(SQL`SELECT 1`, {
+        timeoutMS: 1000,
+        lockTimeoutMS: 50,
+      });
+
+      assert.deepStrictEqual(calls, [
+        {
+          text: "SELECT current_setting('statement_timeout') AS statement_timeout, set_config('statement_timeout', '1000', false), current_setting('lock_timeout') AS lock_timeout, set_config('lock_timeout', '50', false)",
+        },
+        { text: 'SELECT 1' },
+        {
+          text: "SELECT set_config('statement_timeout', '5s', false), set_config('lock_timeout', '2s', false)",
+        },
+      ]);
+    });
+
+    it('validates both timeout values before sending anything', async () => {
+      const { client, calls } = fakePgClient();
+
+      await assert.rejects(
+        () =>
+          executorFor(client).query(SQL`SELECT 1`, {
+            timeoutMS: 1000,
+            lockTimeoutMS: -1,
+          }),
+        InvalidOperationError,
+      );
+
+      assert.deepStrictEqual(calls, []);
+    });
+
+    it('restores both timeouts in one call when the statement fails', async () => {
+      const { client, calls } = fakePgClient((text) => {
+        if (text === 'SELECT 1')
+          throw Object.assign(new Error('canceling statement'), {
+            code: '57014',
+          });
+        return respondAsPostgres(text);
+      });
+
+      await assert.rejects(
+        () =>
+          executorFor(client).query(SQL`SELECT 1`, {
+            timeoutMS: 1000,
+            lockTimeoutMS: 50,
+          }),
+        QueryCanceledError,
+      );
+
+      assert.equal(calls.length, 3);
+      assert.deepStrictEqual(calls[2], {
+        text: "SELECT set_config('statement_timeout', '5s', false), set_config('lock_timeout', '2s', false)",
+      });
+    });
+
+    it('restores using the same scope as setup when the statement starts a transaction', async () => {
+      let transactionStarted = false;
+      const { client, calls } = fakePgClient(
+        (text) => {
+          if (text === 'BEGIN') transactionStarted = true;
+          return respondAsPostgres(text);
+        },
+        () => (transactionStarted ? 'T' : 'I'),
+      );
+
+      await executorFor(client).command(SQL`BEGIN`, {
+        timeoutMS: 1000,
+        lockTimeoutMS: 50,
+      });
+
+      assert.deepStrictEqual(calls[2], {
+        text: "SELECT set_config('statement_timeout', '5s', false), set_config('lock_timeout', '2s', false)",
+      });
+    });
+
+    it('does not execute the batch when setting both timeouts fails', async () => {
+      const { client, calls } = fakePgClient((text) => {
+        if (text.startsWith("SELECT current_setting('statement_timeout')"))
+          throw Object.assign(new Error('canceling statement'), {
+            code: '57014',
+          });
+        return respondAsPostgres(text);
+      });
+
+      await assert.rejects(
+        () =>
+          executorFor(client).query(SQL`SELECT 1`, {
+            timeoutMS: 1000,
+            lockTimeoutMS: 50,
+          }),
+        QueryCanceledError,
+      );
+
+      assert.deepStrictEqual(calls, [
+        {
+          text: "SELECT current_setting('statement_timeout') AS statement_timeout, set_config('statement_timeout', '1000', false), current_setting('lock_timeout') AS lock_timeout, set_config('lock_timeout', '50', false)",
+        },
+      ]);
+    });
+
+    it.each([-1, 1.5, NaN, Infinity, 2147483648])(
+      'rejects lockTimeoutMS %s before running the statement',
+      async (lockTimeoutMS) => {
+        const { client, calls } = fakePgClient();
+
+        await assert.rejects(
+          () => executorFor(client).query(SQL`SELECT 1`, { lockTimeoutMS }),
+          InvalidOperationError,
+        );
+
+        assert.deepStrictEqual(calls, []);
+      },
+    );
+  });
+
   describe('without timeoutMS', () => {
     it('query sends only its statement', async () => {
       const { client, calls } = fakePgClient();

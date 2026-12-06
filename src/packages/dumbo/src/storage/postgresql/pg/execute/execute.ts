@@ -13,10 +13,7 @@ import {
 import { pgFormatter } from '../../core';
 import { mapPostgresError } from '../../core/errors/errorMapper';
 import { PgDriverType, type PgClientOrPoolClient } from '../connections';
-import {
-  restoreStatementTimeout,
-  setStatementTimeout,
-} from './statementTimeout';
+import { restoreTimeouts, setTimeouts } from './timeouts';
 
 export const isPgNativePool = (
   poolOrClient: unknown,
@@ -114,9 +111,7 @@ async function executeBatch<Result extends QueryResultRow = QueryResultRow>(
     sqls.length,
   );
 
-  const previousTimeout = options?.timeoutMS
-    ? await setStatementTimeout(client, options.timeoutMS, serializer)
-    : undefined;
+  const previousTimeouts = await setTimeouts(client, options, serializer);
 
   try {
     //TODO: make it smarter at some point
@@ -164,8 +159,7 @@ async function executeBatch<Result extends QueryResultRow = QueryResultRow>(
       }
     }
   } finally {
-    if (previousTimeout !== undefined)
-      await restoreStatementTimeout(client, previousTimeout, serializer);
+    await restoreTimeouts(client, previousTimeouts, serializer);
   }
 
   return results;

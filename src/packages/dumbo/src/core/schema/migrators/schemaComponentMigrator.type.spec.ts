@@ -13,6 +13,7 @@ describe('typing schema component migrator calls', () => {
       | 'ignoreMigrationHashMismatch'
       | 'overrideMigrationHashes'
       | 'migrationTimeoutMS'
+      | 'lockTimeoutMS'
     >();
   });
 
@@ -39,7 +40,10 @@ describe('typing schema component migrator calls', () => {
     >;
 
     expectTypeOf<keyof EnsureMigratedOptions>().toEqualTypeOf<
-      'dryRun' | 'ignoreMigrationHashMismatch' | 'migrationTimeoutMS'
+      | 'dryRun'
+      | 'ignoreMigrationHashMismatch'
+      | 'migrationTimeoutMS'
+      | 'lockTimeoutMS'
     >();
   });
 });
