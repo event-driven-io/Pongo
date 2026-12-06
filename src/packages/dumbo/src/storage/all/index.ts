@@ -11,6 +11,11 @@ import {
 export * from './connections';
 
 export function dumbo<Driver extends AnyDumboDatabaseDriver>(
+  driver: Driver,
+  options: ExtractDumboDatabaseDriverOptions<Driver> & JSONSerializationOptions,
+): ExtractDumboTypeFromDriver<Driver>;
+
+export function dumbo<Driver extends AnyDumboDatabaseDriver>(
   options: ExtractDumboDatabaseDriverOptions<Driver> & {
     driver: Driver;
   } & JSONSerializationOptions,
@@ -27,8 +32,15 @@ export function dumbo<
 export function dumbo<
   DatabaseDriver extends AnyDumboDatabaseDriver = AnyDumboDatabaseDriver,
 >(
-  options: DumboConnectionOptions<DatabaseDriver>,
+  optionsOrDriver: DumboConnectionOptions<DatabaseDriver> | DatabaseDriver,
+  driverOptions?: ExtractDumboDatabaseDriverOptions<DatabaseDriver> &
+    JSONSerializationOptions,
 ): ExtractDumboTypeFromDriver<DatabaseDriver> {
+  const options = (
+    driverOptions === undefined
+      ? optionsOrDriver
+      : { ...driverOptions, driver: optionsOrDriver }
+  ) as DumboConnectionOptions<DatabaseDriver>;
   const { driverType } = options;
 
   const driver =
