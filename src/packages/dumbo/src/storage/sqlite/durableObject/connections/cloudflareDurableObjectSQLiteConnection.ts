@@ -1,9 +1,6 @@
 import type { DurableObjectStorage } from '@cloudflare/workers-types';
-import type {
-  Connection,
-  ConnectionOptions,
-  JSONSerializer,
-} from '../../../../core';
+import { rejectSQLTimeouts } from '../../../../core';
+import type { Connection, JSONSerializer } from '../../../../core';
 import {
   sqliteAmbientClientConnection,
   type SQLiteDriverType,
@@ -12,6 +9,7 @@ import { mapDurableObjectSQLiteError } from '../errors';
 import {
   cloudflareDurableObjectSQLiteTransactionFactory,
   type CloudflareDurableObjectSQLiteTransaction,
+  type CloudflareDurableObjectSQLiteTransactionOptions,
 } from '../transactions';
 import {
   cloudflareDurableObjectSQLiteClient,
@@ -28,7 +26,8 @@ export type CloudflareDurableObjectSQLiteConnection = Connection<
   CloudflareDurableObjectSQLiteConnection,
   CloudflareDurableObjectSQLiteDriverType,
   CloudflareDurableObjectSQLiteClient,
-  CloudflareDurableObjectSQLiteTransaction
+  CloudflareDurableObjectSQLiteTransaction,
+  CloudflareDurableObjectSQLiteConnectionOptions
 >;
 
 type CloudflareDurableObjectSQLiteConnectionSource =
@@ -41,15 +40,18 @@ type CloudflareDurableObjectSQLiteConnectionSource =
       storage: DurableObjectStorage;
     };
 
-export type CloudflareDurableObjectSQLiteConnectionOptions =
-  ConnectionOptions<CloudflareDurableObjectSQLiteConnection> &
-    CloudflareDurableObjectSQLiteConnectionSource & {
-      serializer: JSONSerializer;
-    };
+export type CloudflareDurableObjectSQLiteConnectionOptions = {
+  driverType?: CloudflareDurableObjectSQLiteDriverType;
+  timeouts?: Record<string, never> | undefined;
+  transactionOptions?: CloudflareDurableObjectSQLiteTransactionOptions;
+} & CloudflareDurableObjectSQLiteConnectionSource & {
+    serializer: JSONSerializer;
+  };
 
 export const cloudflareDurableObjectSQLiteConnection = (
   options: CloudflareDurableObjectSQLiteConnectionOptions,
 ): CloudflareDurableObjectSQLiteConnection => {
+  rejectSQLTimeouts(options.timeouts);
   const connection =
     sqliteAmbientClientConnection<CloudflareDurableObjectSQLiteConnection>({
       driverType: CloudflareDurableObjectSQLiteDriverType,

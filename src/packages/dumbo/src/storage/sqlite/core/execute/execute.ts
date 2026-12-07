@@ -1,3 +1,4 @@
+import type { SQLTimeouts } from '../../../../core';
 import type { SQLiteDriverType } from '..';
 import type { JSONSerializer, SQLFormatter, SQL } from '../../../../core';
 import {
@@ -30,21 +31,23 @@ export const sqliteExecute = async <Result = void>(
 
 export type SQLiteSQLExecutor<
   DriverType extends SQLiteDriverType = SQLiteDriverType,
-> = DbSQLExecutor<DriverType, SQLiteClient>;
+  Timeouts extends SQLTimeouts = SQLTimeouts,
+> = DbSQLExecutor<DriverType, SQLiteClient<Timeouts>, Timeouts>;
 
 export const sqliteSQLExecutor = <
   DriverType extends SQLiteDriverType = SQLiteDriverType,
+  Timeouts extends SQLTimeouts = SQLTimeouts,
 >(
   driverType: DriverType,
   serializer: JSONSerializer,
   formatter?: SQLFormatter,
   errorMapper?: SQLiteErrorMapper,
-): SQLiteSQLExecutor<DriverType> => ({
+): SQLiteSQLExecutor<DriverType, Timeouts> => ({
   driverType,
   query: async <Result extends QueryResultRow = QueryResultRow>(
-    client: SQLiteClient,
+    client: SQLiteClient<Timeouts>,
     sql: SQL,
-    options?: SQLQueryOptions,
+    options?: SQLQueryOptions<Timeouts>,
   ): Promise<QueryResult<Result>> => {
     tracer.info('db:sql:query', {
       query: (formatter ?? sqliteFormatter).format(sql, { serializer }).query,
@@ -71,9 +74,9 @@ export const sqliteSQLExecutor = <
     }
   },
   batchQuery: async <Result extends QueryResultRow = QueryResultRow>(
-    client: SQLiteClient,
+    client: SQLiteClient<Timeouts>,
     sqls: SQL[],
-    options?: SQLQueryOptions,
+    options?: SQLQueryOptions<Timeouts>,
   ): Promise<QueryResult<Result>[]> => {
     try {
       const results = await client.batchQuery<Result>(sqls, options);
@@ -94,9 +97,9 @@ export const sqliteSQLExecutor = <
     }
   },
   command: async <Result extends QueryResultRow = QueryResultRow>(
-    client: SQLiteClient,
+    client: SQLiteClient<Timeouts>,
     sql: SQL,
-    options?: SQLCommandOptions,
+    options?: SQLCommandOptions<Timeouts>,
   ): Promise<QueryResult<Result>> => {
     tracer.info('db:sql:command', {
       query: (formatter ?? sqliteFormatter).format(sql, { serializer }).query,
@@ -112,9 +115,9 @@ export const sqliteSQLExecutor = <
     }
   },
   batchCommand: async <Result extends QueryResultRow = QueryResultRow>(
-    client: SQLiteClient,
+    client: SQLiteClient<Timeouts>,
     sqls: SQL[],
-    options?: BatchSQLCommandOptions,
+    options?: BatchSQLCommandOptions<Timeouts>,
   ): Promise<QueryResult<Result>[]> => {
     try {
       return await client.batchCommand<Result>(sqls, options);

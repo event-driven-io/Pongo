@@ -12,7 +12,11 @@ import {
 } from '../../../../core';
 import { pgFormatter } from '../../core';
 import { mapPostgresError } from '../../core/errors/errorMapper';
-import { PgDriverType, type PgClientOrPoolClient } from '../connections';
+import {
+  PgDriverType,
+  type PgClientOrPoolClient,
+  type PgTimeouts,
+} from '../connections';
 import { restoreTimeouts, setTimeouts } from './timeouts';
 
 export const isPgNativePool = (
@@ -51,116 +55,132 @@ export const pgExecute = async <Result = void>(
   }
 };
 
-export type PgSQLExecutor = DbSQLExecutor<PgDriverType, PgClientOrPoolClient>;
+export type PgSQLExecutor = DbSQLExecutor<
+  PgDriverType,
+  PgClientOrPoolClient,
+  PgTimeouts
+>;
 
 export const pgSQLExecutor = ({
   serializer,
+  onTimeoutRestoreError,
 }: {
   serializer: JSONSerializer;
-}): PgSQLExecutor => ({
-  driverType: PgDriverType,
-  query: async <Result extends QueryResultRow = QueryResultRow>(
-    client: PgClientOrPoolClient,
-    sql: SQL,
-    options: SQLQueryOptions | undefined,
-  ) => {
-    const results = await executeBatch<Result>(
-      client,
-      [sql],
-      serializer,
-      'query',
-      options,
-    );
-    return results[0]!;
-  },
-  batchQuery: <Result extends QueryResultRow = QueryResultRow>(
+  onTimeoutRestoreError?: (error: unknown) => void;
+}): PgSQLExecutor => {
+  async function executeBatch<Result extends QueryResultRow = QueryResultRow>(
     client: PgClientOrPoolClient,
     sqls: SQL[],
-    options: SQLQueryOptions | undefined,
-  ) => executeBatch<Result>(client, sqls, serializer, 'query', options),
-  command: async <Result extends QueryResultRow = QueryResultRow>(
-    client: PgClientOrPoolClient,
-    sql: SQL,
-    options: BatchSQLCommandOptions | undefined,
-  ) => {
-    const results = await executeBatch<Result>(
-      client,
-      [sql],
-      serializer,
-      'command',
-      options,
+    kind: 'query' | 'command',
+    options?: BatchSQLCommandOptions<PgTimeouts>,
+  ): Promise<QueryResult<Result>[]> {
+    const results: QueryResult<Result>[] = Array<QueryResult<Result>>(
+      sqls.length,
     );
-    return results[0]!;
-  },
-  batchCommand: <Result extends QueryResultRow = QueryResultRow>(
-    client: PgClientOrPoolClient,
-    sqls: SQL[],
-    options: BatchSQLCommandOptions | undefined,
-  ) => executeBatch<Result>(client, sqls, serializer, 'command', options),
-  formatter: pgFormatter,
-});
 
-async function executeBatch<Result extends QueryResultRow = QueryResultRow>(
-  client: PgClientOrPoolClient,
-  sqls: SQL[],
-  serializer: JSONSerializer,
-  kind: 'query' | 'command',
-  options?: BatchSQLCommandOptions,
-): Promise<QueryResult<Result>[]> {
-  const results: QueryResult<Result>[] = Array<QueryResult<Result>>(
-    sqls.length,
-  );
+    const previous = await setTimeouts(client, options, serializer);
+    try {
+      //TODO: make it smarter at some point
+      for (let i = 0; i < sqls.length; i++) {
+        const { query, params } = pgFormatter.format(sqls[i]!, {
+          serializer,
+        });
+        tracer.info(kind === 'query' ? 'db:sql:query' : 'db:sql:command', {
+          query,
+          params,
+          debugSQL: pgFormatter.describe(sqls[i]!, { serializer }),
+        });
+        try {
+          let result =
+            params.length > 0
+              ? await client.query<Result>(query, params)
+              : await client.query<Result>(query);
+          if (Array.isArray(result))
+            result = result[result.length - 1] as pg.QueryResult<Result>;
 
-  const previousTimeouts = await setTimeouts(client, options, serializer);
+          if (options?.mapping) {
+            result = {
+              ...result,
+              rows: result.rows.map((row) =>
+                mapSQLQueryResult(row, options.mapping!),
+              ),
+            };
+          }
 
-  try {
-    //TODO: make it smarter at some point
-    for (let i = 0; i < sqls.length; i++) {
-      const { query, params } = pgFormatter.format(sqls[i]!, { serializer });
-      tracer.info(kind === 'query' ? 'db:sql:query' : 'db:sql:command', {
-        query,
-        params,
-        debugSQL: pgFormatter.describe(sqls[i]!, { serializer }),
-      });
-      try {
-        let result =
-          params.length > 0
-            ? await client.query<Result>(query, params)
-            : await client.query<Result>(query);
-        if (Array.isArray(result))
-          result = result[result.length - 1] as pg.QueryResult<Result>;
+          results[i] = { rowCount: result.rowCount, rows: result.rows };
 
-        if (options?.mapping) {
-          result = {
-            ...result,
-            rows: result.rows.map((row) =>
-              mapSQLQueryResult(row, options.mapping!),
-            ),
-          };
+          if (
+            kind === 'command' &&
+            options?.assertChanges &&
+            (results[i]!.rowCount ?? 0) === 0
+          ) {
+            throw new BatchCommandNoChangesError(i);
+          }
+        } catch (error) {
+          tracer.error(
+            kind === 'query'
+              ? 'db:sql:batch_query:execute:error'
+              : 'db:sql:batch_command:execute:error',
+            { error },
+          );
+          throw mapPostgresError(error);
         }
-
-        results[i] = { rowCount: result.rowCount, rows: result.rows };
-
-        if (
-          kind === 'command' &&
-          options?.assertChanges &&
-          (results[i]!.rowCount ?? 0) === 0
-        ) {
-          throw new BatchCommandNoChangesError(i);
-        }
-      } catch (error) {
-        tracer.error(
-          kind === 'query'
-            ? 'db:sql:batch_query:execute:error'
-            : 'db:sql:batch_command:execute:error',
-          { error },
-        );
-        throw mapPostgresError(error);
       }
+    } catch (error) {
+      try {
+        await restoreTimeouts(
+          client,
+          previous,
+          serializer,
+          onTimeoutRestoreError,
+        );
+      } catch (restoreError) {
+        tracer.warn('db:sql:timeouts:restore:error', { error: restoreError });
+      }
+      throw error;
     }
-  } finally {
-    await restoreTimeouts(client, previousTimeouts, serializer);
+    await restoreTimeouts(client, previous, serializer, onTimeoutRestoreError);
+    return results;
   }
 
-  return results;
-}
+  return {
+    driverType: PgDriverType,
+    query: async <Result extends QueryResultRow = QueryResultRow>(
+      client: PgClientOrPoolClient,
+      sql: SQL,
+      options: SQLQueryOptions<PgTimeouts> | undefined,
+    ) => {
+      const results = await executeBatch<Result>(
+        client,
+        [sql],
+        'query',
+        options,
+      );
+      return results[0]!;
+    },
+    batchQuery: <Result extends QueryResultRow = QueryResultRow>(
+      client: PgClientOrPoolClient,
+      sqls: SQL[],
+      options: SQLQueryOptions<PgTimeouts> | undefined,
+    ) => executeBatch<Result>(client, sqls, 'query', options),
+    command: async <Result extends QueryResultRow = QueryResultRow>(
+      client: PgClientOrPoolClient,
+      sql: SQL,
+      options: BatchSQLCommandOptions<PgTimeouts> | undefined,
+    ) => {
+      const results = await executeBatch<Result>(
+        client,
+        [sql],
+        'command',
+        options,
+      );
+      return results[0]!;
+    },
+    batchCommand: <Result extends QueryResultRow = QueryResultRow>(
+      client: PgClientOrPoolClient,
+      sqls: SQL[],
+      options: BatchSQLCommandOptions<PgTimeouts> | undefined,
+    ) => executeBatch<Result>(client, sqls, 'command', options),
+    formatter: pgFormatter,
+  };
+};

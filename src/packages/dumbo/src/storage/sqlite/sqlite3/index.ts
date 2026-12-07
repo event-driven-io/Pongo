@@ -13,9 +13,9 @@ import {
   SQLiteConnectionString,
   sqliteFormatter,
   sqliteMetadata,
-  sqlitePool,
-  toSqlitePoolOptions,
+  sqliteAmbientConnectionPool,
   type SQLitePool,
+  type SQLiteConnectionFactory,
   type SQLitePoolOptions,
 } from '../core';
 import {
@@ -25,7 +25,7 @@ import {
   type SQLite3ConnectionOptions,
 } from './connections';
 import { sqliteDualConnectionPool } from './pool/dualPool';
-import { sqlite3SingletonPool } from './pool/singletonPool';
+import { sqliteSingletonPool } from '../core/pool/singletonPool';
 
 type SQLite3DumboPoolOptions = Omit<
   SQLitePoolOptions<SQLite3Connection, SQLite3ConnectionOptions>,
@@ -77,17 +77,18 @@ export const sqlite3Pool = (
 ): SQLitePool<SQLite3Connection> => {
   // Ambient: caller-managed connection. No acquisition, no serialisation.
   if ('connection' in options && options.connection) {
-    return sqlitePool(
-      toSqlitePoolOptions({
-        ...options,
-        driverType: SQLite3DriverType,
-      }),
-    );
+    return sqliteAmbientConnectionPool({
+      driverType: SQLite3DriverType,
+      connection: options.connection,
+    });
   }
 
   const connectionOptions = toSQLite3ConnectionOptions(options);
 
-  const sqliteConnectionFactory = (opts: SQLite3ConnectionOptions) =>
+  const sqliteConnectionFactory: SQLiteConnectionFactory<
+    SQLite3Connection,
+    SQLite3ConnectionOptions
+  > = (opts) =>
     sqlite3Connection({
       ...opts,
       serializer: options.serializer ?? JSONSerializer,
@@ -104,7 +105,7 @@ export const sqlite3Pool = (
   const lifecycleOptions = extractLifecycleOptions(options);
 
   if (isSingleton) {
-    return sqlite3SingletonPool<SQLite3Connection>({
+    return sqliteSingletonPool<SQLite3Connection>({
       driverType: SQLite3DriverType,
       getConnection: () => sqliteConnectionFactory(connectionOptions),
       ...('client' in options && options.client

@@ -1,5 +1,10 @@
-import { type Dumbo, JSONSerializer } from '../..';
+import { JSONSerializer, mergeSQLTimeouts, type SQLTimeouts } from '../..';
 import { fromDatabaseDriverType } from '../../drivers';
+import type {
+  AnyConnection,
+  ConnectionPool,
+  InferTimeoutsFromConnection,
+} from '../../connections';
 import { describeSQL, getFormatter } from '../../sql';
 import type { AnySchemaComponent } from '../schemaComponent';
 import {
@@ -12,53 +17,84 @@ import {
 
 export type SchemaComponentMigratorOptions<
   Component extends AnySchemaComponent = AnySchemaComponent,
-> = MigratorOptions & {
-  pool: Dumbo;
+  ConnectionType extends AnyConnection = AnyConnection,
+> = MigratorOptions<NoInfer<InferTimeoutsFromConnection<ConnectionType>>> & {
+  pool: ConnectionPool<ConnectionType>;
   component: Component;
 };
 
-export type SchemaComponentMigrateOptions = Pick<
-  MigratorOptions,
-  'execute' | 'dryRun' | 'migrationTimeoutMS' | 'lockTimeoutMS'
+export type SchemaComponentMigrateOptions<
+  Timeouts extends SQLTimeouts = never,
+> = Pick<
+  MigratorOptions<Timeouts>,
+  'execute' | 'dryRun' | 'migrationTimeoutMS' | 'lockTimeoutMS' | 'timeouts'
 > &
   MigrationHashMismatchOptions;
 
 export type SchemaComponentMigrator<
   Component extends AnySchemaComponent = AnySchemaComponent,
+  Timeouts extends SQLTimeouts = never,
 > = Readonly<{
   component: Component;
   sql(): string;
   print(): void;
   migrate(
-    options?: SchemaComponentMigrateOptions,
+    options?: SchemaComponentMigrateOptions<Timeouts>,
   ): Promise<RunSQLMigrationsResult>;
   ensureMigrated(
     options?: Pick<
-      MigratorOptions,
+      MigratorOptions<Timeouts>,
       | 'dryRun'
       | 'ignoreMigrationHashMismatch'
       | 'migrationTimeoutMS'
       | 'lockTimeoutMS'
+      | 'timeouts'
     >,
   ): Promise<void>;
 }>;
 
-export const schemaComponentMigrator = <Component extends AnySchemaComponent>(
-  options: SchemaComponentMigratorOptions<Component>,
-): SchemaComponentMigrator<Component> => {
+export function schemaComponentMigrator<
+  Component extends AnySchemaComponent,
+  ConnectionType extends AnyConnection,
+>(
+  options: SchemaComponentMigratorOptions<Component, ConnectionType>,
+): SchemaComponentMigrator<
+  Component,
+  InferTimeoutsFromConnection<ConnectionType>
+>;
+export function schemaComponentMigrator<Component extends AnySchemaComponent>(
+  options: Omit<
+    SchemaComponentMigratorOptions<Component>,
+    'timeouts' | 'execute' | 'transactionOptions'
+  > &
+    MigratorOptions<never>,
+): SchemaComponentMigrator<Component, never>;
+export function schemaComponentMigrator<
+  Component extends AnySchemaComponent,
+  ConnectionType extends AnyConnection = AnyConnection,
+>(
+  options: SchemaComponentMigratorOptions<Component, ConnectionType>,
+): SchemaComponentMigrator<
+  Component,
+  InferTimeoutsFromConnection<ConnectionType>
+> {
   const { pool, component, ...configured } = options;
   const databaseType = fromDatabaseDriverType(pool.driverType).databaseType;
   let migrated = false;
 
   const optionsFor = (
-    overrides?: SchemaComponentMigrateOptions,
-  ): Partial<MigratorOptions> & MigrationHashMismatchOptions => ({
+    overrides?: SchemaComponentMigrateOptions<
+      InferTimeoutsFromConnection<ConnectionType>
+    >,
+  ): Partial<MigratorOptions<InferTimeoutsFromConnection<ConnectionType>>> &
+    MigrationHashMismatchOptions => ({
     ...configured,
     ...Object.fromEntries(
       Object.entries(overrides ?? {}).filter(
         ([, value]) => value !== undefined,
       ),
     ),
+    timeouts: mergeSQLTimeouts(configured.timeouts, overrides?.timeouts),
   });
 
   const sql = (): string =>
@@ -70,11 +106,12 @@ export const schemaComponentMigrator = <Component extends AnySchemaComponent>(
 
   const ensureMigrated = async (
     overrides?: Pick<
-      MigratorOptions,
+      MigratorOptions<InferTimeoutsFromConnection<ConnectionType>>,
       | 'dryRun'
       | 'ignoreMigrationHashMismatch'
       | 'migrationTimeoutMS'
       | 'lockTimeoutMS'
+      | 'timeouts'
     >,
   ): Promise<void> => {
     if (migrated) return;
@@ -87,7 +124,9 @@ export const schemaComponentMigrator = <Component extends AnySchemaComponent>(
   };
 
   const migrate = async (
-    overrides: SchemaComponentMigrateOptions = {},
+    overrides: SchemaComponentMigrateOptions<
+      InferTimeoutsFromConnection<ConnectionType>
+    > = {},
   ): Promise<RunSQLMigrationsResult> => {
     const migrations = component.migrations();
     if (migrated) return { applied: [], skipped: [...migrations] };
@@ -115,4 +154,4 @@ export const schemaComponentMigrator = <Component extends AnySchemaComponent>(
     migrate,
     ensureMigrated,
   });
-};
+}

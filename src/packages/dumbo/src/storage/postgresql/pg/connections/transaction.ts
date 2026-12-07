@@ -1,7 +1,7 @@
 import {
   databaseTransaction,
+  tracer,
   executeInNestedTransaction,
-  single,
   SQL,
   sqlExecutor,
   type AnyConnection,
@@ -9,14 +9,21 @@ import {
   type DatabaseTransactionOptions,
   type DbClientTransactionContext,
   type JSONSerializer,
-  type SQLExecutor,
+  type InferTransactionFromConnection,
 } from '../../../../core';
-import { pgSQLExecutor } from '../execute';
-import { statementTimeoutSQL } from '../execute/timeouts';
+import { isPgNativePool, pgSQLExecutor } from '../execute';
+import {
+  restoreTimeoutsSQL,
+  setTimeouts,
+  restoreTimeouts,
+} from '../execute/timeouts';
 import {
   PgDriverType,
   type PgConnection,
+  type PgTimeouts,
+  type PgClientOrPoolClient,
   type PgPoolOrClient,
+  type PgPoolClient,
 } from './connection';
 
 export type PgTransaction = DatabaseTransaction<
@@ -27,9 +34,10 @@ export type PgTransaction = DatabaseTransaction<
 export type PgIsolationLevel =
   'READ UNCOMMITTED' | 'READ COMMITTED' | 'REPEATABLE READ' | 'SERIALIZABLE';
 
-export type PgTransactionOptions = DatabaseTransactionOptions & {
+export type PgTransactionOptions = DatabaseTransactionOptions<PgTimeouts> & {
   isolationLevel?: PgIsolationLevel;
   useSavepoints?: boolean;
+  lockTimeoutMS?: number | undefined;
 };
 
 const beginSQL = (options: PgTransactionOptions): SQL =>
@@ -41,70 +49,117 @@ const beginSQL = (options: PgTransactionOptions): SQL =>
     options.readonly ? SQL`READ ONLY` : SQL.EMPTY,
   ]);
 
-const commitSQL = (previousStatementTimeout: string | undefined): SQL =>
-  previousStatementTimeout === undefined
-    ? SQL`COMMIT`
-    : SQL.merge(
-        [SQL`COMMIT`, statementTimeoutSQL.restore(previousStatementTimeout)],
-        '; ',
-      );
-
-const beginWithStatementTimeout = async (
-  execute: SQLExecutor,
-  options: PgTransactionOptions,
-  statementTimeoutMS: number,
-): Promise<string> => {
-  const { statement_timeout } = await single(
-    execute.query<{ statement_timeout: string }>(
-      SQL.merge(
-        [
-          beginSQL(options),
-          statementTimeoutSQL.set(statementTimeoutMS, 'transaction'),
-        ],
-        '; ',
-      ),
-    ),
-  );
-  return statement_timeout;
-};
-
 export const pgTransaction =
   <ConnectionType extends AnyConnection = AnyConnection>(
     connection: () => ConnectionType,
     serializer: JSONSerializer,
+    onTimeoutRestoreError?: (error: unknown) => void,
   ) =>
   <DbClient extends PgPoolOrClient = PgPoolOrClient>(
     context: DbClientTransactionContext<DbClient, PgTransactionOptions>,
-  ): DatabaseTransaction<ConnectionType> => {
-    const { client: getClient, onTransactionFinished, options } = context;
+  ): InferTransactionFromConnection<ConnectionType> => {
+    const { options } = context;
+    let leasedClient: PgPoolClient | undefined;
+    const getClient: Promise<PgClientOrPoolClient> = context.client.then(
+      async (client) => {
+        const source: PgPoolOrClient = client;
+        if (!isPgNativePool(source)) return source;
+        leasedClient = await source.connect();
+        return leasedClient;
+      },
+    );
+    let timeoutRestoreFailed = false;
+    const recordTimeoutRestoreError = (error: unknown) => {
+      timeoutRestoreFailed = true;
+      onTimeoutRestoreError?.(error);
+    };
+    const onTransactionFinished = () => {
+      leasedClient?.release(timeoutRestoreFailed ? true : undefined);
+      leasedClient = undefined;
+      context.onTransactionFinished();
+    };
     const allowNestedTransactions = options.allowNestedTransactions ?? false;
     const useSavepoints = options.useSavepoints ?? false;
-    let previousStatementTimeout: string | undefined = undefined;
-    const execute = sqlExecutor(pgSQLExecutor({ serializer }), {
-      connect: () => getClient,
-    });
+    let previousTimeouts: Awaited<ReturnType<typeof setTimeouts>>;
+    const restoreConfiguredTimeouts = async (suppressErrors = false) => {
+      if (previousTimeouts === undefined) return;
+      const previous = previousTimeouts;
+      previousTimeouts = undefined;
+      try {
+        await restoreTimeouts(
+          await getClient,
+          previous,
+          serializer,
+          recordTimeoutRestoreError,
+        );
+      } catch (error) {
+        if (!suppressErrors) throw error;
+        tracer.warn('db:sql:timeouts:restore:error', { error });
+      }
+    };
+    const execute = sqlExecutor(
+      pgSQLExecutor({
+        serializer,
+        onTimeoutRestoreError: recordTimeoutRestoreError,
+      }),
+      {
+        connect: () => getClient,
+      },
+    );
 
     const tx = databaseTransaction(
       {
         begin: async () => {
           // Wait for the client so closing the connection after a rejected begin releases it.
-          await getClient;
-          if (!options.statementTimeoutMS) {
-            await execute.command(beginSQL(options));
-            return;
-          }
-          previousStatementTimeout = await beginWithStatementTimeout(
-            execute,
-            options,
-            options.statementTimeoutMS,
+          const client = await getClient;
+          const local = options.timeouts === undefined;
+          previousTimeouts = await setTimeouts(
+            client,
+            {
+              timeoutMS: options.statementTimeoutMS,
+              lockTimeoutMS: options.lockTimeoutMS,
+              timeouts: options.timeouts,
+            },
+            serializer,
+            local ? 'transaction' : 'session',
+            local ? beginSQL(options) : undefined,
           );
+          try {
+            if (!previousTimeouts?.local)
+              await execute.command(beginSQL(options));
+          } catch (error) {
+            await client.query('ROLLBACK').catch(() => undefined);
+            await restoreConfiguredTimeouts(true);
+            throw error;
+          }
         },
         commit: async () => {
-          await execute.command(commitSQL(previousStatementTimeout));
+          try {
+            await execute.command(
+              previousTimeouts?.local
+                ? SQL.merge(
+                    [SQL`COMMIT`, restoreTimeoutsSQL(previousTimeouts, false)],
+                    '; ',
+                  )
+                : SQL`COMMIT`,
+            );
+            if (previousTimeouts?.local) previousTimeouts = undefined;
+          } catch (error) {
+            await restoreConfiguredTimeouts(true);
+            throw error;
+          }
+          await restoreConfiguredTimeouts();
         },
         rollback: async () => {
           const client = await getClient;
-          await client.query('ROLLBACK');
+          try {
+            await client.query('ROLLBACK');
+            if (previousTimeouts?.local) previousTimeouts = undefined;
+          } catch (error) {
+            await restoreConfiguredTimeouts(true);
+            throw error;
+          }
+          await restoreConfiguredTimeouts();
         },
         savepoint: async (level) => {
           const client = await getClient;
@@ -127,7 +182,10 @@ export const pgTransaction =
       },
     );
 
-    const transaction: DatabaseTransaction<ConnectionType> = {
+    const transaction: DatabaseTransaction<
+      ConnectionType,
+      PgTransactionOptions
+    > = {
       connection: connection(),
       driverType: PgDriverType,
       begin: tx.begin,
@@ -135,12 +193,48 @@ export const pgTransaction =
       rollback: tx.rollback,
       execute,
       withTransaction: (handle, options) =>
-        executeInNestedTransaction(transaction, handle, options),
+        executeInNestedTransaction(
+          transaction,
+          async (nested, nestedContext) => {
+            const client = await getClient;
+            const previous = await setTimeouts(
+              client,
+              { timeouts: options?.timeouts },
+              serializer,
+            );
+            let result: Awaited<ReturnType<typeof handle>>;
+            try {
+              result = await handle(nested, nestedContext);
+            } catch (error) {
+              try {
+                await restoreTimeouts(
+                  client,
+                  previous,
+                  serializer,
+                  recordTimeoutRestoreError,
+                );
+              } catch (restoreError) {
+                tracer.warn('db:sql:timeouts:restore:error', {
+                  error: restoreError,
+                });
+              }
+              throw error;
+            }
+            await restoreTimeouts(
+              client,
+              previous,
+              serializer,
+              recordTimeoutRestoreError,
+            );
+            return result;
+          },
+          options,
+        ),
       _transactionOptions: {
         ...options,
         allowNestedTransactions,
       },
     };
 
-    return transaction;
+    return transaction as InferTransactionFromConnection<ConnectionType>;
   };

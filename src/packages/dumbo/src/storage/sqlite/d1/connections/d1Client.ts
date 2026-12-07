@@ -6,6 +6,7 @@ import type {
 } from '@cloudflare/workers-types';
 import {
   BatchCommandNoChangesError,
+  rejectSQLTimeouts,
   type BatchSQLCommandOptions,
   type JSONSerializer,
   type QueryResult,
@@ -29,7 +30,7 @@ export type D1SessionOptions = {
   constraintOrBookmark?: D1SessionBookmark | D1SessionConstraint;
 };
 
-export type D1Client = SQLiteClient & {
+export type D1Client = SQLiteClient<Record<string, never>> & {
   database: D1Database;
   session?: D1DatabaseSession | undefined;
 
@@ -62,8 +63,9 @@ export const d1Client = (options: D1ClientOptions): D1Client => {
 
     query: async <Result extends QueryResultRow = QueryResultRow>(
       sql: SQL,
-      _options?: SQLQueryOptions,
+      options?: SQLQueryOptions<Record<string, never>>,
     ): Promise<QueryResult<Result>> => {
+      rejectSQLTimeouts(options?.timeouts);
       const { query, params } = sqliteFormatter.format(sql, { serializer });
       const stmt = execute.prepare(query);
       const bound = params?.length ? stmt.bind(...params) : stmt;
@@ -73,8 +75,9 @@ export const d1Client = (options: D1ClientOptions): D1Client => {
 
     batchQuery: async <Result extends QueryResultRow = QueryResultRow>(
       sqls: SQL[],
-      _options?: SQLQueryOptions,
+      options?: SQLQueryOptions<Record<string, never>>,
     ): Promise<QueryResult<Result>[]> => {
+      rejectSQLTimeouts(options?.timeouts);
       const statements = sqls.map((sql) => {
         const { query, params } = sqliteFormatter.format(sql, { serializer });
         const stmt = execute.prepare(query);
@@ -89,8 +92,9 @@ export const d1Client = (options: D1ClientOptions): D1Client => {
 
     command: async <Result extends QueryResultRow = QueryResultRow>(
       sql: SQL,
-      _options?: SQLCommandOptions,
+      options?: SQLCommandOptions<Record<string, never>>,
     ): Promise<QueryResult<Result>> => {
+      rejectSQLTimeouts(options?.timeouts);
       const { query, params } = sqliteFormatter.format(sql, { serializer });
       const stmt = execute.prepare(query);
       const bound = params?.length ? stmt.bind(...params) : stmt;
@@ -103,8 +107,9 @@ export const d1Client = (options: D1ClientOptions): D1Client => {
 
     batchCommand: async <Result extends QueryResultRow = QueryResultRow>(
       sqls: SQL[],
-      options?: BatchSQLCommandOptions,
+      options?: BatchSQLCommandOptions<Record<string, never>>,
     ): Promise<QueryResult<Result>[]> => {
+      rejectSQLTimeouts(options?.timeouts);
       const statements = sqls.map((sql) => {
         const { query, params } = sqliteFormatter.format(sql, { serializer });
         const stmt = execute.prepare(query);

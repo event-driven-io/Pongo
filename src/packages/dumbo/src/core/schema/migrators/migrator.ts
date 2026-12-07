@@ -1,12 +1,22 @@
 import { type Dumbo, JSONSerializer } from '../..';
-import type { DatabaseTransactionOptions } from '../../connections';
+import type {
+  AnyConnection,
+  ConnectionPool,
+  InferTimeoutsFromConnection,
+  DatabaseTransactionOptions,
+} from '../../connections';
 import {
   type DatabaseDriverType,
   type DatabaseType,
   fromDatabaseDriverType,
 } from '../../drivers';
 import { InvalidOperationError, NotRegisteredError } from '../../errors';
-import type { SQLExecutor } from '../../execute';
+import {
+  mergeSQLTimeouts,
+  type SQLTimeouts,
+  type WithSQLExecutor,
+  type SQLExecutor,
+} from '../../execute';
 import {
   type DatabaseLock,
   type DatabaseLockOptions,
@@ -24,7 +34,10 @@ const MIGRATIONS_LOCK_ID = 999956789;
 const maxMigrationNameLength = 255;
 
 declare global {
-  var defaultMigratorOptions: Record<DatabaseType, MigratorOptions>;
+  var defaultMigratorOptions: Record<
+    DatabaseType,
+    MigratorOptions<SQLTimeouts>
+  >;
 }
 
 const defaultMigratorOptions = () =>
@@ -32,14 +45,14 @@ const defaultMigratorOptions = () =>
 
 export const registerDefaultMigratorOptions = (
   databaseType: DatabaseType,
-  options: MigratorOptions,
+  options: MigratorOptions<SQLTimeouts>,
 ): void => {
   defaultMigratorOptions()[databaseType] = options;
 };
 
 export const getDefaultMigratorOptionsFromRegistry = (
   databaseType: DatabaseType,
-): MigratorOptions => {
+): MigratorOptions<SQLTimeouts> => {
   const options = defaultMigratorOptions()[databaseType];
   if (!options) {
     throw new NotRegisteredError(
@@ -58,15 +71,16 @@ export type MigrationDryRun<SupportsTransactions extends boolean = boolean> =
   | false
   | (SupportsTransactions extends true ? 'transactional' | 'diff' : 'diff');
 
-export type MigratorOptions = {
+export type MigratorOptions<Timeouts extends SQLTimeouts = never> = {
+  timeouts?: Timeouts | undefined;
   migrationTable?: MigrationTableOptions | undefined;
-  execute?: SQLExecutor | undefined;
+  execute?: SQLExecutor<Timeouts> | undefined;
   lock?: {
     databaseLock?: DatabaseLock;
     options?: Omit<DatabaseLockOptions, 'lockId'> &
       Partial<Pick<DatabaseLockOptions, 'lockId'>>;
   };
-  transactionOptions?: DatabaseTransactionOptions | undefined;
+  transactionOptions?: DatabaseTransactionOptions<Timeouts> | undefined;
   dryRun?: MigrationDryRun | undefined;
   ignoreMigrationHashMismatch?: boolean | undefined;
   migrationTimeoutMS?: number | undefined;
@@ -109,10 +123,12 @@ export class PendingMigrationsError extends Error {
   }
 }
 
-export const ensureSQLMigrations = async (
-  pool: Dumbo,
+export const ensureSQLMigrations = async <ConnectionType extends AnyConnection>(
+  pool: ConnectionPool<ConnectionType>,
   migrations: ReadonlyArray<SQLMigration>,
-  partialOptions?: Partial<MigratorOptions>,
+  partialOptions?: Partial<
+    MigratorOptions<NoInfer<InferTimeoutsFromConnection<ConnectionType>>>
+  >,
 ): Promise<void> => {
   const options = migratorOptionsFor(pool.driverType, partialOptions);
   const history = await readMigrationHistory(
@@ -130,10 +146,13 @@ export const ensureSQLMigrations = async (
     throw new PendingMigrationsError(pending.map(({ migration }) => migration));
 };
 
-export const runSQLMigrations = async (
-  pool: Dumbo,
+export const runSQLMigrations = async <ConnectionType extends AnyConnection>(
+  pool: ConnectionPool<ConnectionType>,
   migrations: ReadonlyArray<SQLMigration>,
-  partialOptions?: Partial<MigratorOptions> & MigrationHashMismatchOptions,
+  partialOptions?: Partial<
+    MigratorOptions<NoInfer<InferTimeoutsFromConnection<ConnectionType>>>
+  > &
+    MigrationHashMismatchOptions,
 ): Promise<RunSQLMigrationsResult> => {
   const options = {
     ...migratorOptionsFor(pool.driverType, partialOptions),
@@ -160,14 +179,18 @@ export const runSQLMigrations = async (
 
 const migratorOptionsFor = (
   driverType: DatabaseDriverType,
-  partialOptions: Partial<MigratorOptions> = {},
-): MigratorOptions => {
+  partialOptions: Partial<MigratorOptions<SQLTimeouts>> = {},
+): MigratorOptions<SQLTimeouts> => {
   const databaseType = fromDatabaseDriverType(driverType).databaseType;
   const defaultOptions = getDefaultMigratorOptionsFromRegistry(databaseType);
 
   return {
     ...defaultOptions,
     ...partialOptions,
+    timeouts: mergeSQLTimeouts(
+      defaultOptions.timeouts,
+      partialOptions.timeouts,
+    ),
     migrationTable:
       partialOptions.migrationTable ?? defaultOptions.migrationTable,
     lock: {
@@ -190,7 +213,7 @@ const migratorOptionsFor = (
 
 const validateMigrationDryRun = (
   driverType: DatabaseDriverType,
-  dryRun: MigratorOptions['dryRun'],
+  dryRun: MigratorOptions<SQLTimeouts>['dryRun'],
 ): void => {
   const supportsTransactions =
     getDatabaseMetadata(driverType)?.capabilities.supportsTransactions;
@@ -205,7 +228,7 @@ const runPendingSQLMigrations = async (
   migrations: ReadonlyArray<SQLMigration>,
   prepared: ReadonlyArray<PreparedSQLMigration>,
   pending: ReadonlyArray<PendingSQLMigration>,
-  options: MigratorOptions & { overrideMigrationHashes?: boolean },
+  options: MigratorOptions<SQLTimeouts> & { overrideMigrationHashes?: boolean },
 ): Promise<RunSQLMigrationsResult> => {
   validateMigrationNames(pending);
 
@@ -214,7 +237,10 @@ const runPendingSQLMigrations = async (
     lockId: MIGRATIONS_LOCK_ID,
     ...options.lock?.options,
   };
-  const applyWithLock = (execute: SQLExecutor) =>
+  const applyWithLock = (
+    execute: SQLExecutor,
+    executionOptions: MigratorOptions<SQLTimeouts>,
+  ) =>
     databaseLock.withAcquire(
       execute,
       async () => {
@@ -223,28 +249,57 @@ const runPendingSQLMigrations = async (
             ? pending
             : selectPendingMigrations(
                 prepared,
-                await readMigrationHistory(pool.driverType, execute, options),
+                await readMigrationHistory(
+                  pool.driverType,
+                  execute,
+                  executionOptions,
+                ),
                 options,
               );
         await applySQLMigrations(
           pool.driverType,
           execute,
           pendingUnderLock,
-          options,
+          executionOptions,
         );
         return migrationRunResult(migrations, pendingUnderLock);
       },
       lockOptions,
     );
 
-  if (options.execute) return applyWithLock(options.execute);
+  if (options.execute) return applyWithLock(options.execute, options);
 
+  const transactionOptions = {
+    ...options.transactionOptions,
+    ...(options.timeouts === undefined
+      ? {}
+      : {
+          statementTimeoutMS:
+            options.migrationTimeoutMS ??
+            options.transactionOptions?.statementTimeoutMS,
+          lockTimeoutMS: options.lockTimeoutMS,
+        }),
+    timeouts: mergeSQLTimeouts(
+      options.transactionOptions?.timeouts,
+      options.timeouts,
+    ),
+  };
   return pool.withTransaction(
-    async ({ execute }) => ({
+    async ({ execute }: WithSQLExecutor) => ({
       success: options.dryRun !== 'transactional',
-      result: await applyWithLock(execute),
+      result: await applyWithLock(
+        execute,
+        options.timeouts === undefined
+          ? options
+          : {
+              ...options,
+              timeouts: undefined,
+              migrationTimeoutMS: undefined,
+              lockTimeoutMS: undefined,
+            },
+      ),
     }),
-    options.transactionOptions,
+    transactionOptions,
   );
 };
 
@@ -263,7 +318,7 @@ const applySQLMigrations = async (
   driverType: DatabaseDriverType,
   execute: SQLExecutor,
   pending: ReadonlyArray<PendingSQLMigration>,
-  options: MigratorOptions,
+  options: MigratorOptions<SQLTimeouts>,
 ): Promise<void> => {
   if (pending.length === 0) return;
   const databaseType = fromDatabaseDriverType(driverType).databaseType;
@@ -277,6 +332,7 @@ const applySQLMigrations = async (
     if (sqls.length === 0) continue;
     await execute.batchCommand(sqls, {
       timeoutMS: options.migrationTimeoutMS,
+      timeouts: options.timeouts,
       lockTimeoutMS: options.lockTimeoutMS,
     });
   }
@@ -293,6 +349,7 @@ const applySQLMigrations = async (
         ],
         {
           timeoutMS: options.migrationTimeoutMS,
+          timeouts: options.timeouts,
           lockTimeoutMS: options.lockTimeoutMS,
         },
       );
@@ -351,7 +408,7 @@ export const combineMigrations = (
 const readMigrationHistory = async (
   driverType: DatabaseDriverType,
   execute: SQLExecutor,
-  options: MigratorOptions,
+  options: MigratorOptions<SQLTimeouts>,
 ): Promise<Map<string, string>> => {
   const databaseType = fromDatabaseDriverType(driverType).databaseType;
   const metadata = getDatabaseMetadata(driverType);
@@ -368,6 +425,7 @@ const readMigrationHistory = async (
     migrationTable.tableName,
     {
       timeoutMS: options.migrationTimeoutMS,
+      timeouts: options.timeouts,
       lockTimeoutMS: options.lockTimeoutMS,
       databaseSchemaName: options.migrationTable?.schemaName,
     },
@@ -378,6 +436,7 @@ const readMigrationHistory = async (
       SQL`SELECT name, sql_hash AS "sqlHash" FROM ${migrationTable}`,
       {
         timeoutMS: options.migrationTimeoutMS,
+        timeouts: options.timeouts,
         lockTimeoutMS: options.lockTimeoutMS,
       },
     );
@@ -390,7 +449,7 @@ const inspectSQLMigrations = async (
   driverType: DatabaseDriverType,
   migrations: ReadonlyArray<SQLMigration>,
   history: ReadonlyMap<string, string>,
-  options: MigratorOptions & { overrideMigrationHashes?: boolean },
+  options: MigratorOptions<SQLTimeouts> & { overrideMigrationHashes?: boolean },
 ): Promise<{
   prepared: PreparedSQLMigration[];
   pending: PendingSQLMigration[];
@@ -420,7 +479,7 @@ const inspectSQLMigrations = async (
 const selectPendingMigrations = (
   prepared: ReadonlyArray<PreparedSQLMigration>,
   history: ReadonlyMap<string, string>,
-  options: MigratorOptions & { overrideMigrationHashes?: boolean },
+  options: MigratorOptions<SQLTimeouts> & { overrideMigrationHashes?: boolean },
 ): PendingSQLMigration[] =>
   prepared
     .map((migration) =>
@@ -435,7 +494,7 @@ const selectPendingMigrations = (
 const selectPendingMigration = (
   { migration, sqls, sqlHash }: PreparedSQLMigration,
   recordedHash: string | undefined,
-  options: MigratorOptions & { overrideMigrationHashes?: boolean },
+  options: MigratorOptions<SQLTimeouts> & { overrideMigrationHashes?: boolean },
 ): PendingSQLMigration | undefined => {
   if (recordedHash === undefined)
     return { migration, sqls, sqlHash, overrideHash: false };

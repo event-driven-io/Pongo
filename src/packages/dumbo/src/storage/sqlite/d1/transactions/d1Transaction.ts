@@ -2,6 +2,7 @@ import {
   databaseTransaction,
   executeInNestedTransaction,
   InvalidOperationError,
+  rejectSQLTimeouts,
   sqlExecutor,
   type DatabaseTransaction,
   type DatabaseTransactionOptions,
@@ -20,7 +21,9 @@ export type D1Transaction = DatabaseTransaction<
   D1TransactionOptions
 >;
 
-export type D1TransactionOptions = DatabaseTransactionOptions & {
+export type D1TransactionOptions = DatabaseTransactionOptions<
+  Record<string, never>
+> & {
   d1Session?: D1SessionOptions;
   mode?: D1TransactionMode;
 };
@@ -43,6 +46,7 @@ export const d1Transaction =
   (
     context: DbClientTransactionContext<D1Client, D1TransactionOptions>,
   ): D1Transaction => {
+    rejectSQLTimeouts(context.options.timeouts);
     const { client: getClient, onTransactionFinished, options } = context;
     const allowNestedTransactions = options.allowNestedTransactions;
     const mode = options.mode;
@@ -99,8 +103,10 @@ export const d1Transaction =
           return Promise.resolve(sessionClient);
         },
       }),
-      withTransaction: (handle, options) =>
-        executeInNestedTransaction(transaction, handle, options),
+      withTransaction: async (handle, options) => {
+        rejectSQLTimeouts(options?.timeouts);
+        return executeInNestedTransaction(transaction, handle, options);
+      },
       _transactionOptions: options,
     };
 

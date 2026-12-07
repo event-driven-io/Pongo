@@ -14,6 +14,7 @@ describe('typing schema component migrator calls', () => {
       | 'overrideMigrationHashes'
       | 'migrationTimeoutMS'
       | 'lockTimeoutMS'
+      | 'timeouts'
     >();
   });
 
@@ -44,6 +45,7 @@ describe('typing schema component migrator calls', () => {
       | 'ignoreMigrationHashMismatch'
       | 'migrationTimeoutMS'
       | 'lockTimeoutMS'
+      | 'timeouts'
     >();
   });
 });

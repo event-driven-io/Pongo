@@ -2,6 +2,7 @@ import {
   Abort,
   databaseTransaction,
   InvalidOperationError,
+  rejectSQLTimeouts,
   nestedTransactionNotAllowed,
   sqlExecutor,
   toTransactionResult,
@@ -20,7 +21,7 @@ import {
 import { cloudflareDurableObjectSQLiteSQLExecutor } from '../execute';
 
 export type CloudflareDurableObjectSQLiteTransactionOptions = Omit<
-  DatabaseTransactionOptions,
+  DatabaseTransactionOptions<Record<string, never>>,
   'readonly'
 >;
 
@@ -213,6 +214,7 @@ const createTransaction = (
     ): Promise<Result> => {
       lifecycle.assertCanStart();
       const resolvedOptions = { ...context.options, ...options };
+      rejectSQLTimeouts(resolvedOptions.timeouts);
       Abort.throwIfAborted(resolvedOptions);
 
       const client = await lifecycle.resolveClient();
@@ -267,6 +269,7 @@ export const cloudflareDurableObjectSQLiteTransaction = (
     getClient: Promise<CloudflareDurableObjectSQLiteClient>,
     factoryOptions?: CloudflareDurableObjectSQLiteTransactionOptions,
   ): CloudflareDurableObjectSQLiteTransaction => {
+    rejectSQLTimeouts(factoryOptions?.timeouts);
     return createTransaction({
       connection,
       getClient,
