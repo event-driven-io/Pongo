@@ -7,6 +7,5 @@ export default defineConfig({
     ...shared.test,
     name: '@event-driven-io/pongo-shims',
     passWithNoTests: true,
-    exclude: [...(shared.test?.exclude ?? []), '**/*.type.spec.ts'],
   },
 });

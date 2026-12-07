@@ -18,6 +18,7 @@ export default defineConfig({
     include: ['**/*.spec.ts'],
     exclude: [
       '**/*.browser.spec.ts',
+      '**/*.type.spec.ts',
       '**/src/storage/sqlite/durableObject/**/*.int.spec.ts',
       '**/src/storage/sqlite/durableObject/**/*.e2e.spec.ts',
       '**/src/e2e/sqlite/durableObject/**/*.int.spec.ts',

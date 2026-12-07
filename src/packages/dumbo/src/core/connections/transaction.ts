@@ -1,5 +1,4 @@
 import { InvalidOperationError } from '../errors';
-import { executeAndCloseConnection } from './connection';
 import {
   mergeSQLTimeouts,
   type SQLTimeouts,
@@ -414,6 +413,20 @@ export const transactionFactoryWithDbClient = <
   };
 };
 
+const wrapInConnectionClosure = async <
+  ConnectionType extends AnyConnection = AnyConnection,
+  Result = unknown,
+>(
+  connection: ConnectionType,
+  handle: () => Promise<Result>,
+) => {
+  try {
+    return await handle();
+  } finally {
+    await connection.close();
+  }
+};
+
 export const transactionFactoryWithNewConnection = <
   ConnectionType extends AnyConnection = AnyConnection,
 >(
@@ -430,9 +443,9 @@ export const transactionFactoryWithNewConnection = <
     return {
       ...transaction,
       commit: () =>
-        executeAndCloseConnection(connection, () => transaction.commit()),
+        wrapInConnectionClosure(connection, () => transaction.commit()),
       rollback: () =>
-        executeAndCloseConnection(connection, () => transaction.rollback()),
+        wrapInConnectionClosure(connection, () => transaction.rollback()),
     };
   },
   withTransaction: (handle, options) => {
@@ -442,7 +455,7 @@ export const transactionFactoryWithNewConnection = <
     const connection = connect({ abort: Abort.from(options) });
     const withTx =
       connection.withTransaction as WithDatabaseTransactionFactory<ConnectionType>['withTransaction'];
-    return executeAndCloseConnection(connection, () => withTx(handle, options));
+    return wrapInConnectionClosure(connection, () => withTx(handle, options));
   },
 });
 

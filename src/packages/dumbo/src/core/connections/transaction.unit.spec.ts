@@ -89,6 +89,7 @@ const makeConnection = (): TestConnection =>
     },
     transaction: () => makeTransaction(),
     withTransaction: makeTransaction().withTransaction,
+    _connectionOptions: {},
     _transactionType: makeTransaction(),
   }) satisfies TestConnection;
 

@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitest/config';
 import { openTelemetry } from './vitest.shared.ts';
+import { typeProjects } from './vitest.types.config.ts';
 
 export default defineConfig({
   test: {
@@ -18,6 +19,7 @@ export default defineConfig({
       'packages/testing/vitest.unit.config.ts',
       'packages/testing/vitest.postgresql.config.ts',
       'packages/testing/vitest.mongodb.config.ts',
+      ...typeProjects,
       {
         extends: false,
         test: {

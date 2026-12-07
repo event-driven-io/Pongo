@@ -1,10 +1,5 @@
-import type { SQLTimeouts } from './timeouts';
-import { rejectSQLTimeouts } from './timeouts';
-import {
-  executeAndCloseConnection,
-  type Connection,
-  type InferTimeoutsFromConnection,
-} from '../connections';
+import { rejectSQLTimeouts, type SQLTimeouts } from './timeouts';
+import type { Connection, InferTimeoutsFromConnection } from '../connections';
 import { Abort, type AbortContext, type AbortOptions } from '../taskProcessing';
 import type { DatabaseDriverType } from '../drivers';
 import { DumboError, type DumboErrorOptions } from '../errors';
@@ -305,19 +300,16 @@ export const executeInNewConnection = async <
   handle: (connection: ConnectionType) => Promise<Result>,
   options: {
     connection: (context: AbortContext) => Promise<ConnectionType>;
-  } & AbortOptions & {
-      timeouts?: InferTimeoutsFromConnection<ConnectionType> | undefined;
-    },
+  } & AbortOptions,
 ) => {
   Abort.throwIfAborted(options);
 
   const connection = await options.connection({ abort: Abort.from(options) });
-  return executeAndCloseConnection(connection, () =>
-    executeInAmbientConnection(handle, {
-      ...options,
-      connection: () => Promise.resolve(connection),
-    }),
-  );
+  try {
+    return await handle(connection);
+  } finally {
+    await connection.close();
+  }
 };
 
 export const executeInAmbientConnection = async <
@@ -327,15 +319,11 @@ export const executeInAmbientConnection = async <
   handle: (connection: ConnectionType) => Promise<Result>,
   options: {
     connection: (context: AbortContext) => Promise<ConnectionType>;
-  } & AbortOptions & {
-      timeouts?: InferTimeoutsFromConnection<ConnectionType> | undefined;
-    },
+  } & AbortOptions & { timeouts?: SQLTimeouts | undefined },
 ) => {
   Abort.throwIfAborted(options);
+  rejectSQLTimeouts(options.timeouts);
 
   const connection = await options.connection({ abort: Abort.from(options) });
-  if (connection.withConnection)
-    return connection.withConnection(() => handle(connection), options);
-  rejectSQLTimeouts(options.timeouts);
   return handle(connection);
 };
