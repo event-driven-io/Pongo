@@ -59,8 +59,7 @@ export type DatabaseConnectionOptions<
 };
 
 export type InferConnectionOptionsFromConnection<C extends AnyConnection> =
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  C extends Connection<any, any, any, any, infer CO> ? CO : never;
+  C['_connectionOptions'];
 
 export type InferTimeoutsFromConnection<C extends AnyConnection> = NonNullable<
   InferConnectionOptionsFromConnection<C>['timeouts']
@@ -199,8 +198,7 @@ export const createAmbientConnection = <
       Executor,
       InferTimeoutsFromConnection<ConnectionType>
     >(executor({ serializer }), { connect: open }),
-    _connectionOptions: (options.connectionOptions ??
-      {}) as InferConnectionOptionsFromConnection<ConnectionType>,
+    _connectionOptions: options.connectionOptions ?? {},
     _transactionType:
       undefined as unknown as InferTransactionFromConnection<ConnectionType>,
   };
@@ -275,8 +273,7 @@ export const createSingletonConnection = <
       Executor,
       InferTimeoutsFromConnection<ConnectionType>
     >(executor({ serializer }), { connect: getClient }),
-    _connectionOptions: (options.connectionOptions ??
-      {}) as InferConnectionOptionsFromConnection<ConnectionType>,
+    _connectionOptions: options.connectionOptions ?? {},
     _transactionType:
       undefined as unknown as InferTransactionFromConnection<ConnectionType>,
   };
@@ -334,8 +331,7 @@ export const createTransientConnection = <
     >(executor({ serializer }), {
       connect: openIfNotAborted,
     }),
-    _connectionOptions: (options.connectionOptions ??
-      {}) as InferConnectionOptionsFromConnection<ConnectionType>,
+    _connectionOptions: options.connectionOptions ?? {},
     _transactionType:
       undefined as unknown as InferTransactionFromConnection<ConnectionType>,
   };
@@ -394,8 +390,7 @@ export const createConnection = <
       Executor,
       InferTimeoutsFromConnection<ConnectionType>
     >(executor({ serializer }), { connect: getClient }),
-    _connectionOptions: (options.connectionOptions ??
-      {}) as InferConnectionOptionsFromConnection<ConnectionType>,
+    _connectionOptions: options.connectionOptions ?? {},
     _transactionType:
       undefined as unknown as InferTransactionFromConnection<ConnectionType>,
   };

@@ -5,6 +5,7 @@ import type {
   DatabaseConnectionOptions,
   InferConnectionOptionsFromConnection,
   InferTimeoutsFromConnection,
+  DatabaseTransaction,
   DatabaseTransactionOptions,
   WithConnectionOptions,
 } from '../connections';
@@ -53,6 +54,13 @@ import type {
 } from '../../storage/sqlite/core';
 
 const component = schemaComponent('timeouts', { migrations: () => [] });
+
+type CustomConnection = Connection<
+  CustomConnection,
+  'PostgreSQL:custom',
+  { readonly custom: unique symbol },
+  DatabaseTransaction<CustomConnection>
+>;
 
 describe('driver-specific timeout options', () => {
   it('uses the common timeout type when a connection driver is not known', () => {
@@ -153,6 +161,33 @@ describe('driver-specific timeout options', () => {
         DatabaseConnectionOptions<SQLite3DriverType>
       >
     >().toBeObject();
+  });
+
+  it('lets a connection declare transaction timeouts that differ from its own', () => {
+    type PgTransactionTimeouts = PgTimeouts & {
+      idleInTransactionMS?: number | undefined;
+    };
+    type Options = DatabaseConnectionOptions<
+      PgDriverType,
+      PgTimeouts,
+      DatabaseTransactionOptions<PgTransactionTimeouts>
+    >;
+    expectTypeOf<{
+      timeouts: { lockMS: number };
+      transactionOptions: { timeouts: { idleInTransactionMS: number } };
+    }>().toExtend<Options>();
+    expectTypeOf<{
+      timeouts: { idleInTransactionMS: number };
+    }>().not.toExtend<Options>();
+  });
+
+  it('lets a custom connection declare its transaction with default options', () => {
+    expectTypeOf<
+      InferTimeoutsFromConnection<CustomConnection>
+    >().toEqualTypeOf<SQLTimeouts>();
+    expectTypeOf<
+      CustomConnection['_transactionType']['_transactionOptions']
+    >().toEqualTypeOf<DatabaseTransactionOptions<SQLTimeouts>>();
   });
 
   it('accepts the existing explicit component type argument', () => {
