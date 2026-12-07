@@ -237,7 +237,10 @@ const runPendingSQLMigrations = async (
     lockId: MIGRATIONS_LOCK_ID,
     ...options.lock?.options,
   };
-  const applyWithLock = (execute: SQLExecutor) =>
+  const applyWithLock = (
+    execute: SQLExecutor,
+    executionOptions: MigratorOptions<SQLTimeouts>,
+  ) =>
     databaseLock.withAcquire(
       execute,
       async () => {
@@ -246,28 +249,57 @@ const runPendingSQLMigrations = async (
             ? pending
             : selectPendingMigrations(
                 prepared,
-                await readMigrationHistory(pool.driverType, execute, options),
+                await readMigrationHistory(
+                  pool.driverType,
+                  execute,
+                  executionOptions,
+                ),
                 options,
               );
         await applySQLMigrations(
           pool.driverType,
           execute,
           pendingUnderLock,
-          options,
+          executionOptions,
         );
         return migrationRunResult(migrations, pendingUnderLock);
       },
       lockOptions,
     );
 
-  if (options.execute) return applyWithLock(options.execute);
+  if (options.execute) return applyWithLock(options.execute, options);
 
+  const transactionOptions = {
+    ...options.transactionOptions,
+    ...(options.timeouts === undefined
+      ? {}
+      : {
+          statementTimeoutMS:
+            options.migrationTimeoutMS ??
+            options.transactionOptions?.statementTimeoutMS,
+          lockTimeoutMS: options.lockTimeoutMS,
+        }),
+    timeouts: mergeSQLTimeouts(
+      options.transactionOptions?.timeouts,
+      options.timeouts,
+    ),
+  };
   return pool.withTransaction(
     async ({ execute }: WithSQLExecutor) => ({
       success: options.dryRun !== 'transactional',
-      result: await applyWithLock(execute),
+      result: await applyWithLock(
+        execute,
+        options.timeouts === undefined
+          ? options
+          : {
+              ...options,
+              timeouts: undefined,
+              migrationTimeoutMS: undefined,
+              lockTimeoutMS: undefined,
+            },
+      ),
     }),
-    options.transactionOptions,
+    transactionOptions,
   );
 };
 

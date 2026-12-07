@@ -13,13 +13,14 @@ import {
   it,
 } from 'vitest';
 import {
+  JSONSerializer,
   LockNotAvailableError,
   schemaComponent,
   single,
   SQL,
   sqlMigration,
 } from '../../../../core';
-import { endPgPool, getPgPool, pgPool } from '.';
+import { endPgPool, getPgPool, pgPool, pgTransaction } from '.';
 import { schemaComponentMigrator } from '../../../../core';
 
 describe('PostgreSQL driver timeout options', () => {
@@ -121,6 +122,51 @@ describe('PostgreSQL driver timeout options', () => {
     });
   });
 
+  it('applies scope timeouts to a pool created from an existing connection', async () => {
+    await pool.withConnection(async (connection) => {
+      const ambient = pgPool({ connection });
+      await ambient.withConnection(
+        async (scoped) => {
+          assert.deepEqual(await single(scoped.execute.query(settingsSQL)), {
+            statement_timeout: '4s',
+            lock_timeout: '50ms',
+          });
+        },
+        { timeouts: { lockMS: 50 } },
+      );
+      assert.deepEqual(await single(connection.execute.query(settingsSQL)), {
+        statement_timeout: '4s',
+        lock_timeout: '2s',
+      });
+    });
+  });
+
+  it('keeps the outer transaction for a scope with timeouts on an existing connection', async () => {
+    await assert.rejects(
+      pool.withTransaction(
+        async (transaction) => {
+          await transaction.execute.command(SQL`CREATE TABLE scoped (id INT)`);
+          await pgPool({ connection: transaction.connection }).withConnection(
+            (scoped) =>
+              scoped.withTransaction((nested) =>
+                nested.execute.command(SQL`INSERT INTO scoped VALUES (1)`),
+              ),
+            { timeouts: { lockMS: 50 } },
+          );
+          throw new Error('rollback');
+        },
+        { allowNestedTransactions: true },
+      ),
+      /rollback/,
+    );
+    assert.deepEqual(
+      await single(
+        pool.execute.query(SQL`SELECT to_regclass('scoped') AS scoped`),
+      ),
+      { scoped: null },
+    );
+  });
+
   it('merges a migration override per field and restores connection defaults', async () => {
     const component = schemaComponent('observations', {
       migrations: () => [
@@ -213,6 +259,22 @@ describe('PostgreSQL driver timeout options', () => {
     }
   });
 
+  it('applies the transaction lock timeout until the transaction ends', async () => {
+    await pool.withTransaction(
+      async (transaction) => {
+        assert.deepEqual(await single(transaction.execute.query(settingsSQL)), {
+          statement_timeout: '4s',
+          lock_timeout: '75ms',
+        });
+      },
+      { lockTimeoutMS: 75 },
+    );
+    assert.deepEqual(await single(pool.execute.query(settingsSQL)), {
+      statement_timeout: '4s',
+      lock_timeout: '2s',
+    });
+  });
+
   it('applies both timeouts to a batch and restores them after the batch', async () => {
     const results = await pool.execute.batchQuery([settingsSQL, settingsSQL], {
       timeouts: { statementMS: 0, lockMS: 50 },
@@ -289,6 +351,38 @@ describe('PostgreSQL driver timeout options', () => {
     } finally {
       await statementPool.close();
       await lockPool.close();
+    }
+  });
+
+  it('keeps one leased client for a transaction created from a native pool', async () => {
+    const native = new pg.Pool({
+      connectionString: database.connectionString,
+      max: 2,
+    });
+    const connection = await pool.connection();
+    const transaction = pgTransaction(
+      () => connection,
+      JSONSerializer,
+    )({
+      client: Promise.resolve(native),
+      options: {},
+      onTransactionFinished() {},
+    });
+    const backendPid = () =>
+      single(
+        transaction.execute.query<{ pid: number }>(
+          SQL`SELECT pg_backend_pid() AS pid`,
+        ),
+      );
+    try {
+      await transaction.begin();
+      const [first, second] = await Promise.all([backendPid(), backendPid()]);
+      assert.equal(first.pid, second.pid);
+      await transaction.commit();
+      assert.equal(native.idleCount, native.totalCount);
+    } finally {
+      await connection.close();
+      await native.end();
     }
   });
 

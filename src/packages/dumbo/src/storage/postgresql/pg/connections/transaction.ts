@@ -10,7 +10,7 @@ import {
   type JSONSerializer,
   type InferTransactionFromConnection,
 } from '../../../../core';
-import { pgSQLExecutor } from '../execute';
+import { isPgNativePool, pgSQLExecutor } from '../execute';
 import {
   restoreTimeouts,
   restoreTimeoutsSQL,
@@ -22,6 +22,7 @@ import {
   type PgTimeouts,
   type PgClientOrPoolClient,
   type PgPoolOrClient,
+  type PgPoolClient,
 } from './connection';
 
 export type PgTransaction = DatabaseTransaction<
@@ -35,6 +36,7 @@ export type PgIsolationLevel =
 export type PgTransactionOptions = DatabaseTransactionOptions<PgTimeouts> & {
   isolationLevel?: PgIsolationLevel;
   useSavepoints?: boolean;
+  lockTimeoutMS?: number | undefined;
 };
 
 const beginSQL = (options: PgTransactionOptions): SQL =>
@@ -65,13 +67,34 @@ export const pgTransaction =
   <DbClient extends PgPoolOrClient = PgPoolOrClient>(
     context: DbClientTransactionContext<DbClient, PgTransactionOptions>,
   ): InferTransactionFromConnection<ConnectionType> => {
-    const { onTransactionFinished, options } = context;
-    const getClient = context.client as Promise<PgClientOrPoolClient>;
+    const { options } = context;
+    let leasedClient: PgPoolClient | undefined;
+    let timeoutRestoreFailed = false;
+    const getClient: Promise<PgClientOrPoolClient> = context.client.then(
+      async (client) => {
+        const source: PgPoolOrClient = client;
+        if (!isPgNativePool(source)) return source;
+        leasedClient = await source.connect();
+        return leasedClient;
+      },
+    );
+    const recordTimeoutRestoreError = (error: unknown) => {
+      timeoutRestoreFailed = true;
+      onTimeoutRestoreError?.(error);
+    };
+    const onTransactionFinished = () => {
+      leasedClient?.release(timeoutRestoreFailed ? true : undefined);
+      leasedClient = undefined;
+      context.onTransactionFinished();
+    };
     const allowNestedTransactions = options.allowNestedTransactions ?? false;
     const useSavepoints = options.useSavepoints ?? false;
     let previousTimeouts: Awaited<ReturnType<typeof setTimeouts>>;
     const execute = sqlExecutor(
-      pgSQLExecutor({ serializer, onTimeoutRestoreError }),
+      pgSQLExecutor({
+        serializer,
+        onTimeoutRestoreError: recordTimeoutRestoreError,
+      }),
       { connect: () => getClient },
     );
 
@@ -84,6 +107,7 @@ export const pgTransaction =
             client,
             {
               timeoutMS: options.statementTimeoutMS,
+              lockTimeoutMS: options.lockTimeoutMS,
               timeouts: options.timeouts,
             },
             serializer,
@@ -148,7 +172,7 @@ export const pgTransaction =
                 client,
                 previous,
                 serializer,
-                onTimeoutRestoreError,
+                recordTimeoutRestoreError,
               );
             }
           },

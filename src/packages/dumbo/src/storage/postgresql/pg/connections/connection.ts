@@ -4,13 +4,10 @@ import {
   createConnection,
   tracer,
   transactionFactoryWithDbClient,
-  Abort,
   type Connection,
   type DatabaseTransaction,
+  type InferConnectionOptionsFromConnection,
   type InferDbClientFromConnection,
-  type InferTimeoutsFromConnection,
-  type AbortContext,
-  type WithConnectionOptions,
   type SQLTimeouts,
 } from '../../../../core';
 import type { PostgreSQLDriverType } from '../../core';
@@ -85,12 +82,9 @@ const pgConnectionLifecycle = <Client extends PgClientOrPoolClient>(
   const onTimeoutRestoreError = (error: unknown) => {
     timeoutRestoreError = error;
   };
-  const closeClient = async (
-    client: Client,
-    error?: unknown,
-  ): Promise<void> => {
+  const closeClient = async (client: Client): Promise<void> => {
     await restoreTimeouts(client, previous, serializer, onTimeoutRestoreError);
-    await close(client, error ?? timeoutRestoreError);
+    await close(client, timeoutRestoreError);
   };
   return {
     onTimeoutRestoreError,
@@ -115,8 +109,7 @@ const pgConnectionLifecycle = <Client extends PgClientOrPoolClient>(
         throw error;
       }
     },
-    close: (client: Client, error?: unknown): Promise<void> =>
-      (closing ??= closeClient(client, error)),
+    close: (client: Client): Promise<void> => (closing ??= closeClient(client)),
   };
 };
 
@@ -146,16 +139,15 @@ export function pgConnection(
     : pgPoolClientConnection(options);
 }
 
-const createPgConnection = <ConnectionType extends PgConnection>(options: {
-  connect: () => Promise<InferDbClientFromConnection<ConnectionType>>;
-  close: (
-    client: InferDbClientFromConnection<ConnectionType>,
-    error?: unknown,
-  ) => Promise<void>;
-  serializer: JSONSerializer;
-  timeouts?: PgTimeouts | undefined;
-  transactionOptions?: PgTransactionOptions;
-}): ConnectionType => {
+const createPgConnection = <ConnectionType extends PgConnection>(
+  options: InferConnectionOptionsFromConnection<ConnectionType> & {
+    connect: () => Promise<InferDbClientFromConnection<ConnectionType>>;
+    close: (
+      client: InferDbClientFromConnection<ConnectionType>,
+      error?: unknown,
+    ) => Promise<void>;
+  },
+): ConnectionType => {
   const lifecycle = pgConnectionLifecycle(
     options.connect,
     options.timeouts,
@@ -182,37 +174,7 @@ const createPgConnection = <ConnectionType extends PgConnection>(options: {
         onTimeoutRestoreError: lifecycle.onTimeoutRestoreError,
       }),
     serializer: options.serializer,
-    withConnection:
-      (connection) =>
-      async <Result>(
-        handle: (
-          connection: ConnectionType,
-          context: AbortContext,
-        ) => Promise<Result>,
-        scopeOptions?: WithConnectionOptions<
-          InferTimeoutsFromConnection<ConnectionType>
-        >,
-      ): Promise<Result> => {
-        Abort.throwIfAborted(scopeOptions);
-        const context = { abort: Abort.from(scopeOptions) };
-        if (!scopeOptions?.timeouts) return handle(connection(), context);
-        const client = await connection().open(context);
-        const previous = await setTimeouts(
-          client,
-          scopeOptions,
-          options.serializer,
-        );
-        try {
-          return await handle(connection(), context);
-        } finally {
-          await restoreTimeouts(
-            client,
-            previous,
-            options.serializer,
-            lifecycle.onTimeoutRestoreError,
-          );
-        }
-      },
+    connectionOptions: options,
   });
 };
 
