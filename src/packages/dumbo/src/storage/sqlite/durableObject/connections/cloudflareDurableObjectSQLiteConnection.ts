@@ -1,6 +1,10 @@
 import type { DurableObjectStorage } from '@cloudflare/workers-types';
 import { rejectSQLTimeouts } from '../../../../core';
-import type { Connection, JSONSerializer } from '../../../../core';
+import type {
+  Connection,
+  DatabaseConnectionOptions,
+  JSONSerializer,
+} from '../../../../core';
 import {
   sqliteAmbientClientConnection,
   type SQLiteDriverType,
@@ -40,13 +44,15 @@ type CloudflareDurableObjectSQLiteConnectionSource =
       storage: DurableObjectStorage;
     };
 
-export type CloudflareDurableObjectSQLiteConnectionOptions = {
-  driverType?: CloudflareDurableObjectSQLiteDriverType;
-  timeouts?: never;
-  transactionOptions?: CloudflareDurableObjectSQLiteTransactionOptions;
-} & CloudflareDurableObjectSQLiteConnectionSource & {
-    serializer: JSONSerializer;
-  };
+export type CloudflareDurableObjectSQLiteConnectionOptions =
+  DatabaseConnectionOptions<
+    CloudflareDurableObjectSQLiteDriverType,
+    never,
+    CloudflareDurableObjectSQLiteTransactionOptions
+  > &
+    CloudflareDurableObjectSQLiteConnectionSource & {
+      serializer: JSONSerializer;
+    };
 
 export const cloudflareDurableObjectSQLiteConnection = (
   options: CloudflareDurableObjectSQLiteConnectionOptions,

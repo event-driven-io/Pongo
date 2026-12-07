@@ -78,8 +78,8 @@ export type SQLiteClientConnection<
   DriverType extends SQLiteDriverType = SQLiteDriverType,
   SQLiteClientType extends SQLiteClient = SQLiteClient,
   TransactionType extends DatabaseTransaction<Self> = DatabaseTransaction<Self>,
-  ConnectionOptionsType extends DatabaseConnectionOptions =
-    DatabaseConnectionOptions,
+  ConnectionOptionsType extends DatabaseConnectionOptions<DriverType> =
+    DatabaseConnectionOptions<DriverType>,
 > = Connection<
   Self,
   DriverType,
@@ -93,8 +93,8 @@ export type SQLitePoolClientConnection<
   DriverType extends SQLiteDriverType = SQLiteDriverType,
   SQLitePoolClientType extends SQLitePoolClient = SQLitePoolClient,
   TransactionType extends DatabaseTransaction<Self> = DatabaseTransaction<Self>,
-  ConnectionOptionsType extends DatabaseConnectionOptions =
-    DatabaseConnectionOptions,
+  ConnectionOptionsType extends DatabaseConnectionOptions<DriverType> =
+    DatabaseConnectionOptions<DriverType>,
 > = Connection<
   Self,
   DriverType,
@@ -109,8 +109,8 @@ export type SQLiteConnection<
   SQLiteClientType extends SQLiteClientOrPoolClient =
     SQLiteClient | SQLitePoolClient,
   TransactionType extends DatabaseTransaction<Self> = DatabaseTransaction<Self>,
-  ConnectionOptionsType extends DatabaseConnectionOptions =
-    DatabaseConnectionOptions,
+  ConnectionOptionsType extends DatabaseConnectionOptions<DriverType> =
+    DatabaseConnectionOptions<DriverType>,
 > =
   | (SQLiteClientType extends SQLiteClient
       ? SQLiteClientConnection<

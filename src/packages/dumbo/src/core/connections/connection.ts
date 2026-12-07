@@ -26,8 +26,8 @@ export interface Connection<
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     any
   >,
-  ConnectionOptionsType extends DatabaseConnectionOptions =
-    DatabaseConnectionOptions,
+  ConnectionOptionsType extends DatabaseConnectionOptions<DriverType> =
+    DatabaseConnectionOptions<DriverType>,
 >
   extends
     WithSQLExecutor<NonNullable<ConnectionOptionsType['timeouts']>>,
@@ -47,10 +47,15 @@ export type AnyConnection = Connection<
   DatabaseConnectionOptions
 >;
 
-export type DatabaseConnectionOptions = {
-  driverType?: DatabaseDriverType;
-  timeouts?: SQLTimeouts | undefined;
-  transactionOptions?: DatabaseTransactionOptions<SQLTimeouts>;
+export type DatabaseConnectionOptions<
+  DriverType extends DatabaseDriverType = DatabaseDriverType,
+  Timeouts extends SQLTimeouts = SQLTimeouts,
+  TransactionOptionsType extends DatabaseTransactionOptions<Timeouts> =
+    DatabaseTransactionOptions<Timeouts>,
+> = {
+  driverType?: DriverType;
+  timeouts?: Timeouts | undefined;
+  transactionOptions?: TransactionOptionsType;
 };
 
 export type InferConnectionOptionsFromConnection<C extends AnyConnection> =

@@ -5,6 +5,7 @@ import {
   tracer,
   transactionFactoryWithDbClient,
   type Connection,
+  type DatabaseConnectionOptions,
   type DatabaseTransaction,
   type InferConnectionOptionsFromConnection,
   type InferDbClientFromConnection,
@@ -58,17 +59,19 @@ export type PgClientOptions = {
   close: (client: PgClient, error?: unknown) => Promise<void>;
 };
 
-export type PgClientConnectionOptions = PgClientOptions & {
+type PgConnectionConfiguration = DatabaseConnectionOptions<
+  PgDriverType,
+  PgTimeouts,
+  PgTransactionOptions
+> & {
   serializer: JSONSerializer;
-  transactionOptions?: PgTransactionOptions;
-  timeouts?: PgTimeouts | undefined;
 };
 
-export type PgPoolClientConnectionOptions = PgPoolClientOptions & {
-  serializer: JSONSerializer;
-  transactionOptions?: PgTransactionOptions;
-  timeouts?: PgTimeouts | undefined;
-};
+export type PgClientConnectionOptions = PgClientOptions &
+  PgConnectionConfiguration;
+
+export type PgPoolClientConnectionOptions = PgPoolClientOptions &
+  PgConnectionConfiguration;
 
 const pgConnectionLifecycle = <Client extends PgClientOrPoolClient>(
   connect: () => Promise<Client>,
