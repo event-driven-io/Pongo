@@ -1,26 +1,24 @@
 import {
   createSingletonConnectionPool,
-  type ConnectionPool,
   type WithDatabaseTransactionFactory,
+  type ConnectionPool,
+  type InferTransactionFromConnection,
+  type InferTransactionOptionsFromConnection,
   type AbortContext,
   type AbortOptions,
   type PoolCloseOptions,
-  executeInAmbientConnection,
+  type TransactionResult,
 } from '../../../../core';
 import { guardExclusiveAccess } from '../../../../core/taskProcessing';
-import type { AnySQLiteConnection } from '../connections';
+import type { AnySQLiteConnection } from '../../core';
 
 export const DEFAULT_SQLITE_MAX_TASK_IDLE_TIME_MS = 30_000;
 
-export type SQLiteActiveConnection<
-  SQLiteConnectionType extends AnySQLiteConnection,
-> = {
+export type SQLiteActiveConnection<SQLiteConnectionType> = {
   connection: SQLiteConnectionType;
 };
 
-export type SQLiteConnectionContext<
-  SQLiteConnectionType extends AnySQLiteConnection,
-> = {
+export type SQLiteConnectionContext<SQLiteConnectionType> = {
   current: () => SQLiteActiveConnection<SQLiteConnectionType> | undefined;
   run: <Result>(
     active: SQLiteActiveConnection<SQLiteConnectionType>,
@@ -46,7 +44,7 @@ export const createSQLiteConnectionContext = <
   };
 };
 
-export type SQLiteSingletonPoolOptions<
+export type SQLite3SingletonPoolOptions<
   SQLiteConnectionType extends AnySQLiteConnection,
 > = {
   driverType: SQLiteConnectionType['driverType'];
@@ -59,10 +57,10 @@ export type SQLiteSingletonPoolOptions<
   connectionContext?: SQLiteConnectionContext<SQLiteConnectionType>;
 };
 
-export const sqliteSingletonPool = <
+export const sqlite3SingletonPool = <
   SQLiteConnectionType extends AnySQLiteConnection,
 >(
-  options: SQLiteSingletonPoolOptions<SQLiteConnectionType>,
+  options: SQLite3SingletonPoolOptions<SQLiteConnectionType>,
 ): ConnectionPool<SQLiteConnectionType> => {
   const inner = createSingletonConnectionPool<SQLiteConnectionType>({
     driverType: options.driverType,
@@ -71,7 +69,7 @@ export const sqliteSingletonPool = <
       ? { closeConnection: options.closeConnection }
       : {}),
   });
-  const connectionGuard = guardExclusiveAccess({
+  const writerGuard = guardExclusiveAccess({
     maxQueueSize: options.maxQueueSize ?? 1000,
     maxTaskIdleTime:
       options.maxTaskIdleTime ?? DEFAULT_SQLITE_MAX_TASK_IDLE_TIME_MS,
@@ -90,7 +88,37 @@ export const sqliteSingletonPool = <
       ? connectionContext.run({ connection }, operation)
       : operation();
 
-  const runOnConnection = <Result>(
+  const transactionAwareConnection = (
+    connection: SQLiteConnectionType,
+  ): SQLiteConnectionType =>
+    connectionContext
+      ? {
+          ...connection,
+          withTransaction: (handle, transactionOptions) =>
+            runInConnectionContext(connection, () =>
+              connection.withTransaction(handle, transactionOptions),
+            ),
+        }
+      : connection;
+
+  const runConnectionTransaction = <Result>(
+    connection: SQLiteConnectionType,
+    handle: (
+      transaction: InferTransactionFromConnection<SQLiteConnectionType>,
+      context: AbortContext,
+    ) => Promise<TransactionResult<Result> | Result>,
+    context: AbortContext,
+    transactionOptions?: InferTransactionOptionsFromConnection<SQLiteConnectionType>,
+  ): Promise<Result> => {
+    const withTransaction =
+      connection.withTransaction as WithDatabaseTransactionFactory<SQLiteConnectionType>['withTransaction'];
+    return withTransaction<Result>(
+      (transaction) => handle(transaction, context),
+      transactionOptions,
+    );
+  };
+
+  const runOnWriterConnection = <Result>(
     handle: (
       connection: SQLiteConnectionType,
       context: AbortContext,
@@ -101,71 +129,97 @@ export const sqliteSingletonPool = <
     if (connection) {
       return inner.withConnection(
         (_connection, context) => handle(connection, context),
-        { abort: options?.abort },
+        options,
       );
     }
 
-    return connectionGuard.execute(
+    return writerGuard.execute(
       (context) =>
-        inner.withConnection((connection) => handle(connection, context), {
-          abort: options?.abort,
-        }),
+        inner.withConnection(
+          (connection) => handle(connection, context),
+          options,
+        ),
       options,
     );
   };
+
+  const withWriterConnection = <Result>(
+    handle: (
+      connection: SQLiteConnectionType,
+      context: AbortContext,
+    ) => Promise<Result>,
+    options?: AbortOptions,
+  ): Promise<Result> =>
+    runOnWriterConnection(
+      (connection, context) =>
+        runInConnectionContext(connection, () =>
+          handle(transactionAwareConnection(connection), context),
+        ),
+      options,
+    );
 
   return {
     driverType: inner.driverType,
     connection: inner.connection.bind(inner),
     transaction: inner.transaction.bind(inner),
     withConnection: (handle, connectionOptions) =>
-      runOnConnection(
+      activeConnection() || !connectionOptions?.readonly
+        ? withWriterConnection(handle, connectionOptions)
+        : inner.withConnection(handle, connectionOptions),
+    withTransaction: (handle, transactionOptions) => {
+      const connection = activeConnection();
+      if (connection) {
+        return inner.withConnection(
+          (_connection, context) =>
+            runConnectionTransaction(
+              connection,
+              handle,
+              context,
+              transactionOptions,
+            ),
+          transactionOptions,
+        );
+      }
+
+      return runOnWriterConnection(
         (connection, context) =>
           runInConnectionContext(connection, () =>
-            executeInAmbientConnection((current) => handle(current, context), {
-              ...connectionOptions,
-              connection: () => Promise.resolve(connection),
-            }),
-          ),
-        connectionOptions,
-      ),
-    withTransaction: (handle, transactionOptions) =>
-      runOnConnection(
-        (connection, context) =>
-          runInConnectionContext(connection, () => {
-            const withTransaction =
-              connection.withTransaction as WithDatabaseTransactionFactory<SQLiteConnectionType>['withTransaction'];
-            return withTransaction(
-              (transaction) => handle(transaction, context),
+            runConnectionTransaction(
+              connection,
+              handle,
+              context,
               transactionOptions,
-            );
-          }),
+            ),
+          ),
         transactionOptions,
-      ),
+      );
+    },
     execute: {
-      query: (sql, queryOptions) =>
-        runOnConnection(
-          (connection) => connection.execute.query(sql, queryOptions),
-          queryOptions,
-        ),
-      batchQuery: (sqls, queryOptions) =>
-        runOnConnection(
-          (connection) => connection.execute.batchQuery(sqls, queryOptions),
-          queryOptions,
-        ),
+      query: (sql, queryOptions) => {
+        const connection = activeConnection();
+        return connection
+          ? connection.execute.query(sql, queryOptions)
+          : inner.execute.query(sql, queryOptions);
+      },
+      batchQuery: (sqls, queryOptions) => {
+        const connection = activeConnection();
+        return connection
+          ? connection.execute.batchQuery(sqls, queryOptions)
+          : inner.execute.batchQuery(sqls, queryOptions);
+      },
       command: (sql, commandOptions) =>
-        runOnConnection(
+        runOnWriterConnection(
           (connection) => connection.execute.command(sql, commandOptions),
           commandOptions,
         ),
       batchCommand: (sqls, commandOptions) =>
-        runOnConnection(
+        runOnWriterConnection(
           (connection) => connection.execute.batchCommand(sqls, commandOptions),
           commandOptions,
         ),
     },
     close: async (closeOptions?: PoolCloseOptions) => {
-      await connectionGuard.stop(closeOptions);
+      await writerGuard.stop(closeOptions);
       await inner.close(closeOptions);
     },
   };

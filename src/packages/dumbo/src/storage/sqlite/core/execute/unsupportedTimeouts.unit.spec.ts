@@ -13,9 +13,9 @@ import {
 import { d1Client } from '../../d1/connections';
 import { cloudflareDurableObjectSQLiteClient } from '../../durableObject/connections';
 
-const options = { timeouts: { busyMS: 10 } } as unknown as SQLQueryOptions<
-  Record<string, never>
->;
+const options = {
+  timeouts: { busyMS: 10 },
+} as unknown as SQLQueryOptions<never>;
 
 describe('unsupported Cloudflare SQL timeouts', () => {
   const clients = {

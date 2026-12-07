@@ -1,9 +1,4 @@
-import {
-  setSQLiteTimeouts,
-  validateSQLiteTimeouts,
-  type SQLiteTimeouts,
-} from './timeouts';
-import { Abort, tracer } from '../../../../core';
+import { validateSQLiteTimeouts, type SQLiteTimeouts } from './timeouts';
 import type { SQLTimeouts } from '../../../../core';
 import type { SQLiteDriverType } from '..';
 import type { JSONSerializer } from '../../../../core';
@@ -23,8 +18,6 @@ import {
   type ConnectionTransactionFactory,
   type SQLCommandOptions,
   type SQLExecutor,
-  type WithConnectionOptions,
-  type AbortContext,
   type InferTimeoutsFromConnection,
 } from '../../../../core';
 import { mapSqliteError } from '../errors';
@@ -165,7 +158,10 @@ export type SQLiteClientConnectionDefinitionOptions<
     InferDbClientFromConnection<SQLiteConnectionType>,
     ConnectionOptions
   >;
-  connectionOptions: SQLiteConnectionOptions<SQLiteConnectionType>;
+  connectionOptions: Omit<
+    SQLiteConnectionOptions<SQLiteConnectionType>,
+    'timeouts'
+  > & { timeouts?: SQLiteTimeouts | undefined };
   serializer: JSONSerializer;
 };
 
@@ -180,7 +176,10 @@ export type SQLitePoolConnectionDefinitionOptions<
     InferDbClientFromConnection<SQLiteConnectionType>,
     ConnectionOptions
   >;
-  connectionOptions: SQLiteConnectionOptions<SQLiteConnectionType>;
+  connectionOptions: Omit<
+    SQLiteConnectionOptions<SQLiteConnectionType>,
+    'timeouts'
+  > & { timeouts?: SQLiteTimeouts | undefined };
   serializer: JSONSerializer;
 };
 
@@ -226,7 +225,7 @@ export const sqliteAmbientClientConnection = <
     errorMapper,
   } = options;
 
-  const defaultOptions: SQLiteTransactionOptions<SQLiteTimeouts> = {
+  const defaultOptions: SQLiteTransactionOptions = {
     ...(defaultTransactionMode === undefined
       ? {}
       : { mode: defaultTransactionMode }),
@@ -290,7 +289,7 @@ export function sqliteConnection<
 ): SQLiteConnectionType {
   const { connectionOptions, sqliteClientFactory, serializer } = options;
 
-  const defaultOptions: SQLiteTransactionOptions<SQLiteTimeouts> = {
+  const defaultOptions: SQLiteTransactionOptions = {
     ...(connectionOptions.defaultTransactionMode === undefined
       ? {}
       : { mode: connectionOptions.defaultTransactionMode }),
@@ -329,7 +328,7 @@ export function sqliteConnection<
     return created;
   };
 
-  const connection = createConnection<SQLiteConnectionType>({
+  return createConnection<SQLiteConnectionType>({
     driverType: options.driverType,
     connect,
     close: async () => {
@@ -357,38 +356,6 @@ export function sqliteConnection<
       >(options.driverType, serializer, undefined, undefined),
     serializer,
   });
-  const scoped: SQLiteConnectionType = {
-    ...connection,
-    withConnection: async <Result>(
-      handle: (
-        connection: SQLiteConnectionType,
-        context: AbortContext,
-      ) => Promise<Result>,
-      scopeOptions?: WithConnectionOptions<SQLiteTimeouts>,
-    ): Promise<Result> => {
-      Abort.throwIfAborted(scopeOptions);
-      if (!scopeOptions?.timeouts)
-        return handle(scoped, { abort: Abort.from(scopeOptions) });
-      const client = (await connection.open({
-        abort: Abort.from(scopeOptions),
-      })) as SQLiteClientOrPoolClient;
-      const restore = await setSQLiteTimeouts(client, scopeOptions.timeouts);
-      let result: Result;
-      try {
-        result = await handle(scoped, { abort: Abort.from(scopeOptions) });
-      } catch (error) {
-        try {
-          await restore();
-        } catch (restoreError) {
-          tracer.warn('db:sql:timeouts:restore:error', { error: restoreError });
-        }
-        throw error;
-      }
-      await restore();
-      return result;
-    },
-  };
-  return scoped;
 }
 
 export type InMemorySQLiteDatabase = ':memory:';

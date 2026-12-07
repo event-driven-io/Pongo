@@ -42,7 +42,7 @@ type CloudflareDurableObjectSQLiteConnectionSource =
 
 export type CloudflareDurableObjectSQLiteConnectionOptions = {
   driverType?: CloudflareDurableObjectSQLiteDriverType;
-  timeouts?: Record<string, never> | undefined;
+  timeouts?: never;
   transactionOptions?: CloudflareDurableObjectSQLiteTransactionOptions;
 } & CloudflareDurableObjectSQLiteConnectionSource & {
     serializer: JSONSerializer;

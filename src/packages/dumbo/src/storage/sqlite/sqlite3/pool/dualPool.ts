@@ -13,8 +13,8 @@ import type {
 import { mapSqliteError } from '../../core/errors';
 import {
   createSQLiteConnectionContext,
-  sqliteSingletonPool,
-} from '../../core/pool/singletonPool';
+  sqlite3SingletonPool,
+} from './singletonPool';
 
 export type SQLiteDualPoolOptions<
   SQLiteConnectionType extends AnySQLiteConnection,
@@ -99,7 +99,7 @@ export const sqliteDualConnectionPool = <
     return connection;
   };
 
-  const writerPool = sqliteSingletonPool<SQLiteConnectionType>({
+  const writerPool = sqlite3SingletonPool<SQLiteConnectionType>({
     driverType: options.driverType,
     getConnection: (context) =>
       wrappedConnectionFactory(false, connectionOptions, context),

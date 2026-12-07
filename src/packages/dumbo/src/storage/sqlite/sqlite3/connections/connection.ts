@@ -7,8 +7,8 @@ import type { JSONSerializer } from '../../../../core';
 import {
   BatchCommandNoChangesError,
   DumboError,
+  rejectSQLTimeouts,
   SQL,
-  tracer,
   type Connection,
   type QueryResult,
   type QueryResultRow,
@@ -17,6 +17,7 @@ import {
 import type {
   SQLiteClient,
   SQLiteClientOrPoolClient,
+  SQLiteConnectionOptions,
   SQLiteDriverType,
   SQLiteFileNameOrConnectionString,
   SQLiteTransaction,
@@ -67,26 +68,27 @@ export type SQLite3ClientOptions = {
 } & SQLiteClientOptions &
   SQLiteFileNameOrConnectionString;
 
-export type SQLite3Client = SQLiteClientOrPoolClient<SQLite3Timeouts>;
+export type SQLite3Client = SQLiteClientOrPoolClient;
 
 export type SQLite3Connection<
-  ClientType extends SQLiteClientOrPoolClient =
-    SQLiteClientOrPoolClient<SQLite3Timeouts>,
+  ClientType extends SQLiteClientOrPoolClient = SQLiteClientOrPoolClient,
 > = Connection<
   SQLite3Connection,
   SQLite3DriverType,
   ClientType,
-  SQLiteTransaction<
-    SQLite3Connection,
-    SQLiteTransactionOptions<SQLite3Timeouts>
-  >,
-  SQLite3ConnectionOptions
+  SQLiteTransaction<SQLite3Connection, SQLiteTransactionOptions>,
+  {
+    driverType?: SQLite3DriverType;
+    timeouts?: never;
+    transactionOptions?: SQLiteTransactionOptions;
+  }
 >;
 
-export type SQLite3ConnectionOptions = SQLiteClientOptions & {
-  driverType?: SQLite3DriverType;
+export type SQLite3ConnectionOptions = Omit<
+  SQLiteConnectionOptions<SQLite3Connection>,
+  'timeouts'
+> & {
   timeouts?: SQLite3Timeouts | undefined;
-  transactionOptions?: SQLiteTransactionOptions<SQLite3Timeouts>;
 } & ((SQLite3ClientOptions & { client?: never }) | { client: SQLite3Client });
 
 const applyPragma = (
@@ -130,7 +132,7 @@ export const sqlite3Client = (
   options: SQLite3ClientOptions & {
     serializer: JSONSerializer;
   },
-): SQLiteClient<SQLite3Timeouts> => {
+): SQLiteClient => {
   validateSQLiteTimeouts(options.timeouts);
   let db: sqlite3.Database;
 
@@ -222,7 +224,7 @@ export const sqlite3Client = (
   const executeCommand = <Result extends QueryResultRow = QueryResultRow>(
     sql: string,
     params?: SQLiteParameters[],
-    options?: SQLiteCommandOptions<SQLite3Timeouts>,
+    options?: SQLiteCommandOptions,
   ): Promise<QueryResult<Result>> =>
     new Promise((resolve, reject) => {
       try {
@@ -292,83 +294,13 @@ export const sqlite3Client = (
       }
     });
 
-  let pendingOperations = Promise.resolve();
-  const executeBatch = <Result extends QueryResultRow = QueryResultRow>(
-    sqls: SQL[],
-    kind: 'query' | 'command',
-    options?: BatchSQLiteCommandOptions<SQLite3Timeouts>,
-  ): Promise<QueryResult<Result>[]> => {
-    const timeouts = options?.timeouts;
-    const result = pendingOperations
-      .then(async () => {
-        validateSQLiteTimeouts(timeouts);
-        let previous: number | undefined;
-        if (timeouts?.busyMS !== undefined) {
-          const [row] = await executeQuery<{ timeout: number }>(
-            'PRAGMA busy_timeout',
-          );
-          previous = row!.timeout;
-          await applyPragma(db, 'busy_timeout', timeouts.busyMS);
-        }
-        const results: QueryResult<Result>[] = [];
-        try {
-          for (const [index, sql] of sqls.entries()) {
-            const { query, params } = sqliteFormatter.format(sql, {
-              serializer,
-            });
-            const result =
-              kind === 'query'
-                ? await executeQuery<Result>(
-                    query,
-                    params as SQLiteParameters[],
-                  ).then((rows) => ({ rowCount: rows.length, rows }))
-                : await executeCommand<Result>(
-                    query,
-                    params as SQLiteParameters[],
-                    options,
-                  );
-            results.push(result);
-            if (
-              kind === 'command' &&
-              options?.assertChanges &&
-              (result.rowCount ?? 0) === 0
-            )
-              throw new BatchCommandNoChangesError(index);
-          }
-        } catch (error) {
-          if (previous !== undefined) {
-            try {
-              await applyPragma(db, 'busy_timeout', previous);
-            } catch (restoreError) {
-              tracer.warn('db:sql:timeouts:restore:error', {
-                error: restoreError,
-              });
-            }
-          }
-          throw error;
-        }
-        if (previous !== undefined)
-          await applyPragma(db, 'busy_timeout', previous);
-        return results;
-      })
-      .catch((error: unknown) => {
-        throw mapSqliteError(error);
-      });
-    pendingOperations = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    return result;
-  };
-
-  const client: SQLiteClient<SQLite3Timeouts> = {
+  return {
     connect,
     close: async (): Promise<void> => {
       if (isClosed) {
         return;
       }
       isClosed = true;
-      await pendingOperations;
       if (db) {
         try {
           await new Promise<void>((resolve, reject) => {
@@ -387,22 +319,92 @@ export const sqlite3Client = (
     },
     query: async <Result extends QueryResultRow = QueryResultRow>(
       sql: SQL,
-      options?: SQLQueryOptions<SQLite3Timeouts>,
-    ) => (await executeBatch<Result>([sql], 'query', options))[0]!,
-    batchQuery: <Result extends QueryResultRow = QueryResultRow>(
+      options?: SQLQueryOptions,
+    ): Promise<QueryResult<Result>> => {
+      rejectSQLTimeouts(options?.timeouts);
+      try {
+        const { query, params } = sqliteFormatter.format(sql, {
+          serializer,
+        });
+        const result = await executeQuery<Result>(
+          query,
+          params as SQLiteParameters[],
+        );
+        return { rowCount: result.length, rows: result };
+      } catch (error) {
+        throw mapSqliteError(error);
+      }
+    },
+    batchQuery: async <Result extends QueryResultRow = QueryResultRow>(
       sqls: SQL[],
-      options?: SQLQueryOptions<SQLite3Timeouts>,
-    ) => executeBatch<Result>(sqls, 'query', options),
+      options?: SQLQueryOptions,
+    ): Promise<QueryResult<Result>[]> => {
+      rejectSQLTimeouts(options?.timeouts);
+      try {
+        const results: QueryResult<Result>[] = [];
+        for (const sql of sqls) {
+          const { query, params } = sqliteFormatter.format(sql, {
+            serializer,
+          });
+          const result = await executeQuery<Result>(
+            query,
+            params as SQLiteParameters[],
+          );
+          results.push({ rowCount: result.length, rows: result });
+        }
+        return results;
+      } catch (error) {
+        throw mapSqliteError(error);
+      }
+    },
     command: async <Result extends QueryResultRow = QueryResultRow>(
       sql: SQL,
-      options?: SQLiteCommandOptions<SQLite3Timeouts>,
-    ) => (await executeBatch<Result>([sql], 'command', options))[0]!,
-    batchCommand: <Result extends QueryResultRow = QueryResultRow>(
+      options?: SQLiteCommandOptions,
+    ): Promise<QueryResult<Result>> => {
+      rejectSQLTimeouts(options?.timeouts);
+      try {
+        const { query, params } = sqliteFormatter.format(sql, {
+          serializer,
+        });
+
+        return await executeCommand<Result>(
+          query,
+          params as SQLiteParameters[],
+          options,
+        );
+      } catch (error) {
+        throw mapSqliteError(error);
+      }
+    },
+    batchCommand: async <Result extends QueryResultRow = QueryResultRow>(
       sqls: SQL[],
-      options?: BatchSQLiteCommandOptions<SQLite3Timeouts>,
-    ) => executeBatch<Result>(sqls, 'command', options),
+      options?: BatchSQLiteCommandOptions,
+    ): Promise<QueryResult<Result>[]> => {
+      rejectSQLTimeouts(options?.timeouts);
+      try {
+        const results: QueryResult<Result>[] = [];
+
+        for (let i = 0; i < sqls.length; i++) {
+          const { query, params } = sqliteFormatter.format(sqls[i]!, {
+            serializer,
+          });
+          const result = await executeCommand<Result>(
+            query,
+            params as SQLiteParameters[],
+            options,
+          );
+          results.push(result);
+
+          if (options?.assertChanges && (result.rowCount ?? 0) === 0) {
+            throw new BatchCommandNoChangesError(i);
+          }
+        }
+        return results;
+      } catch (error) {
+        throw mapSqliteError(error);
+      }
+    },
   };
-  return client;
 };
 
 export const checkConnection = async (
@@ -443,19 +445,19 @@ export const checkConnection = async (
 
 export const sqlite3Connection = (
   options: SQLite3ConnectionOptions & { serializer: JSONSerializer },
-) => {
-  validateSQLiteTimeouts(options.timeouts);
-  return sqliteConnection<SQLite3Connection, SQLite3ConnectionOptions>({
+) =>
+  sqliteConnection<SQLite3Connection, SQLite3ConnectionOptions>({
     type: 'Client',
     driverType: SQLite3DriverType,
-    sqliteClientFactory: (connectionOptions) =>
-      'client' in connectionOptions && connectionOptions.client
-        ? connectionOptions.client
-        : sqlite3Client({
-            ...connectionOptions,
-            serializer: options.serializer,
-          }),
+    sqliteClientFactory: (connectionOptions) => {
+      if ('client' in connectionOptions && connectionOptions.client) {
+        return connectionOptions.client;
+      }
+      return sqlite3Client({
+        ...connectionOptions,
+        serializer: options.serializer,
+      });
+    },
     connectionOptions: options,
     serializer: options.serializer,
   });
-};

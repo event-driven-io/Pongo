@@ -35,10 +35,7 @@ import {
 import type { pgPool } from '../../storage/postgresql/pg';
 import { pgDumboDriver, type PgTimeouts } from '../../storage/postgresql/pg';
 import type { sqlite3Pool } from '../../storage/sqlite/sqlite3';
-import {
-  sqlite3DumboDriver,
-  type SQLite3Timeouts,
-} from '../../storage/sqlite/sqlite3';
+import { sqlite3DumboDriver } from '../../storage/sqlite/sqlite3';
 import type { D1Connection } from '../../storage/sqlite/d1';
 import type { CloudflareDurableObjectSQLiteConnection } from '../../storage/sqlite/durableObject';
 import type {
@@ -101,8 +98,8 @@ describe('driver-specific timeout options', () => {
       InferConnectionOptionsFromConnection<PgClientConnection>
     >().toEqualTypeOf<PgClientConnectionOptions>();
     expectTypeOf<
-      InferConnectionOptionsFromConnection<SQLite3Connection>
-    >().toEqualTypeOf<SQLite3ConnectionOptions>();
+      InferTimeoutsFromConnection<SQLite3Connection>
+    >().toEqualTypeOf<never>();
     expectTypeOf<
       InferTimeoutsFromConnection<PgClientConnection>
     >().toEqualTypeOf<PgTimeouts>();
@@ -188,7 +185,7 @@ describe('driver-specific timeout options', () => {
     }>().not.toExtend<MigrationOptions>();
   });
 
-  it('preserves SQLite timeouts through the real pool, connection, transaction, and migrator', () => {
+  it('rejects sqlite3 timeouts on the real pool, connection, transaction, and migrator calls', () => {
     type Pool = ReturnType<typeof sqlite3Pool>;
     type QueryOptions = NonNullable<Parameters<Pool['execute']['query']>[1]>;
     type Connection = Parameters<Parameters<Pool['withConnection']>[0]>[0];
@@ -213,27 +210,13 @@ describe('driver-specific timeout options', () => {
       Parameters<ReturnType<typeof migrator>['migrate']>[0]
     >;
 
-    expectTypeOf<QueryOptions['timeouts']>().toEqualTypeOf<
-      SQLite3Timeouts | undefined
-    >();
-    expectTypeOf<TransactionOptions['timeouts']>().toEqualTypeOf<
-      SQLite3Timeouts | undefined
-    >();
-    expectTypeOf<ConnectionOptions['timeouts']>().toEqualTypeOf<
-      SQLite3Timeouts | undefined
-    >();
-    expectTypeOf<BatchOptions['timeouts']>().toEqualTypeOf<
-      SQLite3Timeouts | undefined
-    >();
-    expectTypeOf<ConnectionQuery['timeouts']>().toEqualTypeOf<
-      SQLite3Timeouts | undefined
-    >();
-    expectTypeOf<TransactionQuery['timeouts']>().toEqualTypeOf<
-      SQLite3Timeouts | undefined
-    >();
-    expectTypeOf<MigrationOptions['timeouts']>().toEqualTypeOf<
-      SQLite3Timeouts | undefined
-    >();
+    expectTypeOf<QueryOptions['timeouts']>().toEqualTypeOf<undefined>();
+    expectTypeOf<TransactionOptions['timeouts']>().toEqualTypeOf<undefined>();
+    expectTypeOf<ConnectionOptions['timeouts']>().toEqualTypeOf<undefined>();
+    expectTypeOf<BatchOptions['timeouts']>().toEqualTypeOf<undefined>();
+    expectTypeOf<ConnectionQuery['timeouts']>().toEqualTypeOf<undefined>();
+    expectTypeOf<TransactionQuery['timeouts']>().toEqualTypeOf<undefined>();
+    expectTypeOf<MigrationOptions['timeouts']>().toEqualTypeOf<undefined>();
     expectTypeOf<{
       timeouts: { lockMS: number };
     }>().not.toExtend<QueryOptions>();
@@ -264,9 +247,7 @@ describe('driver-specific timeout options', () => {
       Parameters<ReturnType<typeof sqlite>['execute']['query']>[1]
     >;
     expectTypeOf<PgQuery['timeouts']>().toEqualTypeOf<PgTimeouts | undefined>();
-    expectTypeOf<SQLiteQuery['timeouts']>().toEqualTypeOf<
-      SQLite3Timeouts | undefined
-    >();
+    expectTypeOf<SQLiteQuery['timeouts']>().toEqualTypeOf<undefined>();
   });
 
   it('does not advertise native SQLite timeouts on Cloudflare connections', () => {

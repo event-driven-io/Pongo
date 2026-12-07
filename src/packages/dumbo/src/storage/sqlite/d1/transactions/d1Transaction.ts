@@ -21,9 +21,7 @@ export type D1Transaction = DatabaseTransaction<
   D1TransactionOptions
 >;
 
-export type D1TransactionOptions = DatabaseTransactionOptions<
-  Record<string, never>
-> & {
+export type D1TransactionOptions = DatabaseTransactionOptions & {
   d1Session?: D1SessionOptions;
   mode?: D1TransactionMode;
 };

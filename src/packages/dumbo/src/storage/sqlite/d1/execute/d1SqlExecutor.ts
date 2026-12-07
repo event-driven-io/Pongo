@@ -15,7 +15,7 @@ import { mapD1Error } from '../errors/errorMapper';
 export const d1SQLExecutor = (): DbSQLExecutor<
   D1DriverType,
   D1Client,
-  Record<string, never>
+  never
 > => ({
   driverType: 'SQLite:d1',
   formatter: sqliteFormatter,
@@ -23,7 +23,7 @@ export const d1SQLExecutor = (): DbSQLExecutor<
   query: async <Result extends QueryResultRow>(
     client: D1Client,
     sql: SQL,
-    options?: SQLQueryOptions<Record<string, never>>,
+    options?: SQLQueryOptions,
   ): Promise<QueryResult<Result>> => {
     try {
       const result = await client.query<Result>(sql, options);
@@ -47,7 +47,7 @@ export const d1SQLExecutor = (): DbSQLExecutor<
   batchQuery: async <Result extends QueryResultRow>(
     client: D1Client,
     sqls: SQL[],
-    options?: SQLQueryOptions<Record<string, never>>,
+    options?: SQLQueryOptions,
   ): Promise<QueryResult<Result>[]> => {
     try {
       const results = await client.batchQuery<Result>(sqls, options);
@@ -71,7 +71,7 @@ export const d1SQLExecutor = (): DbSQLExecutor<
   command: async <Result extends QueryResultRow>(
     client: D1Client,
     sql: SQL,
-    options?: SQLCommandOptions<Record<string, never>>,
+    options?: SQLCommandOptions,
   ): Promise<QueryResult<Result>> => {
     try {
       return await client.command<Result>(sql, options);
@@ -84,7 +84,7 @@ export const d1SQLExecutor = (): DbSQLExecutor<
   batchCommand: async <Result extends QueryResultRow>(
     client: D1Client,
     sqls: SQL[],
-    options?: BatchSQLCommandOptions<Record<string, never>>,
+    options?: BatchSQLCommandOptions,
   ): Promise<QueryResult<Result>[]> => {
     try {
       return await client.batchCommand<Result>(sqls, options);

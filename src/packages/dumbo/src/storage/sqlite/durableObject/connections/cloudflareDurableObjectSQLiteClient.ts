@@ -21,9 +21,7 @@ export type CloudflareDurableObjectSQLiteClientOptions = {
   serializer: JSONSerializer;
 };
 
-export type CloudflareDurableObjectSQLiteClient = SQLiteClient<
-  Record<string, never>
-> & {
+export type CloudflareDurableObjectSQLiteClient = SQLiteClient<never> & {
   storage: DurableObjectStorage;
 };
 
@@ -84,7 +82,7 @@ export const cloudflareDurableObjectSQLiteClient = (
 
   const executeBatchCommand = <Result extends QueryResultRow = QueryResultRow>(
     sqls: SQL[],
-    options?: BatchSQLCommandOptions<Record<string, never>>,
+    options?: BatchSQLCommandOptions,
   ): QueryResult<Result>[] =>
     sqls.map((statement, index) => {
       const result = executeCommand<Result>(statement);
@@ -102,7 +100,7 @@ export const cloudflareDurableObjectSQLiteClient = (
     close: () => Promise.resolve(),
     query: <Result extends QueryResultRow = QueryResultRow>(
       sql: SQL,
-      options?: SQLQueryOptions<Record<string, never>>,
+      options?: SQLQueryOptions,
     ): Promise<QueryResult<Result>> =>
       Promise.resolve().then(() => {
         rejectSQLTimeouts(options?.timeouts);
@@ -110,7 +108,7 @@ export const cloudflareDurableObjectSQLiteClient = (
       }),
     batchQuery: <Result extends QueryResultRow = QueryResultRow>(
       sqls: SQL[],
-      options?: SQLQueryOptions<Record<string, never>>,
+      options?: SQLQueryOptions,
     ): Promise<QueryResult<Result>[]> =>
       Promise.resolve().then(() => {
         rejectSQLTimeouts(options?.timeouts);
@@ -118,7 +116,7 @@ export const cloudflareDurableObjectSQLiteClient = (
       }),
     command: <Result extends QueryResultRow = QueryResultRow>(
       sql: SQL,
-      options?: SQLCommandOptions<Record<string, never>>,
+      options?: SQLCommandOptions,
     ): Promise<QueryResult<Result>> =>
       Promise.resolve().then(() => {
         rejectSQLTimeouts(options?.timeouts);
@@ -126,7 +124,7 @@ export const cloudflareDurableObjectSQLiteClient = (
       }),
     batchCommand: async <Result extends QueryResultRow = QueryResultRow>(
       sqls: SQL[],
-      options?: BatchSQLCommandOptions<Record<string, never>>,
+      options?: BatchSQLCommandOptions,
     ): Promise<QueryResult<Result>[]> => {
       rejectSQLTimeouts(options?.timeouts);
       return storage.transaction(() =>

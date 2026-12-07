@@ -13,14 +13,13 @@ import {
   it,
 } from 'vitest';
 import {
-  JSONSerializer,
   LockNotAvailableError,
   schemaComponent,
   single,
   SQL,
   sqlMigration,
 } from '../../../../core';
-import { endPgPool, getPgPool, pgPool, pgTransaction } from '.';
+import { endPgPool, getPgPool, pgPool } from '.';
 import { schemaComponentMigrator } from '../../../../core';
 
 describe('PostgreSQL driver timeout options', () => {
@@ -290,41 +289,6 @@ describe('PostgreSQL driver timeout options', () => {
     } finally {
       await statementPool.close();
       await lockPool.close();
-    }
-  });
-
-  it('keeps one leased client for a transaction created from a native pool', async () => {
-    const native = new pg.Pool({
-      connectionString: database.connectionString,
-      max: 1,
-    });
-    const connection = await pool.connection();
-    const transaction = pgTransaction(
-      () => connection,
-      JSONSerializer,
-    )({
-      client: Promise.resolve(native),
-      options: {},
-      onTransactionFinished() {},
-    });
-    try {
-      await transaction.begin();
-      const first = await single(
-        transaction.execute.query<{ pid: number }>(
-          SQL`SELECT pg_backend_pid() AS pid`,
-        ),
-      );
-      const second = await single(
-        transaction.execute.query<{ pid: number }>(
-          SQL`SELECT pg_backend_pid() AS pid`,
-        ),
-      );
-      assert.equal(first.pid, second.pid);
-      await transaction.commit();
-      assert.equal(native.idleCount, 1);
-    } finally {
-      await connection.close();
-      await native.end();
     }
   });
 
