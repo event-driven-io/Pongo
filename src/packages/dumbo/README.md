@@ -4,17 +4,15 @@ Dumbo provides relational database connections, SQL queries, and schema migratio
 
 ## Timeouts
 
-Pool and connection constructors accept a `timeouts` property. On PostgreSQL, queries, batches, `withConnection()`, transactions, and migrators accept it too. Its fields depend on the driver:
+Pools and connections accept a `timeouts` option, next to `transactionOptions`. Its fields depend on the driver:
 
-| Driver                    | Option        | Database setting                                                            |
-| ------------------------- | ------------- | --------------------------------------------------------------------------- |
-| PostgreSQL (`pg`)         | `statementMS` | `statement_timeout`: limits each statement, including lock waits            |
-| PostgreSQL (`pg`)         | `lockMS`      | `lock_timeout`: limits each lock acquisition wait                           |
-| Native SQLite (`sqlite3`) | `busyMS`      | `busy_timeout`: controls SQLite's busy handler while the database is locked |
+| Driver                    | Option        | Database setting                                                |
+| ------------------------- | ------------- | --------------------------------------------------------------- |
+| PostgreSQL (`pg`)         | `statementMS` | `statement_timeout`: each statement's time, lock waits included |
+| PostgreSQL (`pg`)         | `lockMS`      | `lock_timeout`: each wait for a lock                            |
+| Native SQLite (`sqlite3`) | `busyMS`      | `busy_timeout`: how long to retry while the database is locked  |
 
-SQLite's busy handler and PostgreSQL's lock timeout have different behavior. In SQLite, `busy_timeout` belongs to the connection, and all callers of a pool may share that connection. A temporary change would leak into their calls, so sqlite3 accepts `busyMS` only on the pool or connection constructor and applies it when the connection opens. Passing `timeouts` to a sqlite3 query, `withConnection()`, transaction, or migrator throws `InvalidOperationError`. Cloudflare D1 and Durable Object SQLite do not expose these native timeout controls; their types reject these fields, and passing them at runtime throws `InvalidOperationError`.
-
-Set defaults on the existing pool constructor:
+Values are integers from 0 to 2147483647 milliseconds. On PostgreSQL, 0 turns the timeout off. On SQLite, 0 turns retries off, so a locked database fails at once.
 
 ```ts
 import { pgPool } from '@event-driven-io/dumbo/pg';
@@ -31,9 +29,9 @@ const sqlite = sqlite3Pool({
 });
 ```
 
-The connection constructors accept the same driver-specific options. Use an integer from 0 to 2147483647 milliseconds. Zero disables PostgreSQL's timeout. For SQLite, zero disables busy retries, so a lock conflict fails immediately.
+### PostgreSQL
 
-On PostgreSQL, pool defaults apply while a connection is in use. Dumbo restores the previous native settings before releasing the connection, so pools with different defaults can share the native pool. `withConnection()`, SQL executor methods, and transaction options accept temporary overrides. An override changes only the supplied fields. Transaction timeouts last until the transaction ends; other overrides are restored when their scope ends, including after failure. If restoring fails, Dumbo logs a warning and discards the connection instead of returning it to the pool.
+Queries, batches, `withConnection()`, transactions, and migrators also accept `timeouts`. Their values override the pool's values field by field. A transaction keeps its timeouts until it ends, and other overrides last for their call. Dumbo restores the pool's values before a connection goes back to the native pool, so pools with different timeouts can share one native pool. If the restore fails, Dumbo logs a warning and discards the connection.
 
 ```ts
 await postgres.execute.query(SQL`SELECT * FROM users`, {
@@ -48,11 +46,20 @@ await postgres.withTransaction(
 );
 ```
 
-PostgreSQL connection strings can also set native settings through an encoded `options` parameter, such as `?options=-c%20lock_timeout%3D500`. SQLite connection strings accept `busy_timeout`, such as `file:app.db?busy_timeout=500`, and `pragmaOptions.busy_timeout` remains supported. Explicit `timeouts` defaults take precedence over these connection settings.
+A lock timeout throws `LockNotAvailableError`, and a statement timeout throws `QueryCanceledError`.
 
-The existing flat options remain supported: SQL executor `timeoutMS` and `lockTimeoutMS`, transaction `statementTimeoutMS`, and migration `migrationTimeoutMS` and `lockTimeoutMS`. Grouped fields take precedence when both forms specify the same setting.
+### SQLite
 
-Common option types such as `SQLQueryOptions` and `MigratorOptions` keep their legacy shape when used without a timeout type argument. To annotate grouped options, use the driver's timeout type, such as `SQLQueryOptions<PgTimeouts>`. Options inferred from a concrete pool already include its supported timeout fields.
+sqlite3 applies `busyMS` when the connection opens. All callers of a sqlite3 pool can share one connection, so `busyMS` is set on the pool or connection only. Passing `timeouts` to a sqlite3 query, `withConnection()`, transaction, or migrator throws `InvalidOperationError`.
+
+Cloudflare D1 and Durable Object SQLite have no timeout settings. Their types have no `timeouts` fields, and passing them throws `InvalidOperationError`.
+
+### Other ways to set timeouts
+
+- Connection strings: on PostgreSQL, the encoded `options` parameter, such as `?options=-c%20lock_timeout%3D500`. On SQLite, `busy_timeout`, such as `file:app.db?busy_timeout=500`, or `pragmaOptions.busy_timeout`. The `timeouts` option takes precedence over both.
+- Single-value options: `timeoutMS` and `lockTimeoutMS` on queries and commands, `statementTimeoutMS` on transactions, and `migrationTimeoutMS` and `lockTimeoutMS` on migrators set the same PostgreSQL settings. When both forms set the same value, `timeouts` wins.
+
+To type the options yourself, pass the driver's timeout type, such as `SQLQueryOptions<PgTimeouts>`. Without it, `SQLQueryOptions` and the other common option types have no `timeouts` fields. Options inferred from a pool already have its timeout fields.
 
 ## Schema migrations
 
@@ -115,7 +122,7 @@ A migrator is bound to one component and one history table. When either changes,
 - `migrationTable`: the history table as `{ schemaName, tableName }`. The default is `dmb_migrations`.
 - `execute`: the executor to read the history and apply migrations on. By default, Dumbo uses the pool and opens a transaction for the migrations.
 - `transactionOptions`: options for that transaction.
-- `timeouts`: PostgreSQL timeout settings, as described above. They apply to migration statements and history queries.
+- `timeouts`: PostgreSQL timeouts for the migration statements and history reads. See [Timeouts](#timeouts).
 - `lock`: the database lock taken while migrations run. On PostgreSQL, the default is an advisory lock.
 - `dryRun`, `ignoreMigrationHashMismatch`, `migrationTimeoutMS`, `lockTimeoutMS`: described below.
 
@@ -123,7 +130,7 @@ A migrator is bound to one component and one history table. When either changes,
 
 ### Migration timeouts
 
-On PostgreSQL, use the same fields on `schemaComponentMigrator()` or on each `migrate()` / `ensureMigrated()` call:
+On PostgreSQL, set `timeouts` on `schemaComponentMigrator()` or on each `migrate()` or `ensureMigrated()` call. Per-call values override the migrator's values field by field:
 
 ```ts
 const migrator = schemaComponentMigrator({
@@ -135,9 +142,11 @@ const migrator = schemaComponentMigrator({
 await migrator.migrate({ timeouts: { lockMS: 100 } });
 ```
 
-Per-call settings merge with configured settings per field.
+A migration such as `ALTER TABLE ... ALTER COLUMN ... TYPE` blocks reads and writes on the table while it waits for its lock. A short `lockMS` stops that wait quickly, and a longer `statementMS` still gives the rewrite time to finish. A migration stopped by `lockMS` throws `LockNotAvailableError` and can run again after the blocking transaction ends.
 
-A sqlite3 migration waits for the write lock with the busy timeout of its pool. To give migrations a different wait than the rest of the application, run them through their own pool:
+`lock.options.timeoutMS` limits how long a migration waits for the advisory lock that keeps two runners from migrating at once.
+
+A sqlite3 migration waits for the write lock with its pool's `busyMS`. To give migrations a different wait, run them through their own pool:
 
 ```ts
 const migrationPool = sqlite3Pool({
@@ -150,10 +159,6 @@ await schemaComponentMigrator({
 }).migrate();
 await migrationPool.close();
 ```
-
-PostgreSQL's `lockMS` limits each lock acquisition wait without limiting execution after acquiring the lock. `statementMS` limits each statement's total lock waiting and execution time. A lock timeout throws `LockNotAvailableError`; a statement timeout throws `QueryCanceledError`. The caller can retry the migration after the blocking transaction ends. The legacy `migrationTimeoutMS` and `lockTimeoutMS` options still set those PostgreSQL settings.
-
-`lock.options.timeoutMS` controls acquiring the advisory lock that coordinates migration runners. It is separate from lock waits inside migration statements. A short lock timeout reduces waiting, but an acquired table lock can still block traffic until the migration transaction ends.
 
 ### Previews and dry runs
 

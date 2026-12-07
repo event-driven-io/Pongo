@@ -78,7 +78,12 @@ export const pgSQLExecutor = ({
       sqls.length,
     );
 
-    const previous = await setTimeouts(client, options, serializer);
+    const previous =
+      options?.timeouts !== undefined ||
+      options?.timeoutMS !== undefined ||
+      options?.lockTimeoutMS !== undefined
+        ? await setTimeouts(client, options, serializer)
+        : undefined;
     try {
       //TODO: make it smarter at some point
       for (let i = 0; i < sqls.length; i++) {
@@ -127,12 +132,13 @@ export const pgSQLExecutor = ({
         }
       }
     } finally {
-      await restoreTimeouts(
-        client,
-        previous,
-        serializer,
-        onTimeoutRestoreError,
-      );
+      if (previous !== undefined)
+        await restoreTimeouts(
+          client,
+          previous,
+          serializer,
+          onTimeoutRestoreError,
+        );
     }
     return results;
   }
