@@ -5,6 +5,7 @@ import {
   JSONSerializer,
   mergeSQLTimeouts,
   tracer,
+  type AbortContext,
   type ConnectionPool,
   type JSONSerializationOptions,
 } from '../../../../core';
@@ -107,6 +108,26 @@ export const pgAmbientNativePool = (
   });
 };
 
+const pgScopedConnection = async <ConnectionType extends PgConnection>(
+  connection: ConnectionType,
+  { abort, timeouts }: AbortContext & { timeouts?: PgTimeouts | undefined },
+): Promise<ConnectionType> => {
+  const { serializer } = connection._connectionOptions;
+  const client = await connection.open({ abort });
+  const previous = await setTimeouts(client, { timeouts }, serializer);
+  return {
+    ...connection,
+    _connectionOptions: {
+      ...connection._connectionOptions,
+      timeouts: mergeSQLTimeouts(
+        connection._connectionOptions.timeouts,
+        timeouts,
+      ),
+    },
+    close: () => restoreTimeouts(client, previous, serializer),
+  };
+};
+
 export const pgAmbientConnectionPool = (options: {
   connection: PgConnection;
 }): PgAmbientConnectionPool => {
@@ -115,22 +136,7 @@ export const pgAmbientConnectionPool = (options: {
   return createAmbientConnectionPool({
     driverType: PgDriverType,
     connection,
-    getConnection: async ({ abort, timeouts }) => {
-      const { serializer } = connection._connectionOptions;
-      const client = await connection.open({ abort });
-      const previous = await setTimeouts(client, { timeouts }, serializer);
-      return {
-        ...connection,
-        _connectionOptions: {
-          ...connection._connectionOptions,
-          timeouts: mergeSQLTimeouts(
-            connection._connectionOptions.timeouts,
-            timeouts,
-          ),
-        },
-        close: () => restoreTimeouts(client, previous, serializer),
-      } as PgConnection;
-    },
+    getConnection: (context) => pgScopedConnection(connection, context),
   });
 };
 
