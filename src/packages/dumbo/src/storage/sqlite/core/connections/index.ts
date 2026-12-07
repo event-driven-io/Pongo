@@ -1,3 +1,10 @@
+import {
+  setSQLiteTimeouts,
+  validateSQLiteTimeouts,
+  type SQLiteTimeouts,
+} from './timeouts';
+import { Abort, tracer } from '../../../../core';
+import type { SQLTimeouts } from '../../../../core';
 import type { SQLiteDriverType } from '..';
 import type { JSONSerializer } from '../../../../core';
 import {
@@ -8,46 +15,58 @@ import {
   type Connection,
   type ConnectionOptions,
   type DatabaseTransaction,
+  type DatabaseConnectionOptions,
   type InferDbClientFromConnection,
   type InferDriverTypeFromConnection,
   transactionFactoryWithDbClient,
+  SQL,
   type ConnectionTransactionFactory,
   type SQLCommandOptions,
   type SQLExecutor,
+  type WithConnectionOptions,
+  type AbortContext,
+  type InferTimeoutsFromConnection,
 } from '../../../../core';
 import { mapSqliteError } from '../errors';
 import { sqliteSQLExecutor, type SQLiteErrorMapper } from '../execute';
-import { sqliteTransaction, type SQLiteTransactionMode } from '../transactions';
+import {
+  sqliteTransaction,
+  type SQLiteTransactionMode,
+  type SQLiteTransactionOptions,
+} from '../transactions';
 import type {
   SQLiteConnectionString,
   SQLitePragmaOptions,
 } from './connectionString';
 
-export type SQLiteCommandOptions = SQLCommandOptions & {
-  ignoreChangesCount?: boolean;
-};
+export type SQLiteCommandOptions<Timeouts extends SQLTimeouts = never> =
+  SQLCommandOptions<Timeouts> & {
+    ignoreChangesCount?: boolean;
+  };
 
-export type BatchSQLiteCommandOptions = SQLiteCommandOptions &
-  BatchSQLCommandOptions;
+export type BatchSQLiteCommandOptions<Timeouts extends SQLTimeouts = never> =
+  SQLiteCommandOptions<Timeouts> & BatchSQLCommandOptions<Timeouts>;
 
 export type SQLiteParameters =
   object | string | bigint | number | boolean | null;
 
-export type SQLiteClient = {
+export type SQLiteClient<Timeouts extends SQLTimeouts = SQLTimeouts> = {
   connect: () => Promise<void>;
   close: () => Promise<void>;
-} & SQLExecutor;
+} & SQLExecutor<Timeouts>;
 
-export type SQLitePoolClient = {
+export type SQLitePoolClient<Timeouts extends SQLTimeouts = SQLTimeouts> = {
   release: () => void;
-} & SQLExecutor;
+} & SQLExecutor<Timeouts>;
 
 export type SQLiteClientFactory<
   SQLiteClientType extends SQLiteClient = SQLiteClient,
   ClientOptions = SQLiteClientOptions,
 > = (options: ClientOptions) => SQLiteClientType;
 
-export type SQLiteClientOrPoolClient = SQLitePoolClient | SQLiteClient;
+export type SQLiteClientOrPoolClient<
+  Timeouts extends SQLTimeouts = SQLTimeouts,
+> = SQLitePoolClient<Timeouts> | SQLiteClient<Timeouts>;
 
 export interface SQLiteError extends Error {
   errno: number;
@@ -66,14 +85,30 @@ export type SQLiteClientConnection<
   DriverType extends SQLiteDriverType = SQLiteDriverType,
   SQLiteClientType extends SQLiteClient = SQLiteClient,
   TransactionType extends DatabaseTransaction<Self> = DatabaseTransaction<Self>,
-> = Connection<Self, DriverType, SQLiteClientType, TransactionType>;
+  ConnectionOptionsType extends DatabaseConnectionOptions =
+    DatabaseConnectionOptions,
+> = Connection<
+  Self,
+  DriverType,
+  SQLiteClientType,
+  TransactionType,
+  ConnectionOptionsType
+>;
 
 export type SQLitePoolClientConnection<
   Self extends AnyConnection = AnyConnection,
   DriverType extends SQLiteDriverType = SQLiteDriverType,
   SQLitePoolClientType extends SQLitePoolClient = SQLitePoolClient,
   TransactionType extends DatabaseTransaction<Self> = DatabaseTransaction<Self>,
-> = Connection<Self, DriverType, SQLitePoolClientType, TransactionType>;
+  ConnectionOptionsType extends DatabaseConnectionOptions =
+    DatabaseConnectionOptions,
+> = Connection<
+  Self,
+  DriverType,
+  SQLitePoolClientType,
+  TransactionType,
+  ConnectionOptionsType
+>;
 
 export type SQLiteConnection<
   Self extends AnyConnection = AnyConnection,
@@ -81,13 +116,16 @@ export type SQLiteConnection<
   SQLiteClientType extends SQLiteClientOrPoolClient =
     SQLiteClient | SQLitePoolClient,
   TransactionType extends DatabaseTransaction<Self> = DatabaseTransaction<Self>,
+  ConnectionOptionsType extends DatabaseConnectionOptions =
+    DatabaseConnectionOptions,
 > =
   | (SQLiteClientType extends SQLiteClient
       ? SQLiteClientConnection<
           Self,
           DriverType,
           SQLiteClientType,
-          TransactionType
+          TransactionType,
+          ConnectionOptionsType
         >
       : never)
   | (SQLiteClientType extends SQLitePoolClient
@@ -95,21 +133,22 @@ export type SQLiteConnection<
           Self,
           DriverType,
           SQLiteClientType,
-          TransactionType
+          TransactionType,
+          ConnectionOptionsType
         >
       : never);
 
 export type AnySQLiteClientConnection =
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  SQLiteClientConnection<any, any>;
+  SQLiteClientConnection<any, any, any, any, any>;
 
 export type AnySQLitePoolClientConnection =
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  SQLitePoolClientConnection<any, any, any, any>;
+  SQLitePoolClientConnection<any, any, any, any, any>;
 
 export type AnySQLiteConnection =
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  SQLiteConnection<any, any, any, any>;
+  SQLiteConnection<any, any, any, any, any>;
 
 export type SQLiteConnectionOptions<
   ConnectionType extends AnySQLiteConnection = AnySQLiteConnection,
@@ -187,7 +226,7 @@ export const sqliteAmbientClientConnection = <
     errorMapper,
   } = options;
 
-  const defaultOptions = {
+  const defaultOptions: SQLiteTransactionOptions<SQLiteTimeouts> = {
     ...(defaultTransactionMode === undefined
       ? {}
       : { mode: defaultTransactionMode }),
@@ -210,7 +249,10 @@ export const sqliteAmbientClientConnection = <
           ),
         })),
     executor: ({ serializer }) =>
-      sqliteSQLExecutor(driverType, serializer, undefined, errorMapper),
+      sqliteSQLExecutor<
+        SQLiteConnectionType['driverType'],
+        InferTimeoutsFromConnection<SQLiteConnectionType>
+      >(driverType, serializer, undefined, errorMapper),
     serializer,
   });
 };
@@ -224,10 +266,31 @@ export const sqliteClientConnection = <
     SQLiteConnectionType,
     ClientOptions
   >,
-): SQLiteConnectionType => {
+): SQLiteConnectionType => sqliteConnection(options);
+
+export const sqlitePoolClientConnection = <
+  SQLiteConnectionType extends AnySQLiteClientConnection =
+    AnySQLiteClientConnection,
+  ClientOptions = SQLiteClientOptions,
+>(
+  options: SQLitePoolConnectionDefinitionOptions<
+    SQLiteConnectionType,
+    ClientOptions
+  >,
+): SQLiteConnectionType => sqliteConnection(options);
+
+export function sqliteConnection<
+  SQLiteConnectionType extends AnySQLiteConnection = AnySQLiteConnection,
+  ClientOptions = SQLiteClientOptions,
+>(
+  options: SQLiteConnectionDefinitionOptions<
+    SQLiteConnectionType,
+    ClientOptions
+  >,
+): SQLiteConnectionType {
   const { connectionOptions, sqliteClientFactory, serializer } = options;
 
-  const defaultOptions = {
+  const defaultOptions: SQLiteTransactionOptions<SQLiteTimeouts> = {
     ...(connectionOptions.defaultTransactionMode === undefined
       ? {}
       : { mode: connectionOptions.defaultTransactionMode }),
@@ -241,32 +304,41 @@ export const sqliteClientConnection = <
   > => {
     if (client) return Promise.resolve(client);
 
-    client = sqliteClientFactory(connectionOptions as ClientOptions);
+    const created = sqliteClientFactory(connectionOptions as ClientOptions);
+    client = created;
+    const lifecycle = created as SQLiteClient | SQLitePoolClient;
 
-    if (client && 'connect' in client && typeof client.connect === 'function') {
+    if ('connect' in lifecycle) {
       try {
-        await client.connect();
+        await lifecycle.connect();
       } catch (error) {
         throw mapSqliteError(error);
       }
     }
 
-    return client;
+    if (
+      'client' in connectionOptions &&
+      connectionOptions.timeouts !== undefined
+    ) {
+      validateSQLiteTimeouts(connectionOptions.timeouts);
+      if (connectionOptions.timeouts.busyMS !== undefined)
+        await lifecycle.command(
+          SQL`PRAGMA busy_timeout = ${SQL.plain(String(connectionOptions.timeouts.busyMS))}`,
+        );
+    }
+    return created;
   };
 
-  return createConnection({
+  const connection = createConnection<SQLiteConnectionType>({
     driverType: options.driverType,
     connect,
     close: async () => {
-      if (client && 'close' in client && typeof client.close === 'function')
-        await client.close();
-      else if (
-        client &&
-        'release' in client &&
-        typeof client.release === 'function'
-      )
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-        client.release();
+      if (client === null) return;
+      const lifecycle = client as SQLiteClient | SQLitePoolClient;
+      if (options.type === 'PoolClient') {
+        (lifecycle as SQLitePoolClient).release();
+      } else if ('close' in lifecycle) await lifecycle.close();
+      else lifecycle.release();
     },
     transactionFactory: (connect, connection) =>
       transactionFactoryWithDbClient({
@@ -279,83 +351,44 @@ export const sqliteClientConnection = <
         ),
       }),
     executor: ({ serializer }) =>
-      sqliteSQLExecutor(options.driverType, serializer),
+      sqliteSQLExecutor<
+        SQLiteConnectionType['driverType'],
+        InferTimeoutsFromConnection<SQLiteConnectionType>
+      >(options.driverType, serializer, undefined, undefined),
     serializer,
   });
-};
-
-export const sqlitePoolClientConnection = <
-  SQLiteConnectionType extends AnySQLiteClientConnection =
-    AnySQLiteClientConnection,
-  ClientOptions = SQLiteClientOptions,
->(
-  options: SQLitePoolConnectionDefinitionOptions<
-    SQLiteConnectionType,
-    ClientOptions
-  >,
-): SQLiteConnectionType => {
-  const { connectionOptions, sqliteClientFactory, serializer } = options;
-
-  const defaultOptions = {
-    ...(connectionOptions.defaultTransactionMode === undefined
-      ? {}
-      : { mode: connectionOptions.defaultTransactionMode }),
-    ...connectionOptions.transactionOptions,
+  const scoped: SQLiteConnectionType = {
+    ...connection,
+    withConnection: async <Result>(
+      handle: (
+        connection: SQLiteConnectionType,
+        context: AbortContext,
+      ) => Promise<Result>,
+      scopeOptions?: WithConnectionOptions<SQLiteTimeouts>,
+    ): Promise<Result> => {
+      Abort.throwIfAborted(scopeOptions);
+      if (!scopeOptions?.timeouts)
+        return handle(scoped, { abort: Abort.from(scopeOptions) });
+      const client = (await connection.open({
+        abort: Abort.from(scopeOptions),
+      })) as SQLiteClientOrPoolClient;
+      const restore = await setSQLiteTimeouts(client, scopeOptions.timeouts);
+      let result: Result;
+      try {
+        result = await handle(scoped, { abort: Abort.from(scopeOptions) });
+      } catch (error) {
+        try {
+          await restore();
+        } catch (restoreError) {
+          tracer.warn('db:sql:timeouts:restore:error', { error: restoreError });
+        }
+        throw error;
+      }
+      await restore();
+      return result;
+    },
   };
-
-  let client: InferDbClientFromConnection<SQLiteConnectionType> | null = null;
-
-  const connect = async (): Promise<
-    InferDbClientFromConnection<SQLiteConnectionType>
-  > => {
-    if (client) return Promise.resolve(client);
-
-    client = sqliteClientFactory(connectionOptions as ClientOptions);
-
-    try {
-      await client.connect();
-    } catch (error) {
-      throw mapSqliteError(error);
-    }
-
-    return client;
-  };
-
-  return createConnection({
-    driverType: options.driverType,
-    connect,
-    close: () =>
-      client !== null
-        ? Promise.resolve((client as unknown as SQLitePoolClient).release())
-        : Promise.resolve(),
-    transactionFactory: (connect, connection) =>
-      transactionFactoryWithDbClient({
-        connect,
-        defaultOptions,
-        initTransaction: sqliteTransaction(
-          options.driverType,
-          connection,
-          serializer,
-        ),
-      }),
-    executor: ({ serializer }) =>
-      sqliteSQLExecutor(options.driverType, serializer),
-    serializer,
-  });
-};
-
-export function sqliteConnection<
-  SQLiteConnectionType extends AnySQLiteConnection = AnySQLiteConnection,
-  ClientOptions = SQLiteClientOptions,
->(
-  options: SQLiteConnectionDefinitionOptions<
-    SQLiteConnectionType,
-    ClientOptions
-  >,
-): SQLiteConnectionType {
-  return options.type === 'Client'
-    ? sqliteClientConnection(options)
-    : sqlitePoolClientConnection(options);
+  return scoped;
 }
 
 export type InMemorySQLiteDatabase = ':memory:';

@@ -1,41 +1,60 @@
 import { InvalidOperationError } from '../errors';
-import type { WithSQLExecutor } from '../execute';
+import { executeAndCloseConnection } from './connection';
+import {
+  mergeSQLTimeouts,
+  type SQLTimeouts,
+  type WithSQLExecutor,
+} from '../execute';
 import { Abort, type AbortContext, type AbortOptions } from '../taskProcessing';
 import type {
   AnyConnection,
   InferDbClientFromConnection,
+  InferTimeoutsFromConnection,
   InferTransactionFromConnection,
   InferTransactionOptionsFromConnection,
 } from './connection';
 
 export interface DatabaseTransaction<
   ConnectionType extends AnyConnection = AnyConnection,
-  TransactionOptionsType extends DatabaseTransactionOptions =
-    DatabaseTransactionOptions,
-> extends WithSQLExecutor {
+  TransactionOptionsType extends DatabaseTransactionOptions<SQLTimeouts> =
+    DatabaseTransactionOptions<InferTimeoutsFromConnection<ConnectionType>>,
+> extends WithSQLExecutor<InferTimeoutsFromConnection<ConnectionType>> {
   driverType: ConnectionType['driverType'];
   connection: ConnectionType;
   begin: () => Promise<void>;
   commit: () => Promise<void>;
   rollback: (error?: unknown) => Promise<void>;
-  withTransaction: <Result = never>(
+  withTransaction<Result = never>(
+    this: void,
     handle: (
       transaction: DatabaseTransaction<ConnectionType, TransactionOptionsType>,
       context: AbortContext,
     ) => Promise<TransactionResult<Result> | Result>,
     options?: TransactionOptionsType,
-  ) => Promise<Result>;
+  ): Promise<Result>;
   _transactionOptions: TransactionOptionsType;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type AnyDatabaseTransaction = DatabaseTransaction<any, any>;
+export interface AnyDatabaseTransaction extends DatabaseTransaction<any, any> {
+  execute: WithSQLExecutor['execute'];
+  withTransaction<Result = never>(
+    this: void,
+    handle: (
+      transaction: AnyDatabaseTransaction,
+      context: AbortContext,
+    ) => Promise<TransactionResult<Result> | Result>,
+    options?: AnyDatabaseTransaction['_transactionOptions'],
+  ): Promise<Result>;
+}
 
-export type DatabaseTransactionOptions = AbortOptions & {
-  allowNestedTransactions?: boolean;
-  readonly?: boolean;
-  statementTimeoutMS?: number | undefined;
-};
+export type DatabaseTransactionOptions<Timeouts extends SQLTimeouts = never> =
+  AbortOptions & {
+    timeouts?: Timeouts | undefined;
+    allowNestedTransactions?: boolean;
+    readonly?: boolean;
+    statementTimeoutMS?: number | undefined;
+  };
 
 export type TransactionNestingCounter = {
   increment: () => void;
@@ -169,9 +188,7 @@ export const databaseTransaction = (
 
 export type InferTransactionOptionsFromTransaction<
   C extends AnyDatabaseTransaction,
-> =
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  C extends DatabaseTransaction<any, infer TO> ? TO : never;
+> = C['_transactionOptions'];
 
 export interface WithDatabaseTransactionFactory<
   ConnectionType extends AnyConnection = AnyConnection,
@@ -180,13 +197,14 @@ export interface WithDatabaseTransactionFactory<
     options?: InferTransactionOptionsFromConnection<ConnectionType>,
   ) => InferTransactionFromConnection<ConnectionType>;
 
-  withTransaction: <Result = never>(
+  withTransaction<Result = never>(
+    this: void,
     handle: (
       transaction: InferTransactionFromConnection<ConnectionType>,
       context: AbortContext,
     ) => Promise<TransactionResult<Result> | Result>,
     options?: InferTransactionOptionsFromConnection<ConnectionType>,
-  ) => Promise<Result>;
+  ): Promise<Result>;
 }
 
 export type TransactionResult<Result> = { success: boolean; result: Result };
@@ -214,7 +232,7 @@ type TransactionLifecycle = {
 };
 
 type NestedTransactionLifecycle<
-  TransactionOptionsType extends DatabaseTransactionOptions,
+  TransactionOptionsType extends DatabaseTransactionOptions<SQLTimeouts>,
 > = TransactionLifecycle & {
   _transactionOptions: TransactionOptionsType;
 };
@@ -257,8 +275,8 @@ export const executeInTransaction = async <
 };
 
 export const executeInNestedTransaction = async <
-  TransactionOptionsType extends DatabaseTransactionOptions =
-    DatabaseTransactionOptions,
+  TransactionOptionsType extends DatabaseTransactionOptions<SQLTimeouts> =
+    DatabaseTransactionOptions<SQLTimeouts>,
   DatabaseTransactionType extends
     NestedTransactionLifecycle<TransactionOptionsType> =
     NestedTransactionLifecycle<TransactionOptionsType>,
@@ -295,7 +313,7 @@ export const executeInNestedTransaction = async <
 
 export type DbClientTransactionContext<
   DbClient,
-  TransactionOptionsType extends DatabaseTransactionOptions,
+  TransactionOptionsType extends DatabaseTransactionOptions<SQLTimeouts>,
 > = {
   client: Promise<DbClient>;
   options: TransactionOptionsType;
@@ -304,7 +322,7 @@ export type DbClientTransactionContext<
 
 export const transactionFactoryWithDbClient = <
   ConnectionType extends AnyConnection = AnyConnection,
-  TransactionOptionsType extends DatabaseTransactionOptions =
+  TransactionOptionsType extends DatabaseTransactionOptions<SQLTimeouts> =
     InferTransactionOptionsFromConnection<ConnectionType>,
 >({
   connect,
@@ -327,8 +345,19 @@ export const transactionFactoryWithDbClient = <
 
   const resolveOptions = (
     perCallOptions?: InferTransactionOptionsFromConnection<ConnectionType>,
-  ): TransactionOptionsType =>
-    Object.assign({}, defaultOptions, perCallOptions);
+  ): TransactionOptionsType => {
+    const timeouts = mergeSQLTimeouts<SQLTimeouts>(
+      defaultOptions?.timeouts,
+      (perCallOptions as DatabaseTransactionOptions<SQLTimeouts> | undefined)
+        ?.timeouts,
+    );
+    return Object.assign(
+      {},
+      defaultOptions,
+      perCallOptions,
+      timeouts === undefined ? {} : { timeouts },
+    );
+  };
 
   const clearActiveTransaction = (
     transaction: InferTransactionFromConnection<ConnectionType>,
@@ -358,6 +387,22 @@ export const transactionFactoryWithDbClient = <
       const abortRejection = Abort.rejectIfAborted(options);
       if (abortRejection) return abortRejection;
 
+      const activeOptions = activeTransaction?._transactionOptions as
+        DatabaseTransactionOptions<SQLTimeouts> | undefined;
+      const overrides = perCallOptions as
+        DatabaseTransactionOptions<SQLTimeouts> | undefined;
+      if (
+        activeTransaction &&
+        overrides?.timeouts !== undefined &&
+        activeOptions?.allowNestedTransactions
+      ) {
+        const transaction = activeTransaction;
+        return transaction.withTransaction(
+          (_nested, context) => handle(transaction, context),
+          perCallOptions,
+        );
+      }
+
       return executeInTransaction(
         getOrCreateActiveTransaction(options),
         handle,
@@ -367,20 +412,6 @@ export const transactionFactoryWithDbClient = <
       );
     },
   };
-};
-
-const wrapInConnectionClosure = async <
-  ConnectionType extends AnyConnection = AnyConnection,
-  Result = unknown,
->(
-  connection: ConnectionType,
-  handle: () => Promise<Result>,
-) => {
-  try {
-    return await handle();
-  } finally {
-    await connection.close();
-  }
 };
 
 export const transactionFactoryWithNewConnection = <
@@ -399,9 +430,9 @@ export const transactionFactoryWithNewConnection = <
     return {
       ...transaction,
       commit: () =>
-        wrapInConnectionClosure(connection, () => transaction.commit()),
+        executeAndCloseConnection(connection, () => transaction.commit()),
       rollback: () =>
-        wrapInConnectionClosure(connection, () => transaction.rollback()),
+        executeAndCloseConnection(connection, () => transaction.rollback()),
     };
   },
   withTransaction: (handle, options) => {
@@ -411,7 +442,7 @@ export const transactionFactoryWithNewConnection = <
     const connection = connect({ abort: Abort.from(options) });
     const withTx =
       connection.withTransaction as WithDatabaseTransactionFactory<ConnectionType>['withTransaction'];
-    return wrapInConnectionClosure(connection, () => withTx(handle, options));
+    return executeAndCloseConnection(connection, () => withTx(handle, options));
   },
 });
 
@@ -456,7 +487,7 @@ export const transactionFactoryWithAsyncAmbientConnection = <
       Abort.throwIfAborted(options);
 
       let conn: ConnectionType | null = null;
-      let innerTx: DatabaseTransaction<ConnectionType> | null = null;
+      let innerTx: InferTransactionFromConnection<ConnectionType> | null = null;
       let connectingPromise: Promise<void> | null = null;
 
       const ensureConnection = async () => {
@@ -466,7 +497,9 @@ export const transactionFactoryWithAsyncAmbientConnection = <
           connectingPromise = (async () => {
             Abort.throwIfAborted(options);
             conn = await connect({ abort: Abort.from(options) });
-            innerTx = conn.transaction(options);
+            innerTx = conn.transaction(
+              options,
+            ) as InferTransactionFromConnection<ConnectionType>;
           })();
         }
 

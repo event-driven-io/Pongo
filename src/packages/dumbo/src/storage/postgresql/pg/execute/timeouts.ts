@@ -5,20 +5,27 @@ import {
   tracer,
   type JSONSerializer,
   type SQLQueryOptions,
+  type QueryResult,
 } from '../../../../core';
 import { pgFormatter } from '../../core';
 import { mapPostgresError } from '../../core/errors/errorMapper';
-import type { PgClientOrPoolClient } from '../connections';
+import type { PgClientOrPoolClient, PgTimeouts } from '../connections';
 
 const statementTimeout = {
   option: 'timeoutMS',
+  field: 'statementMS',
   name: 'statement_timeout',
   minimum: 1,
 } as const;
 
 const timeoutSettings = [
   statementTimeout,
-  { option: 'lockTimeoutMS', name: 'lock_timeout', minimum: 0 },
+  {
+    option: 'lockTimeoutMS',
+    field: 'lockMS',
+    name: 'lock_timeout',
+    minimum: 0,
+  },
 ] as const;
 
 type TimeoutSetting = (typeof timeoutSettings)[number];
@@ -26,7 +33,11 @@ type PreviousTimeout = { name: TimeoutSetting['name']; value: string };
 type PreviousTimeouts = { settings: PreviousTimeout[]; local: boolean };
 
 const timeoutSQL = {
-  set: (setting: TimeoutSetting, timeoutMS: number, local: boolean): SQL => {
+  set: (
+    setting: Pick<TimeoutSetting, 'name'> & { minimum: number },
+    timeoutMS: number,
+    local: boolean,
+  ): SQL => {
     if (
       !Number.isInteger(timeoutMS) ||
       timeoutMS < setting.minimum ||
@@ -42,39 +53,71 @@ const timeoutSQL = {
     SQL`set_config(${SQL.literal(name)}, ${SQL.literal(value)}, ${SQL.plain(String(local))})`,
 };
 
-export const statementTimeoutSQL = {
-  set: (timeoutMS: number, scope: 'session' | 'transaction'): SQL =>
-    SQL`SELECT ${timeoutSQL.set(statementTimeout, timeoutMS, scope === 'transaction')}`,
-  restore: (previousTimeout: string): SQL =>
-    SQL`SELECT ${timeoutSQL.restore({ name: statementTimeout.name, value: previousTimeout }, false)}`,
-};
+export const restoreTimeoutsSQL = (
+  previous: PreviousTimeouts,
+  local = previous.local,
+): SQL =>
+  SQL`SELECT ${SQL.merge(
+    previous.settings.map((value) => timeoutSQL.restore(value, local)),
+    ', ',
+  )}`;
 
 export const setTimeouts = async (
   client: PgClientOrPoolClient,
-  options: SQLQueryOptions | undefined,
+  options: SQLQueryOptions<PgTimeouts> | undefined,
   serializer: JSONSerializer,
+  scope?: 'session' | 'transaction',
+  beforeSQL?: SQL,
 ): Promise<PreviousTimeouts | undefined> => {
+  validatePgTimeouts(options?.timeouts);
   const configured = timeoutSettings.flatMap((setting) => {
-    const value = options?.[setting.option];
-    return value === undefined || (value === 0 && setting.minimum > 0)
+    const grouped = options?.timeouts?.[setting.field];
+    const value = grouped ?? options?.[setting.option];
+    return value === undefined ||
+      (grouped === undefined && value === 0 && setting.minimum > 0)
       ? []
-      : [{ setting, value }];
+      : [
+          {
+            setting: {
+              ...setting,
+              minimum: grouped === undefined ? setting.minimum : 0,
+            },
+            value,
+          },
+        ];
   });
   if (configured.length === 0) return undefined;
 
-  const local = client.getTransactionStatus() === 'T';
+  const local =
+    scope === undefined
+      ? client.getTransactionStatus() === 'T'
+      : scope === 'transaction';
   const { query } = pgFormatter.format(
-    SQL`SELECT ${SQL.merge(
-      configured.map(({ setting, value }) =>
-        timeoutSQL.set(setting, value, local),
-      ),
-      ', ',
-    )}`,
+    SQL.merge(
+      [
+        beforeSQL ?? SQL.EMPTY,
+        SQL`SELECT ${SQL.merge(
+          configured.map(({ setting, value }) =>
+            timeoutSQL.set(setting, value, local),
+          ),
+          ', ',
+        )}`,
+      ],
+      '; ',
+    ),
     { serializer },
   );
   try {
+    const result =
+      await client.query<Record<TimeoutSetting['name'], string>>(query);
     const previous = await single(
-      client.query<Record<TimeoutSetting['name'], string>>(query),
+      Promise.resolve(
+        Array.isArray(result)
+          ? (result[result.length - 1] as QueryResult<
+              Record<TimeoutSetting['name'], string>
+            >)
+          : result,
+      ),
     );
     return {
       settings: configured.map(({ setting: { name } }) => ({
@@ -93,20 +136,40 @@ export const restoreTimeouts = async (
   client: PgClientOrPoolClient,
   previousTimeouts: PreviousTimeouts | undefined,
   serializer: JSONSerializer,
+  onRestoreError?: (error: unknown) => void,
 ): Promise<void> => {
   if (previousTimeouts === undefined) return;
 
-  const { settings, local } = previousTimeouts;
-  const { query } = pgFormatter.format(
-    SQL`SELECT ${SQL.merge(
-      settings.map((previous) => timeoutSQL.restore(previous, local)),
-      ', ',
-    )}`,
-    { serializer },
-  );
-  await client
-    .query(query)
-    .catch((error: unknown) =>
-      tracer.warn('db:sql:timeouts:restore:error', { error }),
-    );
+  if (previousTimeouts.local && client.getTransactionStatus() !== 'T') return;
+  const { query } = pgFormatter.format(restoreTimeoutsSQL(previousTimeouts), {
+    serializer,
+  });
+  try {
+    await client.query(query);
+  } catch (error) {
+    if (
+      previousTimeouts.local &&
+      error instanceof Error &&
+      'code' in error &&
+      error.code === '25P02'
+    )
+      return;
+    onRestoreError?.(error);
+    throw mapPostgresError(error);
+  }
+};
+
+export const validatePgTimeouts = (timeouts: PgTimeouts | undefined): void => {
+  for (const [name, value] of Object.entries(timeouts ?? {})) {
+    if (value === undefined) continue;
+    if (
+      !timeoutSettings.some((setting) => setting.field === name) ||
+      !Number.isInteger(value) ||
+      value < 0 ||
+      value > 2147483647
+    )
+      throw new InvalidOperationError(
+        `Unsupported PostgreSQL timeout ${name}: ${value}`,
+      );
+  }
 };

@@ -4,7 +4,7 @@ import {
   type DatabaseDriverType,
   type DatabaseType,
 } from '../../drivers';
-import type { SQLExecutor, SQLQueryOptions } from '../../execute';
+import type { SQLExecutor, SQLQueryOptions, SQLTimeouts } from '../../execute';
 
 export interface DatabaseCapabilities<
   SupportsMultipleDatabases extends boolean,
@@ -35,7 +35,9 @@ export type DatabaseMetadata<
   readonly tableExists: (
     pool: SQLExecutor,
     tableName: string,
-    options?: { databaseSchemaName?: string | undefined } & SQLQueryOptions,
+    options?: {
+      databaseSchemaName?: string | undefined;
+    } & SQLQueryOptions<SQLTimeouts>,
   ) => Promise<boolean>;
 } & (SupportsMultipleDatabases extends true
   ? {
@@ -53,7 +55,7 @@ export type DatabaseMetadata<
           functionName: string,
           options?: {
             databaseSchemaName?: string | undefined;
-          } & SQLQueryOptions,
+          } & SQLQueryOptions<SQLTimeouts>,
         ) => Promise<boolean>;
       }
     : {
@@ -62,7 +64,7 @@ export type DatabaseMetadata<
           functionName: string,
           options?: {
             databaseSchemaName?: string | undefined;
-          } & SQLQueryOptions,
+          } & SQLQueryOptions<SQLTimeouts>,
         ) => Promise<boolean>;
       });
 

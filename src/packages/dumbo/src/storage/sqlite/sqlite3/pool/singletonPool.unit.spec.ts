@@ -1,8 +1,17 @@
 import assert from 'node:assert';
 import { describe, it } from 'vitest';
-import type { QueryResult, QueryResultRow } from '../../../../core';
-import { SQLite3DriverType, type SQLite3Connection } from '../connections';
-import { sqlite3SingletonPool } from './singletonPool';
+import {
+  JSONSerializer,
+  SQL,
+  type QueryResult,
+  type QueryResultRow,
+} from '../../../../core';
+import {
+  sqlite3Connection,
+  SQLite3DriverType,
+  type SQLite3Connection,
+} from '../connections';
+import { sqliteSingletonPool } from '../../core/pool/singletonPool';
 
 const queryResult = <
   Result extends QueryResultRow = QueryResultRow,
@@ -11,29 +20,17 @@ const queryResult = <
 const fakeConnection = (
   command: SQLite3Connection['execute']['command'],
 ): SQLite3Connection =>
-  ({
-    close: () => Promise.resolve(),
-    driverType: SQLite3DriverType,
-    execute: {
+  sqlite3Connection({
+    serializer: JSONSerializer,
+    client: {
+      connect: () => Promise.resolve(),
+      close: () => Promise.resolve(),
       batchCommand: () => Promise.resolve([]),
       batchQuery: () => Promise.resolve([]),
       command,
       query: () => Promise.resolve(queryResult()),
     },
-    open: () => Promise.resolve(undefined),
-    transaction: () => undefined,
-    withTransaction: async (
-      handle: (transaction: unknown) => Promise<unknown>,
-    ) => {
-      const result = await handle({});
-
-      return result !== null &&
-        typeof result === 'object' &&
-        'success' in result
-        ? (result as unknown as { result: unknown }).result
-        : result;
-    },
-  }) as unknown as SQLite3Connection;
+  });
 
 const withDeadline = async <Result>(
   work: Promise<Result>,
@@ -53,7 +50,46 @@ const withDeadline = async <Result>(
   }
 };
 
-describe('sqlite3SingletonPool', () => {
+describe('sqliteSingletonPool', () => {
+  it('finishes an active readonly callback before starting another caller on the same connection', async () => {
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const events: string[] = [];
+    const pool = sqliteSingletonPool({
+      driverType: SQLite3DriverType,
+      getConnection: () => fakeConnection(() => Promise.resolve(queryResult())),
+    });
+    const read = pool.withConnection(
+      async () => {
+        events.push('read started');
+        entered.resolve();
+        await release.promise;
+        events.push('read finished');
+      },
+      { readonly: true },
+    );
+    await entered.promise;
+    const next = pool.withConnection(() => {
+      events.push('next started');
+      return Promise.resolve();
+    });
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.deepEqual(events, ['read started']);
+      release.resolve();
+      await Promise.all([read, next]);
+      assert.deepEqual(events, [
+        'read started',
+        'read finished',
+        'next started',
+      ]);
+    } finally {
+      release.resolve();
+      await Promise.allSettled([read, next]);
+      await pool.close();
+    }
+  });
+
   it('does not start queued writer work when the caller aborts while waiting', async () => {
     const firstCommandStarted = Promise.withResolvers<void>();
     const firstCommandCanFinish = Promise.withResolvers<void>();
@@ -69,16 +105,16 @@ describe('sqlite3SingletonPool', () => {
       return queryResult<Result>();
     };
     const connection = fakeConnection(command);
-    const pool = sqlite3SingletonPool({
+    const pool = sqliteSingletonPool({
       driverType: SQLite3DriverType,
       getConnection: () => connection,
     });
     const abortController = new AbortController();
 
-    const activeCommand = pool.execute.command({} as never);
+    const activeCommand = pool.execute.command(SQL`SELECT 1`);
     await firstCommandStarted.promise;
 
-    const queuedCommand = pool.execute.command({} as never, {
+    const queuedCommand = pool.execute.command(SQL`SELECT 1`, {
       abort: { signal: abortController.signal },
     });
     abortController.abort(new Error('queued writer aborted'));
@@ -94,11 +130,32 @@ describe('sqlite3SingletonPool', () => {
 
   describe('reentrancy', () => {
     const poolOnFakeConnection = () =>
-      sqlite3SingletonPool({
+      sqliteSingletonPool({
         driverType: SQLite3DriverType,
         getConnection: () =>
           fakeConnection(() => Promise.resolve(queryResult())),
       });
+
+    it('lets a readonly callback query and start a transaction through the pool', async () => {
+      const pool = poolOnFakeConnection();
+      try {
+        const result = await withDeadline(
+          pool.withConnection(
+            async () => {
+              const query = await pool.execute.query(SQL`SELECT 1`);
+              const transaction = await pool.withTransaction(() =>
+                pool.execute.query(SQL`SELECT 1`),
+              );
+              return [query, transaction];
+            },
+            { readonly: true },
+          ),
+        );
+        assert.deepStrictEqual(result, [queryResult(), queryResult()]);
+      } finally {
+        await pool.close();
+      }
+    });
 
     it('lets withConnection nest inside withConnection', async () => {
       const pool = poolOnFakeConnection();

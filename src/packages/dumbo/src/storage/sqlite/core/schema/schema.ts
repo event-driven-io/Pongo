@@ -3,6 +3,7 @@ import {
   SQL,
   type SQLExecutor,
   type SQLQueryOptions,
+  type SQLTimeouts,
 } from '../../../../core';
 import { sqliteIndexName, sqliteTableName } from './sqlitePhysicalNames';
 export * from './schema';
@@ -21,7 +22,9 @@ export const tableExistsSQL = (tableName: string): SQL =>
 export const tableExists = async (
   execute: SQLExecutor,
   tableName: string,
-  options?: { databaseSchemaName?: string | undefined } & SQLQueryOptions,
+  options?: {
+    databaseSchemaName?: string | undefined;
+  } & SQLQueryOptions<SQLTimeouts>,
 ): Promise<boolean> =>
   exists(
     execute.query(
@@ -50,7 +53,9 @@ export const columnExists = async (
   execute: SQLExecutor,
   tableName: string,
   columnName: string,
-  options?: { databaseSchemaName?: string | undefined } & SQLQueryOptions,
+  options?: {
+    databaseSchemaName?: string | undefined;
+  } & SQLQueryOptions<SQLTimeouts>,
 ): Promise<boolean> =>
   exists(
     execute.query(
@@ -79,7 +84,9 @@ const indexExistsSQL = (indexName: string): SQL =>
 export const indexExists = async (
   execute: SQLExecutor,
   indexName: string,
-  options?: { databaseSchemaName?: string | undefined } & SQLQueryOptions,
+  options?: {
+    databaseSchemaName?: string | undefined;
+  } & SQLQueryOptions<SQLTimeouts>,
 ): Promise<boolean> =>
   exists(
     execute.query(

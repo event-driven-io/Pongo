@@ -3,6 +3,7 @@ import {
   SQL,
   type SQLExecutor,
   type SQLQueryOptions,
+  type SQLTimeouts,
 } from '../../../../core';
 export * from './schema';
 
@@ -23,7 +24,7 @@ export const schemaExistsSQL = (databaseSchemaName: string): SQL =>
 export const schemaExists = async (
   execute: SQLExecutor,
   databaseSchemaName: string,
-  options?: SQLQueryOptions,
+  options?: SQLQueryOptions<SQLTimeouts>,
 ): Promise<boolean> =>
   exists(execute.query(schemaExistsSQL(databaseSchemaName), options));
 
@@ -41,7 +42,9 @@ export const tableExistsSQL = (
 export const tableExists = async (
   execute: SQLExecutor,
   tableName: string,
-  options?: { databaseSchemaName?: string | undefined } & SQLQueryOptions,
+  options?: {
+    databaseSchemaName?: string | undefined;
+  } & SQLQueryOptions<SQLTimeouts>,
 ): Promise<boolean> =>
   exists(execute.query(tableExistsSQL(tableName, options), options));
 
@@ -62,7 +65,9 @@ export const columnExists = async (
   execute: SQLExecutor,
   tableName: string,
   columnName: string,
-  options?: { databaseSchemaName?: string | undefined } & SQLQueryOptions,
+  options?: {
+    databaseSchemaName?: string | undefined;
+  } & SQLQueryOptions<SQLTimeouts>,
 ): Promise<boolean> =>
   exists(
     execute.query(columnExistsSQL(tableName, columnName, options), options),
@@ -84,7 +89,9 @@ export const functionExistsSQL = (
 export const functionExists = async (
   execute: SQLExecutor,
   functionName: string,
-  options?: { databaseSchemaName?: string | undefined } & SQLQueryOptions,
+  options?: {
+    databaseSchemaName?: string | undefined;
+  } & SQLQueryOptions<SQLTimeouts>,
 ): Promise<boolean> =>
   exists(execute.query(functionExistsSQL(functionName, options), options));
 
@@ -122,7 +129,9 @@ export const indexExistsSQL = (
 export const indexExists = async (
   execute: SQLExecutor,
   indexName: string,
-  options?: { databaseSchemaName?: string | undefined } & SQLQueryOptions,
+  options?: {
+    databaseSchemaName?: string | undefined;
+  } & SQLQueryOptions<SQLTimeouts>,
 ): Promise<boolean> =>
   exists(execute.query(indexExistsSQL(indexName, options), options));
 
@@ -140,6 +149,8 @@ export const sequenceExistsSQL = (
 export const sequenceExists = async (
   execute: SQLExecutor,
   sequenceName: string,
-  options?: { databaseSchemaName?: string | undefined } & SQLQueryOptions,
+  options?: {
+    databaseSchemaName?: string | undefined;
+  } & SQLQueryOptions<SQLTimeouts>,
 ): Promise<boolean> =>
   exists(execute.query(sequenceExistsSQL(sequenceName, options), options));

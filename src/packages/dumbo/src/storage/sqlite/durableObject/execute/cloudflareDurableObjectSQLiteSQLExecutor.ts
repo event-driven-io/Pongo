@@ -8,10 +8,14 @@ import { sqliteSQLExecutor } from '../../core';
 
 export type CloudflareDurableObjectSQLiteSQLExecutor = DbSQLExecutor<
   CloudflareDurableObjectSQLiteDriverType,
-  CloudflareDurableObjectSQLiteClient
+  CloudflareDurableObjectSQLiteClient,
+  Record<string, never>
 >;
 
 export const cloudflareDurableObjectSQLiteSQLExecutor = (
   serializer: JSONSerializer,
 ): CloudflareDurableObjectSQLiteSQLExecutor =>
-  sqliteSQLExecutor(driverType, serializer);
+  sqliteSQLExecutor<typeof driverType, Record<string, never>>(
+    driverType,
+    serializer,
+  );

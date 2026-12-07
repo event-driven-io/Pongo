@@ -9,11 +9,13 @@ import {
 } from '../../../../core';
 import { defaultPostgreSqlDatabase, parseDatabaseName } from '../../core';
 import { setPgTypeParser } from '../serialization';
+import { validatePgTimeouts } from '../execute/timeouts';
 import {
   pgConnection,
   PgDriverType,
   type PgClientConnection,
   type PgConnection,
+  type PgTimeouts,
   type PgPoolClientConnection,
 } from './connection';
 import type { PgTransactionOptions } from './transaction';
@@ -32,9 +34,14 @@ export const pgNativePool = (options: {
   database?: string | undefined;
   serializer: JSONSerializer;
   transactionOptions?: PgTransactionOptions | undefined;
+  timeouts?: PgTimeouts | undefined;
 }): PgNativePool => {
   const { connectionString, database, transactionOptions } = options;
-  const pool = getPgPool({ connectionString, database });
+  validatePgTimeouts(options.timeouts);
+  const pool = getPgPool({
+    connectionString,
+    database,
+  });
 
   const getConnection = () =>
     pgConnection({
@@ -49,8 +56,18 @@ export const pgNativePool = (options: {
 
         return client;
       },
-      close: (client) => Promise.resolve(client.release()),
+      close: (client, error) =>
+        Promise.resolve(
+          client.release(
+            error instanceof Error
+              ? error
+              : error === undefined
+                ? undefined
+                : true,
+          ),
+        ),
       serializer: options.serializer,
+      timeouts: options.timeouts,
       ...(transactionOptions ? { transactionOptions } : {}),
     });
 
@@ -69,6 +86,7 @@ export const pgAmbientNativePool = (options: {
   pool: pg.Pool;
   serializer: JSONSerializer;
   transactionOptions?: PgTransactionOptions | undefined;
+  timeouts?: PgTimeouts | undefined;
 }): PgNativePool => {
   const { pool, transactionOptions } = options;
 
@@ -78,8 +96,18 @@ export const pgAmbientNativePool = (options: {
       pgConnection({
         type: 'PoolClient',
         connect: () => pool.connect(),
-        close: (client) => Promise.resolve(client.release()),
+        close: (client, error) =>
+          Promise.resolve(
+            client.release(
+              error instanceof Error
+                ? error
+                : error === undefined
+                  ? undefined
+                  : true,
+            ),
+          ),
         serializer: options.serializer,
+        timeouts: options.timeouts,
         ...(transactionOptions ? { transactionOptions } : {}),
       }),
   });
@@ -101,6 +129,7 @@ export const pgClientPool = (options: {
   database?: string | undefined;
   serializer: JSONSerializer;
   transactionOptions?: PgTransactionOptions | undefined;
+  timeouts?: PgTimeouts | undefined;
 }): PgAmbientClientPool => {
   const { connectionString, database, transactionOptions } = options;
 
@@ -124,6 +153,7 @@ export const pgClientPool = (options: {
         connect,
         close: (client) => client.end(),
         serializer: options.serializer,
+        timeouts: options.timeouts,
         ...(transactionOptions ? { transactionOptions } : {}),
       });
     },
@@ -134,6 +164,7 @@ export const pgAmbientClientPool = (options: {
   client: pg.Client;
   serializer: JSONSerializer;
   transactionOptions?: PgTransactionOptions | undefined;
+  timeouts?: PgTimeouts | undefined;
 }): PgAmbientClientPool => {
   const { client, transactionOptions } = options;
 
@@ -145,6 +176,7 @@ export const pgAmbientClientPool = (options: {
       connect,
       close: () => Promise.resolve(),
       serializer: options.serializer,
+      timeouts: options.timeouts,
       ...(transactionOptions ? { transactionOptions } : {}),
     });
   };
@@ -164,6 +196,7 @@ export const pgAmbientPoolClientPool = (options: {
   client: pg.PoolClient;
   serializer: JSONSerializer;
   transactionOptions?: PgTransactionOptions | undefined;
+  timeouts?: PgTimeouts | undefined;
 }): PgNativePool => {
   const { client, transactionOptions } = options;
 
@@ -173,6 +206,7 @@ export const pgAmbientPoolClientPool = (options: {
       connect: () => Promise.resolve(client),
       close: () => Promise.resolve(),
       serializer: options.serializer,
+      timeouts: options.timeouts,
       ...(transactionOptions ? { transactionOptions } : {}),
     });
 
@@ -231,19 +265,25 @@ export type PgPoolNotPooledOptions =
       database?: string;
       connection: PgConnection;
       pooled?: false;
+      timeouts?: never;
     };
 
 export type PgPoolOptions = (PgPoolPooledOptions | PgPoolNotPooledOptions) &
   JSONSerializationOptions & {
     transactionOptions?: PgTransactionOptions;
+    timeouts?: PgTimeouts | undefined;
   };
 
 export function pgPool(
-  options: PgPoolPooledOptions & { transactionOptions?: PgTransactionOptions },
+  options: PgPoolPooledOptions & {
+    transactionOptions?: PgTransactionOptions;
+    timeouts?: PgTimeouts | undefined;
+  },
 ): PgNativePool;
 export function pgPool(
   options: PgPoolNotPooledOptions & {
     transactionOptions?: PgTransactionOptions;
+    timeouts?: PgTimeouts | undefined;
   },
 ): PgAmbientClientPool | PgNativePool;
 export function pgPool(
@@ -256,7 +296,11 @@ export function pgPool(
 
   const serializer = options.serialization?.serializer ?? JSONSerializer;
 
-  const txOpts = transactionOptions ? { transactionOptions } : {};
+  validatePgTimeouts(options.timeouts);
+  const txOpts = {
+    ...(transactionOptions ? { transactionOptions } : {}),
+    timeouts: options.timeouts,
+  };
 
   if ('client' in options) {
     if ('release' in options.client)

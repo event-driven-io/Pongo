@@ -1,16 +1,21 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import {
   transactionFactoryWithDbClient,
+  rejectSQLTimeouts,
   type Connection,
   type JSONSerializer,
 } from '../../../../core';
 import {
   sqliteAmbientClientConnection,
-  type SQLiteConnectionOptions,
+  type SQLiteClientOptions,
   type SQLiteDriverType,
 } from '../../core';
 import { mapD1Error } from '../errors/errorMapper';
-import { d1Transaction, type D1Transaction } from '../transactions';
+import {
+  d1Transaction,
+  type D1Transaction,
+  type D1TransactionOptions,
+} from '../transactions';
 import {
   d1Client,
   type D1Client,
@@ -25,7 +30,8 @@ export type D1Connection = Connection<
   D1Connection,
   D1DriverType,
   D1Client,
-  D1Transaction
+  D1Transaction,
+  D1ConnectionOptions
 > & {
   d1Session: (constraintOrBookmark?: D1SessionOptions) => Promise<D1Connection>;
   withD1Session: <Result = never>(
@@ -34,15 +40,21 @@ export type D1Connection = Connection<
   ) => Promise<Result>;
 };
 
+type D1ConnectionConfiguration = SQLiteClientOptions & {
+  driverType?: D1DriverType;
+  timeouts?: Record<string, never> | undefined;
+  transactionOptions?: D1TransactionOptions;
+};
+
 export type D1ConnectionOptions =
-  | (SQLiteConnectionOptions<D1Connection> & {
+  | (D1ConnectionConfiguration & {
       connection: D1Connection;
       client?: never;
       database?: D1Database;
       serializer: JSONSerializer;
       transaction?: D1Transaction;
     })
-  | (SQLiteConnectionOptions<D1Connection> &
+  | (D1ConnectionConfiguration &
       D1ClientOptions & {
         client?: D1Client;
         connection?: never;
@@ -50,6 +62,7 @@ export type D1ConnectionOptions =
       });
 
 export const d1Connection = (options: D1ConnectionOptions) => {
+  rejectSQLTimeouts(options.timeouts);
   const connection = options.connection ??
     options.transaction?.connection ?? {
       ...sqliteAmbientClientConnection<D1Connection>({

@@ -5,6 +5,7 @@ import type {
 import {
   BatchCommandNoChangesError,
   DataError,
+  rejectSQLTimeouts,
   type BatchSQLCommandOptions,
   type JSONSerializer,
   type QueryResult,
@@ -20,7 +21,9 @@ export type CloudflareDurableObjectSQLiteClientOptions = {
   serializer: JSONSerializer;
 };
 
-export type CloudflareDurableObjectSQLiteClient = SQLiteClient & {
+export type CloudflareDurableObjectSQLiteClient = SQLiteClient<
+  Record<string, never>
+> & {
   storage: DurableObjectStorage;
 };
 
@@ -81,7 +84,7 @@ export const cloudflareDurableObjectSQLiteClient = (
 
   const executeBatchCommand = <Result extends QueryResultRow = QueryResultRow>(
     sqls: SQL[],
-    options?: BatchSQLCommandOptions,
+    options?: BatchSQLCommandOptions<Record<string, never>>,
   ): QueryResult<Result>[] =>
     sqls.map((statement, index) => {
       const result = executeCommand<Result>(statement);
@@ -99,25 +102,33 @@ export const cloudflareDurableObjectSQLiteClient = (
     close: () => Promise.resolve(),
     query: <Result extends QueryResultRow = QueryResultRow>(
       sql: SQL,
-      _options?: SQLQueryOptions,
+      options?: SQLQueryOptions<Record<string, never>>,
     ): Promise<QueryResult<Result>> =>
-      Promise.resolve().then(() => executeQuery<Result>(sql)),
+      Promise.resolve().then(() => {
+        rejectSQLTimeouts(options?.timeouts);
+        return executeQuery<Result>(sql);
+      }),
     batchQuery: <Result extends QueryResultRow = QueryResultRow>(
       sqls: SQL[],
-      _options?: SQLQueryOptions,
+      options?: SQLQueryOptions<Record<string, never>>,
     ): Promise<QueryResult<Result>[]> =>
-      Promise.resolve().then(() =>
-        sqls.map((sql) => executeQuery<Result>(sql)),
-      ),
+      Promise.resolve().then(() => {
+        rejectSQLTimeouts(options?.timeouts);
+        return sqls.map((sql) => executeQuery<Result>(sql));
+      }),
     command: <Result extends QueryResultRow = QueryResultRow>(
       sql: SQL,
-      _options?: SQLCommandOptions,
+      options?: SQLCommandOptions<Record<string, never>>,
     ): Promise<QueryResult<Result>> =>
-      Promise.resolve().then(() => executeCommand<Result>(sql)),
+      Promise.resolve().then(() => {
+        rejectSQLTimeouts(options?.timeouts);
+        return executeCommand<Result>(sql);
+      }),
     batchCommand: async <Result extends QueryResultRow = QueryResultRow>(
       sqls: SQL[],
-      options?: BatchSQLCommandOptions,
+      options?: BatchSQLCommandOptions<Record<string, never>>,
     ): Promise<QueryResult<Result>[]> => {
+      rejectSQLTimeouts(options?.timeouts);
       return storage.transaction(() =>
         Promise.resolve(executeBatchCommand<Result>(sqls, options)),
       );
