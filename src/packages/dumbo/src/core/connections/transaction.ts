@@ -339,16 +339,19 @@ export const transactionFactoryWithDbClient = <
     >,
   ) => InferTransactionFromConnection<ConnectionType>;
 }): WithDatabaseTransactionFactory<ConnectionType> => {
-  let activeTransaction:
-    InferTransactionFromConnection<ConnectionType> | undefined = undefined;
+  let active:
+    | {
+        transaction: InferTransactionFromConnection<ConnectionType>;
+        options: TransactionOptionsType;
+      }
+    | undefined = undefined;
 
   const resolveOptions = (
-    perCallOptions?: InferTransactionOptionsFromConnection<ConnectionType>,
+    perCallOptions?: TransactionOptionsType,
   ): TransactionOptionsType => {
     const timeouts = mergeSQLTimeouts<SQLTimeouts>(
       defaultOptions?.timeouts,
-      (perCallOptions as DatabaseTransactionOptions<SQLTimeouts> | undefined)
-        ?.timeouts,
+      perCallOptions?.timeouts,
     );
     return Object.assign(
       {},
@@ -361,20 +364,20 @@ export const transactionFactoryWithDbClient = <
   const clearActiveTransaction = (
     transaction: InferTransactionFromConnection<ConnectionType>,
   ) => {
-    if (activeTransaction === transaction) activeTransaction = undefined;
+    if (active?.transaction === transaction) active = undefined;
   };
 
   const getOrCreateActiveTransaction = (options: TransactionOptionsType) => {
     Abort.throwIfAborted(options);
 
-    if (activeTransaction) return activeTransaction;
+    if (active) return active.transaction;
 
     const transaction = initTransaction({
       client: connect({ abort: Abort.from(options) }),
       options,
       onTransactionFinished: () => clearActiveTransaction(transaction),
     });
-    activeTransaction = transaction;
+    active = { transaction, options };
     return transaction;
   };
 
@@ -386,21 +389,16 @@ export const transactionFactoryWithDbClient = <
       const abortRejection = Abort.rejectIfAborted(options);
       if (abortRejection) return abortRejection;
 
-      const activeOptions = activeTransaction?._transactionOptions as
-        DatabaseTransactionOptions<SQLTimeouts> | undefined;
-      const overrides = perCallOptions as
-        DatabaseTransactionOptions<SQLTimeouts> | undefined;
+      const current = active;
       if (
-        activeTransaction &&
-        overrides?.timeouts !== undefined &&
-        activeOptions?.allowNestedTransactions
-      ) {
-        const transaction = activeTransaction;
-        return transaction.withTransaction(
-          (_nested, context) => handle(transaction, context),
+        current &&
+        perCallOptions?.timeouts !== undefined &&
+        current.options.allowNestedTransactions
+      )
+        return current.transaction.withTransaction(
+          (_nested, context) => handle(current.transaction, context),
           perCallOptions,
         );
-      }
 
       return executeInTransaction(
         getOrCreateActiveTransaction(options),

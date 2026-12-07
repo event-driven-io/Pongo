@@ -16,7 +16,6 @@ import {
   type ConnectionPool,
   type DatabaseTransactionOptions,
   type MigrationStyle,
-  type SQLCommandOptions,
   type SQLExecutor,
   type SQLQueryOptions,
 } from '@event-driven-io/dumbo';
@@ -1288,8 +1287,10 @@ describe('using a Pongo database', () => {
         (call) => call.method === 'batchCommand',
       );
       assert.ok(migrationCommands.length > 0);
-      for (const call of migrationCommands)
-        assert.strictEqual((call.options as SQLCommandOptions).timeoutMS, 50);
+      assert.strictEqual(
+        testDb.withTransactionOptions()?.statementTimeoutMS,
+        50,
+      );
     });
 
     it('a transaction started in a session with defaultTimeoutMS passes it to the database transaction as statementTimeoutMS', async () => {
@@ -1364,8 +1365,10 @@ describe('using a Pongo database', () => {
         (call) => call.method === 'batchCommand',
       );
       assert.ok(migrationCommands.length > 0);
-      for (const call of migrationCommands)
-        assert.strictEqual((call.options as SQLCommandOptions).timeoutMS, 50);
+      assert.strictEqual(
+        testDb.withTransactionOptions()?.statementTimeoutMS,
+        50,
+      );
     });
 
     it('a transaction started with timeoutMS passes it to the database transaction as statementTimeoutMS', async () => {
