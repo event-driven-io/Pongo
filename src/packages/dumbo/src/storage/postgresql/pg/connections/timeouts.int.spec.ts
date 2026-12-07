@@ -386,6 +386,17 @@ describe('PostgreSQL driver timeout options', () => {
     }
   });
 
+  it('releases a connection once when it is closed twice', async () => {
+    const connection = await pool.connection();
+    await connection.execute.query(SQL`SELECT 1`);
+    await connection.close();
+    await connection.close();
+    assert.deepEqual(await single(pool.execute.query(settingsSQL)), {
+      statement_timeout: '4s',
+      lock_timeout: '2s',
+    });
+  });
+
   it('restores both defaults after a query fails', async () => {
     await assert.rejects(
       pool.execute.query(SQL`SELECT 1 / 0`, {

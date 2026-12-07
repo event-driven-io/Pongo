@@ -13,7 +13,8 @@ export const unsupportedSQLTimeouts = (): never => {
 };
 
 export const rejectSQLTimeouts = (timeouts: SQLTimeouts | undefined): void => {
-  if (Object.values(timeouts ?? {}).some((value) => value !== undefined))
+  if (timeouts === undefined) return;
+  if (Object.values(timeouts).some((value) => value !== undefined))
     unsupportedSQLTimeouts();
 };
 
