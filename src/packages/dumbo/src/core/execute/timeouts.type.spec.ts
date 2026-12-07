@@ -33,8 +33,16 @@ import {
   type SchemaComponentMigrateOptions,
 } from '../..';
 import type { pgPool } from '../../storage/postgresql/pg';
-import { pgDumboDriver, type PgTimeouts } from '../../storage/postgresql/pg';
-import type { sqlite3Pool } from '../../storage/sqlite/sqlite3';
+import {
+  pgDumboDriver,
+  type PgDriverType,
+  type PgTimeouts,
+  type PgTransactionOptions,
+} from '../../storage/postgresql/pg';
+import type {
+  sqlite3Pool,
+  SQLite3DriverType,
+} from '../../storage/sqlite/sqlite3';
 import { sqlite3DumboDriver } from '../../storage/sqlite/sqlite3';
 import type { D1Connection } from '../../storage/sqlite/d1';
 import type { CloudflareDurableObjectSQLiteConnection } from '../../storage/sqlite/durableObject';
@@ -104,6 +112,47 @@ describe('driver-specific timeout options', () => {
       InferTimeoutsFromConnection<PgClientConnection>
     >().toEqualTypeOf<PgTimeouts>();
     expectTypeOf<Connection>().toBeObject();
+  });
+
+  it('types connection transaction options with the connection timeouts', () => {
+    type PgTransactionOptionsOf = Pick<
+      PgClientConnectionOptions,
+      'transactionOptions'
+    >;
+    type SQLite3TransactionOptionsOf = Pick<
+      InferConnectionOptionsFromConnection<SQLite3Connection>,
+      'transactionOptions'
+    >;
+    expectTypeOf<{
+      transactionOptions: { timeouts: { lockMS: number } };
+    }>().toExtend<PgTransactionOptionsOf>();
+    expectTypeOf<{
+      transactionOptions: { timeouts: { busyMS: number } };
+    }>().not.toExtend<PgTransactionOptionsOf>();
+    expectTypeOf<{
+      transactionOptions: { timeouts: { lockMS: number } };
+    }>().not.toExtend<SQLite3TransactionOptionsOf>();
+    expectTypeOf<
+      DatabaseConnectionOptions<PgDriverType, PgTimeouts, PgTransactionOptions>
+    >().toExtend<DatabaseConnectionOptions>();
+    expectTypeOf<
+      DatabaseConnectionOptions<
+        SQLite3DriverType,
+        never,
+        // @ts-expect-error SQLite3 connections cannot use PostgreSQL transaction options
+        PgTransactionOptions
+      >
+    >().toBeObject();
+    expectTypeOf<
+      Connection<
+        AnyConnection,
+        PgDriverType,
+        unknown,
+        AnyConnection['_transactionType'],
+        // @ts-expect-error PostgreSQL connections cannot use SQLite3 connection options
+        DatabaseConnectionOptions<SQLite3DriverType>
+      >
+    >().toBeObject();
   });
 
   it('accepts the existing explicit component type argument', () => {

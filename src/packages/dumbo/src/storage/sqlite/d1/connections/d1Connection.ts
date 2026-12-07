@@ -3,6 +3,7 @@ import {
   transactionFactoryWithDbClient,
   rejectSQLTimeouts,
   type Connection,
+  type DatabaseConnectionOptions,
   type JSONSerializer,
 } from '../../../../core';
 import {
@@ -40,11 +41,8 @@ export type D1Connection = Connection<
   ) => Promise<Result>;
 };
 
-type D1ConnectionConfiguration = SQLiteClientOptions & {
-  driverType?: D1DriverType;
-  timeouts?: never;
-  transactionOptions?: D1TransactionOptions;
-};
+type D1ConnectionConfiguration = SQLiteClientOptions &
+  DatabaseConnectionOptions<D1DriverType, never, D1TransactionOptions>;
 
 export type D1ConnectionOptions =
   | (D1ConnectionConfiguration & {

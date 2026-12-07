@@ -10,6 +10,7 @@ import {
   rejectSQLTimeouts,
   SQL,
   type Connection,
+  type DatabaseConnectionOptions,
   type QueryResult,
   type QueryResultRow,
   type SQLQueryOptions,
@@ -77,11 +78,7 @@ export type SQLite3Connection<
   SQLite3DriverType,
   ClientType,
   SQLiteTransaction<SQLite3Connection, SQLiteTransactionOptions>,
-  {
-    driverType?: SQLite3DriverType;
-    timeouts?: never;
-    transactionOptions?: SQLiteTransactionOptions;
-  }
+  DatabaseConnectionOptions<SQLite3DriverType, never, SQLiteTransactionOptions>
 >;
 
 export type SQLite3ConnectionOptions = Omit<
