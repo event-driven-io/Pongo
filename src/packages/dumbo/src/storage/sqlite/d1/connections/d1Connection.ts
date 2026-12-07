@@ -42,7 +42,7 @@ export type D1Connection = Connection<
 
 type D1ConnectionConfiguration = SQLiteClientOptions & {
   driverType?: D1DriverType;
-  timeouts?: Record<string, never> | undefined;
+  timeouts?: never;
   transactionOptions?: D1TransactionOptions;
 };
 

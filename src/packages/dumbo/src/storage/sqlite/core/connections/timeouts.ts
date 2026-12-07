@@ -1,15 +1,6 @@
-import {
-  InvalidOperationError,
-  single,
-  SQL,
-  type SQLExecutor,
-} from '../../../../core';
-import type { SQLTimeouts } from '../../../../core';
+import { InvalidOperationError, type SQLTimeouts } from '../../../../core';
 
-export type SQLiteTimeouts = SQLTimeouts & {
-  statementMS?: never;
-  busyMS?: number | undefined;
-};
+export type SQLiteTimeouts = Pick<SQLTimeouts, 'busyMS'>;
 
 export function validateSQLiteTimeouts(
   timeouts: SQLTimeouts | undefined,
@@ -27,22 +18,3 @@ export function validateSQLiteTimeouts(
       );
   }
 }
-
-export const setSQLiteTimeouts = async (
-  execute: SQLExecutor,
-  timeouts: SQLTimeouts,
-): Promise<() => Promise<void>> => {
-  validateSQLiteTimeouts(timeouts);
-  if (timeouts.busyMS === undefined) return () => Promise.resolve();
-  const { timeout } = await single(
-    execute.query<{ timeout: number }>(SQL`PRAGMA busy_timeout`),
-  );
-  await execute.command(
-    SQL`PRAGMA busy_timeout = ${SQL.plain(String(timeouts.busyMS))}`,
-  );
-  return async () => {
-    await execute.command(
-      SQL`PRAGMA busy_timeout = ${SQL.plain(String(timeout))}`,
-    );
-  };
-};

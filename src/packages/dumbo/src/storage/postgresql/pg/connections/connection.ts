@@ -8,6 +8,7 @@ import {
   type Connection,
   type DatabaseTransaction,
   type InferDbClientFromConnection,
+  type InferTimeoutsFromConnection,
   type AbortContext,
   type WithConnectionOptions,
   type SQLTimeouts,
@@ -15,17 +16,13 @@ import {
 import type { PostgreSQLDriverType } from '../../core';
 import { mapPostgresError } from '../../core/errors/errorMapper';
 import { pgSQLExecutor } from '../execute';
-import {
-  setTimeouts,
-  restoreTimeouts,
-  validatePgTimeouts,
-} from '../execute/timeouts';
+import { setTimeouts, restoreTimeouts } from '../execute/timeouts';
 import { pgTransaction, type PgTransactionOptions } from './transaction';
 
 export type PgDriverType = PostgreSQLDriverType<'pg'>;
 export const PgDriverType: PgDriverType = 'PostgreSQL:pg';
 
-export type PgTimeouts = SQLTimeouts & { lockMS?: number | undefined };
+export type PgTimeouts = Pick<SQLTimeouts, 'statementMS' | 'lockMS'>;
 
 export type PgPoolClient = pg.PoolClient;
 export type PgClient = pg.Client;
@@ -85,26 +82,18 @@ const pgConnectionLifecycle = <Client extends PgClientOrPoolClient>(
   let previous: Awaited<ReturnType<typeof setTimeouts>>;
   let timeoutRestoreError: unknown;
   let closing: Promise<void> | undefined;
+  const onTimeoutRestoreError = (error: unknown) => {
+    timeoutRestoreError = error;
+  };
   const closeClient = async (
     client: Client,
     error?: unknown,
   ): Promise<void> => {
-    try {
-      await restoreTimeouts(client, previous, serializer);
-    } catch (restoreError) {
-      try {
-        await close(client, restoreError);
-      } catch (closeError) {
-        tracer.warn('db:connection:close:error', { error: closeError });
-      }
-      throw restoreError;
-    }
+    await restoreTimeouts(client, previous, serializer, onTimeoutRestoreError);
     await close(client, error ?? timeoutRestoreError);
   };
   return {
-    onTimeoutRestoreError: (error: unknown) => {
-      timeoutRestoreError = error;
-    },
+    onTimeoutRestoreError,
     connect: async (): Promise<Client> => {
       const client = await connect().catch((error: unknown) => {
         throw mapPostgresError(error);
@@ -167,14 +156,13 @@ const createPgConnection = <ConnectionType extends PgConnection>(options: {
   timeouts?: PgTimeouts | undefined;
   transactionOptions?: PgTransactionOptions;
 }): ConnectionType => {
-  validatePgTimeouts(options.timeouts);
   const lifecycle = pgConnectionLifecycle(
     options.connect,
     options.timeouts,
     options.serializer,
     options.close,
   );
-  const connection = createConnection<ConnectionType>({
+  return createConnection<ConnectionType>({
     driverType: PgDriverType,
     connect: lifecycle.connect,
     close: lifecycle.close,
@@ -194,58 +182,38 @@ const createPgConnection = <ConnectionType extends PgConnection>(options: {
         onTimeoutRestoreError: lifecycle.onTimeoutRestoreError,
       }),
     serializer: options.serializer,
-  });
-  const scoped: ConnectionType = {
-    ...connection,
-    withConnection: async <Result>(
-      handle: (
-        connection: ConnectionType,
-        context: AbortContext,
-      ) => Promise<Result>,
-      scopeOptions?: WithConnectionOptions<PgTimeouts>,
-    ): Promise<Result> => {
-      Abort.throwIfAborted(scopeOptions);
-      if (!scopeOptions?.timeouts)
-        return handle(scoped, { abort: Abort.from(scopeOptions) });
-      const client = await connection.open({ abort: Abort.from(scopeOptions) });
-      const previous = await setTimeouts(
-        client,
-        scopeOptions,
-        options.serializer,
-      );
-      const restore = async () => {
+    withConnection:
+      (connection) =>
+      async <Result>(
+        handle: (
+          connection: ConnectionType,
+          context: AbortContext,
+        ) => Promise<Result>,
+        scopeOptions?: WithConnectionOptions<
+          InferTimeoutsFromConnection<ConnectionType>
+        >,
+      ): Promise<Result> => {
+        Abort.throwIfAborted(scopeOptions);
+        const context = { abort: Abort.from(scopeOptions) };
+        if (!scopeOptions?.timeouts) return handle(connection(), context);
+        const client = await connection().open(context);
+        const previous = await setTimeouts(
+          client,
+          scopeOptions,
+          options.serializer,
+        );
         try {
+          return await handle(connection(), context);
+        } finally {
           await restoreTimeouts(
             client,
             previous,
             options.serializer,
             lifecycle.onTimeoutRestoreError,
           );
-        } catch (error) {
-          try {
-            await connection.close(error);
-          } catch (closeError) {
-            tracer.warn('db:connection:close:error', { error: closeError });
-          }
-          throw error;
         }
-      };
-      let result: Result;
-      try {
-        result = await handle(scoped, { abort: Abort.from(scopeOptions) });
-      } catch (error) {
-        try {
-          await restore();
-        } catch (restoreError) {
-          tracer.warn('db:sql:timeouts:restore:error', { error: restoreError });
-        }
-        throw error;
-      }
-      await restore();
-      return result;
-    },
-  };
-  return scoped;
+      },
+  });
 };
 
 export type ConnectionCheckResult =

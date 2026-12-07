@@ -155,7 +155,7 @@ export const restoreTimeouts = async (
     )
       return;
     onRestoreError?.(error);
-    throw mapPostgresError(error);
+    tracer.warn('db:sql:timeouts:restore:error', { error });
   }
 };
 

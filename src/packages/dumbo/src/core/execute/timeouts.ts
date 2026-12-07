@@ -2,6 +2,8 @@ import { InvalidOperationError } from '../errors';
 
 export type SQLTimeouts = {
   statementMS?: number | undefined;
+  lockMS?: number | undefined;
+  busyMS?: number | undefined;
 };
 
 export const unsupportedSQLTimeouts = (): never => {

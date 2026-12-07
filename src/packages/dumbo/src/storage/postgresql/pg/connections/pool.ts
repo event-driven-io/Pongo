@@ -29,6 +29,16 @@ export type PgAmbientConnectionPool = ConnectionPool<PgConnection>;
 export type PgPool =
   PgNativePool | PgAmbientClientPool | PgAmbientConnectionPool;
 
+const releasePoolClient = (
+  client: pg.PoolClient,
+  error?: unknown,
+): Promise<void> =>
+  Promise.resolve(
+    client.release(
+      error instanceof Error ? error : error === undefined ? undefined : true,
+    ),
+  );
+
 export const pgNativePool = (options: {
   connectionString: string;
   database?: string | undefined;
@@ -37,11 +47,7 @@ export const pgNativePool = (options: {
   timeouts?: PgTimeouts | undefined;
 }): PgNativePool => {
   const { connectionString, database, transactionOptions } = options;
-  validatePgTimeouts(options.timeouts);
-  const pool = getPgPool({
-    connectionString,
-    database,
-  });
+  const pool = getPgPool({ connectionString, database });
 
   const getConnection = () =>
     pgConnection({
@@ -56,16 +62,7 @@ export const pgNativePool = (options: {
 
         return client;
       },
-      close: (client, error) =>
-        Promise.resolve(
-          client.release(
-            error instanceof Error
-              ? error
-              : error === undefined
-                ? undefined
-                : true,
-          ),
-        ),
+      close: releasePoolClient,
       serializer: options.serializer,
       timeouts: options.timeouts,
       ...(transactionOptions ? { transactionOptions } : {}),
@@ -96,16 +93,7 @@ export const pgAmbientNativePool = (options: {
       pgConnection({
         type: 'PoolClient',
         connect: () => pool.connect(),
-        close: (client, error) =>
-          Promise.resolve(
-            client.release(
-              error instanceof Error
-                ? error
-                : error === undefined
-                  ? undefined
-                  : true,
-            ),
-          ),
+        close: releasePoolClient,
         serializer: options.serializer,
         timeouts: options.timeouts,
         ...(transactionOptions ? { transactionOptions } : {}),

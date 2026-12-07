@@ -30,7 +30,7 @@ export type D1SessionOptions = {
   constraintOrBookmark?: D1SessionBookmark | D1SessionConstraint;
 };
 
-export type D1Client = SQLiteClient<Record<string, never>> & {
+export type D1Client = SQLiteClient<never> & {
   database: D1Database;
   session?: D1DatabaseSession | undefined;
 
@@ -63,7 +63,7 @@ export const d1Client = (options: D1ClientOptions): D1Client => {
 
     query: async <Result extends QueryResultRow = QueryResultRow>(
       sql: SQL,
-      options?: SQLQueryOptions<Record<string, never>>,
+      options?: SQLQueryOptions,
     ): Promise<QueryResult<Result>> => {
       rejectSQLTimeouts(options?.timeouts);
       const { query, params } = sqliteFormatter.format(sql, { serializer });
@@ -75,7 +75,7 @@ export const d1Client = (options: D1ClientOptions): D1Client => {
 
     batchQuery: async <Result extends QueryResultRow = QueryResultRow>(
       sqls: SQL[],
-      options?: SQLQueryOptions<Record<string, never>>,
+      options?: SQLQueryOptions,
     ): Promise<QueryResult<Result>[]> => {
       rejectSQLTimeouts(options?.timeouts);
       const statements = sqls.map((sql) => {
@@ -92,7 +92,7 @@ export const d1Client = (options: D1ClientOptions): D1Client => {
 
     command: async <Result extends QueryResultRow = QueryResultRow>(
       sql: SQL,
-      options?: SQLCommandOptions<Record<string, never>>,
+      options?: SQLCommandOptions,
     ): Promise<QueryResult<Result>> => {
       rejectSQLTimeouts(options?.timeouts);
       const { query, params } = sqliteFormatter.format(sql, { serializer });
@@ -107,7 +107,7 @@ export const d1Client = (options: D1ClientOptions): D1Client => {
 
     batchCommand: async <Result extends QueryResultRow = QueryResultRow>(
       sqls: SQL[],
-      options?: BatchSQLCommandOptions<Record<string, never>>,
+      options?: BatchSQLCommandOptions,
     ): Promise<QueryResult<Result>[]> => {
       rejectSQLTimeouts(options?.timeouts);
       const statements = sqls.map((sql) => {

@@ -7,7 +7,6 @@ import {
   type WithSQLExecutor,
 } from '../execute';
 import type { JSONSerializer } from '../serializer';
-import { tracer } from '../tracing';
 import { Abort, type AbortContext, type AbortOptions } from '../taskProcessing';
 import type {
   AnyDatabaseTransaction,
@@ -130,6 +129,16 @@ export type ConnectionTransactionFactory<
   connection: () => ConnectionType,
 ) => WithDatabaseTransactionFactory<ConnectionType>;
 
+export type ConnectionScopeFactory<ConnectionType extends AnyConnection> = (
+  connection: () => ConnectionType,
+) => <Result>(
+  handle: (
+    connection: ConnectionType,
+    context: AbortContext,
+  ) => Promise<Result>,
+  options?: WithConnectionOptions<InferTimeoutsFromConnection<ConnectionType>>,
+) => Promise<Result>;
+
 export type ConnectionSQLExecutor<ConnectionType extends AnyConnection> =
   DbSQLExecutor<
     InferDriverTypeFromConnection<ConnectionType>,
@@ -153,6 +162,7 @@ export type CreateConnectionOptions<
   transactionFactory: ConnectionTransactionFactory<ConnectionType>;
   serializer: JSONSerializer;
   executor: (options: DbSQLExecutorOptions) => Executor;
+  withConnection?: ConnectionScopeFactory<ConnectionType>;
 };
 
 export type CreateAmbientConnectionOptions<
@@ -391,6 +401,9 @@ export const createConnection = <
       Executor,
       InferTimeoutsFromConnection<ConnectionType>
     >(executor({ serializer }), { connect: getClient }),
+    ...(options.withConnection
+      ? { withConnection: options.withConnection(() => typedConnection) }
+      : {}),
     _transactionType:
       undefined as unknown as InferTransactionFromConnection<ConnectionType>,
   };
@@ -407,17 +420,9 @@ export const executeAndCloseConnection = async <
   connection: ConnectionType,
   handle: () => Promise<Result>,
 ): Promise<Result> => {
-  let result: Result;
   try {
-    result = await handle();
-  } catch (error) {
-    try {
-      await connection.close();
-    } catch (closeError) {
-      tracer.warn('db:connection:close:error', { error: closeError });
-    }
-    throw error;
+    return await handle();
+  } finally {
+    await connection.close();
   }
-  await connection.close();
-  return result;
 };

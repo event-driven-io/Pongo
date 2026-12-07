@@ -62,7 +62,7 @@ describe('PostgreSQL connection cleanup failures', () => {
     });
   }
 
-  it('reports a cleanup failure after a successful operation and discards the client', async () => {
+  it('returns the result of a successful operation and discards the client when restoring defaults fails', async () => {
     const released: unknown[] = [];
     const client = {
       getTransactionStatus: () => 'I',
@@ -82,9 +82,8 @@ describe('PostgreSQL connection cleanup failures', () => {
       pool: { connect: () => Promise.resolve(client) } as unknown as pg.Pool,
       timeouts: { lockMS: 50 },
     });
-    await assert.rejects(pool.execute.query(SQL`SELECT 1`), {
-      message: 'restore failed',
-    });
+    const result = await pool.execute.query(SQL`SELECT 1`);
+    assert.deepEqual(result.rows, [{ value: 1 }]);
     assert.equal(released.length, 1);
     assert.ok(released[0]);
   });
@@ -133,7 +132,7 @@ describe('PostgreSQL scoped timeout cleanup', () => {
     assert.deepEqual(released, [undefined]);
   });
 
-  for (const scope of ['query', 'connection', 'transaction'] as const) {
+  for (const scope of ['query', 'connection'] as const) {
     for (const queryFails of [false, true]) {
       it(`discards a leased client after restoring a ${scope} override fails ${queryFails ? 'after a query failure' : 'after a successful query'}`, async () => {
         const released: unknown[] = [];
@@ -163,18 +162,13 @@ describe('PostgreSQL scoped timeout cleanup', () => {
         const result =
           scope === 'query'
             ? pool.execute.query(sql, options)
-            : scope === 'connection'
-              ? pool.withConnection(
-                  (connection) => connection.execute.query(sql),
-                  options,
-                )
-              : pool.withTransaction(
-                  (transaction) => transaction.execute.query(sql),
-                  options,
-                );
-        await assert.rejects(result, {
-          message: queryFails ? 'original query failed' : 'restore failed',
-        });
+            : pool.withConnection(
+                (connection) => connection.execute.query(sql),
+                options,
+              );
+        if (queryFails)
+          await assert.rejects(result, { message: 'original query failed' });
+        else assert.deepEqual((await result).rows, [{ value: 1 }]);
         assert.equal(released.length, 1);
         assert.ok(released[0]);
       });

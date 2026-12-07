@@ -21,7 +21,7 @@ import {
 import { cloudflareDurableObjectSQLiteSQLExecutor } from '../execute';
 
 export type CloudflareDurableObjectSQLiteTransactionOptions = Omit<
-  DatabaseTransactionOptions<Record<string, never>>,
+  DatabaseTransactionOptions,
   'readonly'
 >;
 

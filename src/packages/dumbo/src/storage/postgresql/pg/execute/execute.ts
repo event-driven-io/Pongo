@@ -66,7 +66,7 @@ export const pgSQLExecutor = ({
   onTimeoutRestoreError,
 }: {
   serializer: JSONSerializer;
-  onTimeoutRestoreError?: (error: unknown) => void;
+  onTimeoutRestoreError?: ((error: unknown) => void) | undefined;
 }): PgSQLExecutor => {
   async function executeBatch<Result extends QueryResultRow = QueryResultRow>(
     client: PgClientOrPoolClient,
@@ -126,20 +126,14 @@ export const pgSQLExecutor = ({
           throw mapPostgresError(error);
         }
       }
-    } catch (error) {
-      try {
-        await restoreTimeouts(
-          client,
-          previous,
-          serializer,
-          onTimeoutRestoreError,
-        );
-      } catch (restoreError) {
-        tracer.warn('db:sql:timeouts:restore:error', { error: restoreError });
-      }
-      throw error;
+    } finally {
+      await restoreTimeouts(
+        client,
+        previous,
+        serializer,
+        onTimeoutRestoreError,
+      );
     }
-    await restoreTimeouts(client, previous, serializer, onTimeoutRestoreError);
     return results;
   }
 

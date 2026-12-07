@@ -237,10 +237,7 @@ const runPendingSQLMigrations = async (
     lockId: MIGRATIONS_LOCK_ID,
     ...options.lock?.options,
   };
-  const applyWithLock = (
-    execute: SQLExecutor,
-    executionOptions: MigratorOptions<SQLTimeouts>,
-  ) =>
+  const applyWithLock = (execute: SQLExecutor) =>
     databaseLock.withAcquire(
       execute,
       async () => {
@@ -249,57 +246,28 @@ const runPendingSQLMigrations = async (
             ? pending
             : selectPendingMigrations(
                 prepared,
-                await readMigrationHistory(
-                  pool.driverType,
-                  execute,
-                  executionOptions,
-                ),
+                await readMigrationHistory(pool.driverType, execute, options),
                 options,
               );
         await applySQLMigrations(
           pool.driverType,
           execute,
           pendingUnderLock,
-          executionOptions,
+          options,
         );
         return migrationRunResult(migrations, pendingUnderLock);
       },
       lockOptions,
     );
 
-  if (options.execute) return applyWithLock(options.execute, options);
+  if (options.execute) return applyWithLock(options.execute);
 
-  const transactionOptions = {
-    ...options.transactionOptions,
-    ...(options.timeouts === undefined
-      ? {}
-      : {
-          statementTimeoutMS:
-            options.migrationTimeoutMS ??
-            options.transactionOptions?.statementTimeoutMS,
-          lockTimeoutMS: options.lockTimeoutMS,
-        }),
-    timeouts: mergeSQLTimeouts(
-      options.transactionOptions?.timeouts,
-      options.timeouts,
-    ),
-  };
   return pool.withTransaction(
     async ({ execute }: WithSQLExecutor) => ({
       success: options.dryRun !== 'transactional',
-      result: await applyWithLock(
-        execute,
-        options.timeouts === undefined
-          ? options
-          : {
-              ...options,
-              timeouts: undefined,
-              migrationTimeoutMS: undefined,
-              lockTimeoutMS: undefined,
-            },
-      ),
+      result: await applyWithLock(execute),
     }),
-    transactionOptions,
+    options.transactionOptions,
   );
 };
 

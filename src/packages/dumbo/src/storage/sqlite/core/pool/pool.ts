@@ -6,10 +6,10 @@ import {
   type SQLiteConnectionOptions,
 } from '../connections';
 import type { JSONSerializer } from '../../../../core';
-import { sqliteSingletonPool } from './singletonPool';
 import {
   createAlwaysNewConnectionPool,
   createAmbientConnectionPool,
+  createSingletonConnectionPool,
   type ConnectionPool,
 } from '../../../../core';
 
@@ -47,7 +47,6 @@ type SQLiteAmbientConnectionPoolOptions<
   sqliteConnectionFactory?: never;
   connection: SQLiteConnectionType;
   connectionOptions?: never;
-  timeouts?: never;
 };
 
 export const sqliteAmbientConnectionPool = <
@@ -97,7 +96,7 @@ export const sqliteSingletonConnectionPool = <
 ): SQLiteSingletonConnectionPool<SQLiteConnectionType> => {
   const { driverType, sqliteConnectionFactory, connectionOptions } = options;
 
-  return sqliteSingletonPool<SQLiteConnectionType>({
+  return createSingletonConnectionPool<SQLiteConnectionType>({
     driverType,
     getConnection: () => sqliteConnectionFactory(connectionOptions),
   });
@@ -236,7 +235,7 @@ export function sqlitePool<
       > & { driverType: SQLiteConnectionType['driverType'] }
     ).sqliteConnectionFactory
   ) {
-    return sqliteSingletonPool({
+    return createSingletonConnectionPool({
       driverType,
       getConnection: () =>
         (
