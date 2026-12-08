@@ -1,0 +1,33 @@
+import assert from 'node:assert';
+import { it } from 'vitest';
+import { DumboError, LockNotAvailableError } from '../../../core';
+import { mapDuckDBError } from './errorMapper';
+
+it('maps a lock error to LockNotAvailableError keeping its message and cause', () => {
+  const duckdbError = new Error(
+    'IO Error: Could not set lock on file "/tmp/a.duckdb": Conflicting lock is held in /usr/local/bin/node (PID 42)',
+  );
+
+  const error = mapDuckDBError(duckdbError);
+
+  assert.ok(
+    DumboError.isInstanceOf(error, {
+      errorType: LockNotAvailableError.ErrorType,
+    }),
+  );
+  assert.strictEqual(error.message, duckdbError.message);
+  assert.strictEqual(error.cause, duckdbError);
+});
+
+it('maps any other DuckDB error to DumboError keeping its message', () => {
+  const duckdbError = new Error(
+    'Catalog Error: Table with name missing does not exist!',
+  );
+
+  const error = mapDuckDBError(duckdbError);
+
+  assert.ok(DumboError.isInstanceOf(error));
+  assert.strictEqual(error.errorType, DumboError.ErrorType);
+  assert.strictEqual(error.message, duckdbError.message);
+  assert.strictEqual(error.cause, duckdbError);
+});
