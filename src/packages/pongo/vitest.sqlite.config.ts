@@ -10,6 +10,7 @@ export default defineConfig({
     exclude: [
       ...(shared.test?.exclude ?? []),
       '**/postgresql/**',
+      '**/mongodb/**',
       'src/commandLine/migrate.int.spec.ts',
     ],
   },

@@ -1,11 +1,15 @@
 import { rejectSQLTimeouts, type SQLTimeouts } from './timeouts';
 import type { Connection, InferTimeoutsFromConnection } from '../connections';
 import { Abort, type AbortContext, type AbortOptions } from '../taskProcessing';
-import type { DatabaseDriverType } from '../drivers';
-import { DumboError, type DumboErrorOptions } from '../errors';
+import { getDatabaseType, type DatabaseDriverType } from '../drivers';
+import {
+  DumboError,
+  InvalidOperationError,
+  type DumboErrorOptions,
+} from '../errors';
 import type { QueryResult, QueryResultRow } from '../query';
 import type { JSONDeserializeOptions, JSONSerializer } from '../serializer';
-import type { SQL, SQLFormatter } from '../sql';
+import { SQL, type SQLFormatter } from '../sql';
 
 export const mapColumnToJSON = (
   column: string,
@@ -150,6 +154,10 @@ export interface DbSQLExecutor<
 }
 
 export interface SQLExecutor<Timeouts extends SQLTimeouts = SQLTimeouts> {
+  explain(
+    sql: SQL,
+    options?: Omit<SQLQueryOptions<Timeouts>, 'mapping'>,
+  ): Promise<string[]>;
   query<Result extends QueryResultRow = QueryResultRow>(
     sql: SQL,
     options?: SQLQueryOptions<Timeouts>,
@@ -192,6 +200,27 @@ export const sqlExecutor = <
     close?: (client: DbClient, error?: unknown) => Promise<void>;
   },
 ): SQLExecutor<Timeouts> => ({
+  explain: (sql, queryOptions) =>
+    executeInNewDbClient(
+      async (client) => {
+        const databaseType = getDatabaseType(sqlExecutor.driverType);
+        if (databaseType !== 'PostgreSQL' && databaseType !== 'SQLite')
+          throw new InvalidOperationError(
+            `EXPLAIN is not supported for ${databaseType}`,
+          );
+        const result = await sqlExecutor.query(
+          client,
+          databaseType === 'SQLite'
+            ? SQL`EXPLAIN QUERY PLAN ${sql}`
+            : SQL`EXPLAIN ${sql}`,
+          queryOptions,
+        );
+        return result.rows.map((row) =>
+          String(databaseType === 'SQLite' ? row.detail : row['QUERY PLAN']),
+        );
+      },
+      { ...options, ...queryOptions },
+    ),
   query: (sql, queryOptions) =>
     executeInNewDbClient(
       (client) => sqlExecutor.query(client, sql, queryOptions),
@@ -220,6 +249,11 @@ export const sqlExecutorInNewConnection = <
   driverType: ConnectionType['driverType'];
   connection: (context: AbortContext) => Promise<ConnectionType>;
 }): SQLExecutor<InferTimeoutsFromConnection<ConnectionType>> => ({
+  explain: (sql, queryOptions) =>
+    executeInNewConnection(
+      (connection) => connection.execute.explain(sql, queryOptions),
+      { ...options, abort: queryOptions?.abort },
+    ),
   query: (sql, queryOptions) =>
     executeInNewConnection(
       (connection) => connection.execute.query(sql, queryOptions),
@@ -248,6 +282,11 @@ export const sqlExecutorInAmbientConnection = <
   driverType: ConnectionType['driverType'];
   connection: (context: AbortContext) => Promise<ConnectionType>;
 }): SQLExecutor<InferTimeoutsFromConnection<ConnectionType>> => ({
+  explain: (sql, queryOptions) =>
+    executeInAmbientConnection(
+      (connection) => connection.execute.explain(sql, queryOptions),
+      { ...options, abort: queryOptions?.abort },
+    ),
   query: (sql, queryOptions) =>
     executeInAmbientConnection(
       (connection) => connection.execute.query(sql, queryOptions),

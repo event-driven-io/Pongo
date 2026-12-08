@@ -529,6 +529,10 @@ export const transactionFactoryWithAsyncAmbientConnection = <
           return conn;
         },
         execute: {
+          explain: async (sql, queryOptions) => {
+            const tx = await ensureConnection();
+            return tx.execute.explain(sql, queryOptions);
+          },
           query: async (sql, queryOptions) => {
             const tx = await ensureConnection();
             return tx.execute.query(sql, queryOptions);

@@ -303,10 +303,23 @@ describe('Migration Integration Tests', () => {
       'table:pongo_collection:audit:users:create',
       'index:pongo_index:audit:users:audit_users_email_idx:create',
     ];
-    const expectedAppliedNames = expectedMigrationNames;
+    const migrationPlan = db.schema.migrations.map(({ name }) => name);
+    const supportMigrations = migrationPlan.slice(
+      expectedMigrationNames.length,
+    );
+    assert.strictEqual(supportMigrations.length, 7);
+    assert.ok(
+      supportMigrations.every((name) =>
+        /:pongo_(value|data)_[a-f0-9]{20}:create$/.test(name),
+      ),
+    );
+    const expectedAppliedNames = [
+      ...expectedMigrationNames,
+      ...supportMigrations,
+    ];
 
     assert.deepStrictEqual(
-      db.schema.migrations.map((migration) => migration.name),
+      migrationPlan.slice(0, expectedMigrationNames.length),
       expectedMigrationNames,
     );
     await db.schema.migrate();

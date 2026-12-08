@@ -125,6 +125,10 @@ export const sqliteDualConnectionPool = <
         ? readerPool.connection(connectionOptions)
         : writerPool.connection(connectionOptions),
     execute: {
+      explain: (...args) =>
+        hasActiveConnection()
+          ? writerPool.execute.explain(...args)
+          : readerPool.execute.explain(...args),
       query: (...args) =>
         hasActiveConnection()
           ? writerPool.execute.query(...args)

@@ -195,6 +195,12 @@ export const sqlite3SingletonPool = <
       );
     },
     execute: {
+      explain: (sql, queryOptions) => {
+        const connection = activeConnection();
+        return connection
+          ? connection.execute.explain(sql, queryOptions)
+          : inner.execute.explain(sql, queryOptions);
+      },
       query: (sql, queryOptions) => {
         const connection = activeConnection();
         return connection

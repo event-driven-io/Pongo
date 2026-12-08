@@ -350,6 +350,8 @@ export const postgresSQLBuilder = (
           const accessor = isMetadata
             ? SQL`${SQL.plain(field)}`
             : PostgreSQLJSON.field(SQL`data`, field);
+          if (isMetadata)
+            return dir === 1 ? SQL`${accessor} ASC` : SQL`${accessor} DESC`;
           // Match MongoDB's null ordering: missing/null values sort first on ASC,
           // last on DESC. PostgreSQL's default is the opposite for ASC (NULLS LAST).
           return dir === 1

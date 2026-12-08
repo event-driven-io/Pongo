@@ -46,11 +46,11 @@ export type SQLiteParameters =
 export type SQLiteClient<Timeouts extends SQLTimeouts = SQLTimeouts> = {
   connect: () => Promise<void>;
   close: () => Promise<void>;
-} & SQLExecutor<Timeouts>;
+} & Omit<SQLExecutor<Timeouts>, 'explain'>;
 
 export type SQLitePoolClient<Timeouts extends SQLTimeouts = SQLTimeouts> = {
   release: () => void;
-} & SQLExecutor<Timeouts>;
+} & Omit<SQLExecutor<Timeouts>, 'explain'>;
 
 export type SQLiteClientFactory<
   SQLiteClientType extends SQLiteClient = SQLiteClient,

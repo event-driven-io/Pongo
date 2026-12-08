@@ -14,52 +14,138 @@ export const handleOperator = (
   }
 
   switch (operator) {
-    case '$eq': {
-      const field = PostgreSQLJSON.field(SQL`data`, path);
-      const serializedValue = JSONParam.value(value, serializer);
-      const serializedArrayValue = JSONParam.arrayContaining(value, serializer);
-
-      return SQL`(${field} = ${serializedValue}::jsonb OR ${field} @> ${serializedArrayValue}::jsonb)`;
-    }
+    case '$eq':
+      return equalityQuery(path, value, serializer);
     case '$gt':
     case '$gte':
     case '$lt':
     case '$lte':
-    case '$ne': {
-      const field = PostgreSQLJSON.textField(SQL`data`, path);
-
-      return SQL`${field} ${SQL.plain(OperatorMap[operator])} ${value}`;
-    }
-    case '$in': {
-      const field = PostgreSQLJSON.textField(SQL`data`, path);
-
-      return SQL`${field} = ANY (${value})`;
-    }
+      return jsonPathComparison(path, OperatorMap[operator], value, serializer);
+    case '$ne':
+      return SQL`(${handleOperator(path, '$eq', value, serializer)}) IS NOT TRUE`;
+    case '$in':
     case '$nin': {
-      const field = PostgreSQLJSON.textField(SQL`data`, path);
-
-      return SQL`${field} != ALL (${value})`;
+      const values = value as unknown[];
+      const membership = values.length
+        ? SQL`(${SQL.merge(
+            values.map((v) => handleOperator(path, '$eq', v, serializer)),
+            ' OR ',
+          )})`
+        : SQL`FALSE`;
+      return operator === '$in' ? membership : SQL`(${membership}) IS NOT TRUE`;
     }
-    case '$elemMatch': {
-      const field = PostgreSQLJSON.field(SQL`data`, path);
-      const arrayField = SQL`CASE WHEN jsonb_typeof(${field}) = 'array' THEN ${field} ELSE '[]'::jsonb END`;
-      const serializedValue = JSONParam.value(value, serializer);
-      return SQL`EXISTS (
-        SELECT 1
-        FROM jsonb_array_elements(${arrayField}) AS elem(value)
-        WHERE elem.value @> ${serializedValue}::jsonb
-      )`;
-    }
+    case '$elemMatch':
+      return elementMatchQuery(path, value, serializer);
     case '$all': {
-      const serializedValue = JSONParam.value(value, serializer);
-      return SQL`${PostgreSQLJSON.field(SQL`data`, path)} @> ${serializedValue}::jsonb`;
+      const values = value as unknown[];
+      return values.length
+        ? SQL`(${SQL.merge(
+            values.map((item) => equalityQuery(path, item, serializer)),
+            ' AND ',
+          )})`
+        : SQL`FALSE`;
     }
     case '$size': {
-      return SQL`jsonb_array_length(${PostgreSQLJSON.field(SQL`data`, path)}) = ${value}`;
+      const field = PostgreSQLJSON.field(SQL`data`, path);
+      return SQL`CASE WHEN jsonb_typeof(${field}) = 'array' THEN jsonb_array_length(${field}) END = ${value}`;
     }
     default:
       throw new NotImplementedError(`Unsupported operator: ${operator}`);
   }
+};
+
+const equalityQuery = (
+  path: string,
+  value: unknown,
+  serializer: JSONSerializer,
+): SQL => {
+  const matches = equalityMatches(path, value, serializer);
+  if (path.includes('.')) return matches;
+  const field = PostgreSQLJSON.field(SQL`data`, path);
+  const candidates = SQL`(${field} = ${JSONParam.value(value, serializer)}::jsonb OR ${field} > 'true'::jsonb)`;
+  return value === null
+    ? SQL`((${field} IS NULL OR ${candidates}) AND ${matches})`
+    : SQL`(${candidates} AND ${matches})`;
+};
+
+const equalityMatches = (
+  path: string,
+  value: unknown,
+  serializer: JSONSerializer,
+): SQL => {
+  if (value !== null && typeof value === 'object') {
+    const field = PostgreSQLJSON.field(SQL`data`, path);
+    const serializedValue = JSONParam.value(value, serializer);
+    const matches = SQL`(${field} = ${serializedValue}::jsonb OR EXISTS (
+      SELECT 1 FROM jsonb_array_elements(${arrayField(field)}) AS elem(value)
+      WHERE elem.value = ${serializedValue}::jsonb
+    ))`;
+    if (hasArrayIndex(path)) return matches;
+    const candidates = SQL`(data @> ${documentAtPath(path, value, serializer)}::jsonb OR data @> ${documentAtPath(path, [value], serializer)}::jsonb)`;
+    return SQL`(${candidates} AND ${matches})`;
+  }
+  const equality = jsonPathComparison(path, '==', value, serializer);
+  return value === null
+    ? SQL`(data #>> ${PostgreSQLJSON.path(path)} IS NULL OR ${equality})`
+    : equality;
+};
+
+const elementMatchQuery = (
+  path: string,
+  value: unknown,
+  serializer: JSONSerializer,
+): SQL => {
+  const field = PostgreSQLJSON.field(SQL`data`, path);
+  const matches = SQL`EXISTS (
+    SELECT 1 FROM jsonb_array_elements(${arrayField(field)}) AS elem(value)
+    WHERE elem.value @> ${JSONParam.value(value, serializer)}::jsonb
+  )`;
+  if (hasArrayIndex(path)) return matches;
+  return SQL`(data @> ${documentAtPath(path, [value], serializer)}::jsonb AND ${matches})`;
+};
+
+const arrayField = (field: SQL): SQL =>
+  SQL`CASE WHEN jsonb_typeof(${field}) = 'array' THEN ${field} ELSE '[]'::jsonb END`;
+
+const hasArrayIndex = (path: string): boolean =>
+  path.split('.').some((part) => /^\d+$/.test(part));
+
+const documentAtPath = (
+  path: string,
+  value: unknown,
+  serializer: JSONSerializer,
+) =>
+  JSONParam.value(
+    path
+      .split('.')
+      .reduceRight<unknown>((nested, key) => ({ [key]: nested }), value),
+    serializer,
+  );
+
+const jsonPathComparison = (
+  path: string,
+  comparison: string,
+  value: unknown,
+  serializer: JSONSerializer,
+): SQL => {
+  if (comparison !== '==' && typeof value === 'string') {
+    return SQL`${PostgreSQLJSON.textField(SQL`data`, path)} ${SQL.plain(comparison)} ${value}`;
+  }
+  const positional = hasArrayIndex(path);
+  const source = positional ? PostgreSQLJSON.field(SQL`data`, path) : SQL`data`;
+  const jsonPath = positional
+    ? '$'
+    : '$' +
+      path
+        .split('.')
+        .map((part) => `.${JSON.stringify(part)}`)
+        .join('');
+  const matches = SQL`${source} @? ${`${jsonPath} ? (@ ${comparison} ${serializer.serialize(value)})`}::jsonpath`;
+  if (comparison !== '==' && typeof value === 'number' && !path.includes('.')) {
+    const field = PostgreSQLJSON.field(SQL`data`, path);
+    return SQL`((${field} ${SQL.plain(comparison)} ${JSONParam.value(value, serializer)}::jsonb OR ${field} > 'true'::jsonb) AND ${matches})`;
+  }
+  return matches;
 };
 
 const handleMetadataOperator = (
