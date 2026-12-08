@@ -30,15 +30,19 @@ describe('installed Pongo packages in a browser', () => {
     await server?.close();
   });
 
-  it.each(['mongodb', '@types/mongodb', 'bson', 'pg', 'sqlite3'])(
-    'does not require installing %s',
-    (dependency) => {
-      const specifier = dependency.startsWith('@types/')
-        ? `${dependency}/package.json`
-        : dependency;
-      expect(() => require.resolve(specifier)).toThrow();
-    },
-  );
+  it.each([
+    'mongodb',
+    '@types/mongodb',
+    'bson',
+    'pg',
+    'sqlite3',
+    '@duckdb/node-api',
+  ])('does not require installing %s', (dependency) => {
+    const specifier = dependency.startsWith('@types/')
+      ? `${dependency}/package.json`
+      : dependency;
+    expect(() => require.resolve(specifier)).toThrow();
+  });
 
   it('installs the required type shims with Pongo', () => {
     const pongo = JSON.parse(
