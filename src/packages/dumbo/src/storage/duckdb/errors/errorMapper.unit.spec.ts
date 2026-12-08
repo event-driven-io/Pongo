@@ -1,6 +1,10 @@
 import assert from 'node:assert';
 import { it } from 'vitest';
-import { DumboError, LockNotAvailableError } from '../../../core';
+import {
+  DumboError,
+  IntegrityConstraintViolationError,
+  LockNotAvailableError,
+} from '../../../core';
 import { mapDuckDBError } from './errorMapper';
 
 it('maps a lock error to LockNotAvailableError keeping its message and cause', () => {
@@ -30,4 +34,27 @@ it('maps any other DuckDB error to DumboError keeping its message', () => {
   assert.strictEqual(error.errorType, DumboError.ErrorType);
   assert.strictEqual(error.message, duckdbError.message);
   assert.strictEqual(error.cause, duckdbError);
+});
+
+it('maps a constraint violation to IntegrityConstraintViolationError', () => {
+  const duckdbErrors = [
+    new Error(
+      'Constraint Error: Duplicate key "id: 1" violates primary key constraint.',
+    ),
+    new Error(
+      'TransactionContext Error: Failed to commit: PRIMARY KEY or UNIQUE constraint violation: duplicate key "1"',
+    ),
+  ];
+
+  for (const duckdbError of duckdbErrors) {
+    const error = mapDuckDBError(duckdbError);
+
+    assert.ok(
+      DumboError.isInstanceOf(error, {
+        errorType: IntegrityConstraintViolationError.ErrorType,
+      }),
+    );
+    assert.strictEqual(error.message, duckdbError.message);
+    assert.strictEqual(error.cause, duckdbError);
+  }
 });

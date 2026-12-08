@@ -197,7 +197,13 @@ const duckdbTransaction =
 
     const lifecycle = databaseTransaction(
       {
-        begin: () => runTransactionStatement(client, 'BEGIN TRANSACTION'),
+        begin: () =>
+          runTransactionStatement(
+            client,
+            options.readonly
+              ? 'BEGIN TRANSACTION READ ONLY'
+              : 'BEGIN TRANSACTION',
+          ),
         commit: commitOrRollBack,
         rollback: () => runTransactionStatement(client, 'ROLLBACK'),
       },
