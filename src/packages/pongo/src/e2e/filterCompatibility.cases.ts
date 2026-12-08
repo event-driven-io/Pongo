@@ -8,9 +8,11 @@ export type FilterDocument = {
   arr?: number[];
   typed?: unknown;
   entries?: { name: string; rank: number }[];
-  nestedArrays?: number[][];
+  nestedArrays?: number | number[][];
   groups?: { entries: { rank: number }[] }[];
   timestamp?: Date | Date[];
+  traversal?: unknown;
+  scalarParents?: unknown;
 };
 
 export const filterDocuments: FilterDocument[] = [
@@ -20,6 +22,8 @@ export const filterDocuments: FilterDocument[] = [
     a: 5,
     tags: ['a', 'b'],
     typed: 1,
+    traversal: [{ b: 1 }],
+    scalarParents: [1],
     timestamp: new Date('2026-01-01T00:00:00.000Z'),
     entries: [
       { name: 'target', rank: 1 },
@@ -32,27 +36,104 @@ export const filterDocuments: FilterDocument[] = [
     a: 10,
     tags: ['c'],
     typed: true,
+    traversal: [{ b: null }],
+    scalarParents: [null],
     timestamp: [new Date('2026-01-01T00:00:00.000Z')],
     entries: [{ name: 'target', rank: 2 }],
   },
-  { _id: '3', k: 3, tags: [], typed: '1' },
-  { _id: '4', k: 4, a: 'abc', tags: ['a'], arr: [1, 7, 12], typed: [true, 1] },
-  { _id: '5', k: 5, a: null, arr: [3], typed: null },
+  { _id: '3', k: 3, tags: [], typed: '1', scalarParents: [] },
+  {
+    _id: '4',
+    k: 4,
+    a: 'abc',
+    tags: ['a'],
+    arr: [1, 7, 12],
+    typed: [true, 1],
+    traversal: [{}],
+    scalarParents: [{ b: null }],
+  },
+  {
+    _id: '5',
+    k: 5,
+    a: null,
+    arr: [3],
+    typed: null,
+    traversal: 5,
+    scalarParents: 5,
+  },
   {
     _id: '6',
     k: 6,
     a: [5, 20],
     typed: [null, '1'],
+    traversal: [[{ b: 1 }]],
+    scalarParents: [{ b: 1 }],
     nestedArrays: [[5, 20]],
     groups: [{ entries: [{ rank: 20 }] }],
   },
 ];
 
-export const filterCases: {
+type FilterCase = {
   name: string;
   filter: PongoFilter<FilterDocument>;
   expected: number[];
-}[] = [
+};
+
+export const traversalFilterCases: FilterCase[] = [
+  {
+    name: 'deeper missing children do not unwrap a nested array twice',
+    filter: { 'traversal.b.c': null } as PongoFilter<FilterDocument>,
+    expected: [1, 2, 3, 4, 5],
+  },
+  {
+    name: 'nested null equality excludes scalar and null array parents',
+    filter: { 'scalarParents.b': null } as PongoFilter<FilterDocument>,
+    expected: [4, 5],
+  },
+  {
+    name: 'nested equality traverses arrays at successive path components',
+    filter: { 'groups.entries.rank': 20 } as PongoFilter<FilterDocument>,
+    expected: [6],
+  },
+  {
+    name: 'nested null equality traverses arrays at successive path components',
+    filter: { 'groups.entries.rank': null } as PongoFilter<FilterDocument>,
+    expected: [1, 2, 3, 4, 5],
+  },
+  {
+    name: 'scalar equality does not unwrap nested arrays',
+    filter: { nestedArrays: 5 },
+    expected: [],
+  },
+  {
+    name: 'scalar membership does not unwrap nested arrays',
+    filter: { nestedArrays: { $in: [5] } },
+    expected: [],
+  },
+  {
+    name: 'scalar ranges do not unwrap nested arrays',
+    filter: { nestedArrays: { $gt: 10 } },
+    expected: [],
+  },
+  {
+    name: 'nested null equality distinguishes absent children from array traversal',
+    filter: { 'traversal.b': null } as PongoFilter<FilterDocument>,
+    expected: [2, 3, 4, 5],
+  },
+  {
+    name: 'nested equality traverses one array level',
+    filter: { 'traversal.b': 1 } as PongoFilter<FilterDocument>,
+    expected: [1],
+  },
+  {
+    name: 'nested null membership distinguishes absent children from array traversal',
+    filter: { 'traversal.b': { $in: [null] } } as PongoFilter<FilterDocument>,
+    expected: [2, 3, 4, 5],
+  },
+];
+
+export const filterCases: FilterCase[] = [
+  ...traversalFilterCases,
   { name: 'null equality', filter: { a: null }, expected: [3, 5] },
   {
     name: 'explicit null equality',
@@ -138,6 +219,11 @@ export const filterCases: {
   {
     name: 'date membership',
     filter: { timestamp: { $in: [new Date('2026-01-01T00:00:00.000Z')] } },
+    expected: [1, 2],
+  },
+  {
+    name: 'date ranges include matching array elements',
+    filter: { timestamp: { $gte: new Date('2026-01-01T00:00:00.000Z') } },
     expected: [1, 2],
   },
   {

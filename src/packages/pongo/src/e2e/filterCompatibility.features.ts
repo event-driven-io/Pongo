@@ -4,6 +4,7 @@ import {
   filterCases,
   filterDocuments,
   positionalFilterCases,
+  traversalFilterCases,
   type FilterDocument,
 } from './filterCompatibility.cases';
 
@@ -45,11 +46,49 @@ export const testFilterCompatibility = (
           .map(({ k }) => k)
           .sort((a, b) => a - b),
       ).toEqual(expected);
+      expect(Number(await fixture.collection.countDocuments(filter))).toBe(
+        expected.length,
+      );
     };
 
     it.each(filterCases)('$name', async ({ filter, expected }) => {
       await assertMatches(filter, expected);
     });
+
+    describe.each(['updateMany', 'deleteMany'] as const)(
+      '%s matching',
+      (operation) => {
+        it.each(traversalFilterCases)('$name', async ({ filter, expected }) => {
+          const { collection } = fixture;
+          const ids = expected.map(String).sort();
+          try {
+            if (operation === 'updateMany') {
+              const result = await collection.updateMany(filter, {
+                $set: { k: 42 },
+              });
+              expect(Number(result.matchedCount)).toBe(expected.length);
+              expect(
+                (await collection.find({ k: 42 })).map(({ _id }) => _id).sort(),
+              ).toEqual(ids);
+            } else {
+              const result = await collection.deleteMany(filter);
+              expect(Number(result.deletedCount)).toBe(expected.length);
+              expect(
+                (await collection.find({})).map(({ _id }) => _id).sort(),
+              ).toEqual(
+                filterDocuments
+                  .map(({ _id }) => _id)
+                  .filter((id) => !ids.includes(id))
+                  .sort(),
+              );
+            }
+          } finally {
+            await collection.deleteMany({});
+            await collection.insertMany(structuredClone(filterDocuments));
+          }
+        });
+      },
+    );
 
     if (options.positionalPaths) {
       describe('positional paths', () => {

@@ -53,6 +53,15 @@ for (const storage of ['memory', 'file']) {
       ).toEqual([{ value: 'original' }]);
     });
 
+    it('does not execute statements after the query being explained', async () => {
+      await pool.execute.explain(
+        SQL`SELECT 1; UPDATE explained SET value = 'changed'`,
+      );
+      expect(
+        (await pool.execute.query(SQL`SELECT value FROM explained`)).rows,
+      ).toEqual([{ value: 'original' }]);
+    });
+
     it('explains a query within the active transaction', async () => {
       await pool.withTransaction(async ({ execute }) => {
         await execute.command(

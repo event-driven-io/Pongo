@@ -63,14 +63,9 @@ const comparisonQuery = (
   value: unknown,
   serializer: JSONSerializer,
 ): SQL => {
-  const jsonPath = SQLiteJSON.path(path);
-  const field = SQL`json_extract(data, ${jsonPath})`;
-  const fieldType = SQL`json_type(data, ${jsonPath})`;
-  return SQL`(${compareValue(field, fieldType, comparison, value, serializer)} OR (
-    ${arrayCandidates(field)} AND ${fieldType} = 'array'
-    AND EXISTS(SELECT 1 FROM json_each(data, ${jsonPath})
-      WHERE ${compareValue(SQL`json_each.value`, SQL`json_each.type`, comparison, value, serializer)})
-  ))`;
+  return fieldQuery(path, (field, fieldType) =>
+    compareValue(field, fieldType, comparison, value, serializer),
+  );
 };
 
 const membershipQuery = (
@@ -81,24 +76,74 @@ const membershipQuery = (
   if (!values.length) {
     return SQL`FALSE`;
   }
-  const jsonPath = SQLiteJSON.path(path);
-  const field = SQL`json_extract(data, ${jsonPath})`;
-  const fieldType = SQL`json_type(data, ${jsonPath})`;
-  const serializedValues = JSONParam.value(values, serializer);
-  const scalarMembership = SQL`(${field} IN (SELECT value FROM json_each(${serializedValues}))
-    AND EXISTS(SELECT 1 FROM json_each(${serializedValues}) AS candidate
-      WHERE ${field} = candidate.value
-        AND ${matchingJSONTypes(fieldType, SQL`candidate.type`)}))`;
-  const fieldMembership = values.includes(null)
-    ? SQL`(${field} IS NULL OR ${scalarMembership})`
-    : scalarMembership;
-  return SQL`(${fieldMembership} OR (
-    ${arrayCandidates(field)} AND ${fieldType} = 'array'
-    AND EXISTS(SELECT 1 FROM json_each(data, ${jsonPath}) AS element
-      JOIN json_each(${serializedValues}) AS candidate
-      ON element.value IS candidate.value
-        AND ${matchingJSONTypes(SQL`element.type`, SQL`candidate.type`)})
-  ))`;
+  const groups = new Map<string, unknown[]>();
+  for (const value of JSON.parse(serializer.serialize(values)) as unknown[]) {
+    const type =
+      value === null
+        ? 'null'
+        : Array.isArray(value)
+          ? 'array'
+          : typeof value === 'string'
+            ? 'text'
+            : typeof value;
+    const group = groups.get(type) ?? [];
+    group.push(value);
+    groups.set(type, group);
+  }
+  return fieldQuery(
+    path,
+    (field, fieldType) =>
+      SQL`(${SQL.merge(
+        [...groups].map(([type, group]) => {
+          if (type === 'null') return SQL`${field} IS NULL`;
+          const matchingType =
+            type === 'number'
+              ? SQL`${fieldType} IN ('integer', 'real')`
+              : type === 'boolean'
+                ? SQL`${fieldType} IN ('true', 'false')`
+                : SQL`${fieldType} = ${SQL.literal(type)}`;
+          return SQL`(${field} IN (SELECT value FROM json_each(${JSON.stringify(group)})) AND ${matchingType})`;
+        }),
+        ' OR ',
+      )})`,
+  );
+};
+
+const fieldQuery = (
+  path: string,
+  match: (field: SQL, fieldType: SQL) => SQL,
+): SQL => {
+  const valuesAt = (
+    source: SQL,
+    jsonPath: ReturnType<typeof SQLiteJSON.path>,
+  ): SQL => {
+    const field = SQL`json_extract(${source}, ${jsonPath})`;
+    const fieldType = SQL`json_type(${source}, ${jsonPath})`;
+    return SQL`(${match(field, fieldType)} OR (
+      ${arrayCandidates(field)} AND ${fieldType} = 'array'
+      AND EXISTS(SELECT 1 FROM json_each(${source}, ${jsonPath}) AS element
+        WHERE ${match(SQL`element.value`, SQL`element.type`)})
+    ))`;
+  };
+  const direct = valuesAt(SQL`data`, SQLiteJSON.path(path));
+  const parts = path.split('.');
+  if (parts.length === 1) return direct;
+
+  const traverse = (source: SQL, level: number): SQL => {
+    const jsonPath = SQLiteJSON.path([parts[level]!]);
+    if (level === parts.length - 1) return valuesAt(source, jsonPath);
+    const parent = SQL.identifier(`parent_${level}`);
+    const field = SQL`json_extract(${source}, ${jsonPath})`;
+    const fieldType = SQL`json_type(${source}, ${jsonPath})`;
+    const child = SQL`CASE WHEN ${parent}.type = 'object' THEN ${parent}.value ELSE '{}' END`;
+    return SQL`EXISTS(SELECT 1 FROM json_each(
+      CASE WHEN ${fieldType} = 'array' THEN ${field} ELSE json_array(${field}) END
+    ) AS ${parent} WHERE (${fieldType} IS NOT 'array' OR ${parent}.type = 'object') AND ${traverse(child, level + 1)})`;
+  };
+  const field = SQL`json_extract(data, ${SQLiteJSON.path(path)})`;
+  const fieldType = SQL`json_type(data, ${SQLiteJSON.path(path)})`;
+  return SQL`((${match(field, fieldType)} OR ${arrayCandidates(field)} OR ${field} IS NULL)
+    AND CASE WHEN ${field} IS NULL THEN ${traverse(SQL`data`, 0)} ELSE ${direct} END)`;
 };
 
 const elementMatchQuery = (
@@ -124,9 +169,6 @@ const elementMatchQuery = (
     WHERE json_each.type = 'object' AND ${SQL.merge(subConditions, ' AND ')}
   ))`;
 };
-
-const matchingJSONTypes = (left: SQL, right: SQL): SQL =>
-  SQL`(${left} = ${right} OR (${left} IN ('integer', 'real') AND ${right} IN ('integer', 'real')))`;
 
 const arrayCandidates = (field: SQL): SQL =>
   SQL`${field} >= '[' AND ${field} < ${SQL.literal('\\')}`;

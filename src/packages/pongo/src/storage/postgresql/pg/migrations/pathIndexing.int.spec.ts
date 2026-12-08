@@ -312,6 +312,38 @@ describe('upgrading PostgreSQL path indexes', () => {
     ).toHaveLength(1);
   });
 
+  it('reuses the value index when another declaration for its path is added later', async () => {
+    const name = 'evolving_value_index';
+    const original = pongoSchema.index('z_evolving_a_idx', 'a');
+    const records = client.db().collection<{ a: number }>(name, {
+      definition: pongoSchema.collection(name, { indexes: { a: original } }),
+    });
+    await records.insertOne({ a: 5 });
+    const reopened = pongoClient({
+      driver: pgDriver,
+      connectionString: database.connectionString,
+    });
+    try {
+      reopened.db().collection(name, {
+        definition: pongoSchema.collection(name, {
+          indexes: {
+            a: original,
+            uniqueA: pongoSchema.index.unique('a_evolving_a_uq', 'a'),
+          },
+        }),
+      });
+      await reopened.db().schema.migrate();
+      const rows = await pool.execute.query<{ indexdef: string }>(
+        SQL`SELECT indexdef FROM pg_indexes WHERE tablename = ${name}`,
+      );
+      expect(
+        rows.rows.filter(({ indexdef }) => indexdef.includes("data -> 'a'")),
+      ).toHaveLength(1);
+    } finally {
+      await reopened.close();
+    }
+  });
+
   it('migrates path indexes of collections registered after earlier queries', async () => {
     const lateName = 'late_path_indexes';
     const late = client.db().collection<{ a: number }>(lateName, {

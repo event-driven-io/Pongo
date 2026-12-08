@@ -685,6 +685,9 @@ describe('sqliteSQLBuilder', () => {
       assert.deepStrictEqual(params, [
         specialDocument.nested.quote,
         specialDocument.nested.quote,
+        specialDocument.nested.quote,
+        specialDocument.nested.quote,
+        specialDocument.nested.quote,
       ]);
     });
 

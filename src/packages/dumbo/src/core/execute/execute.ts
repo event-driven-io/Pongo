@@ -130,6 +130,11 @@ export interface DbSQLExecutor<
   Timeouts extends SQLTimeouts = SQLTimeouts,
 > {
   driverType: DriverType;
+  explain?(
+    client: DbClient,
+    sql: SQL,
+    options?: Omit<SQLQueryOptions<Timeouts>, 'mapping'>,
+  ): Promise<string[]>;
   query<Result extends QueryResultRow = QueryResultRow>(
     client: DbClient,
     sql: SQL,
@@ -203,21 +208,19 @@ export const sqlExecutor = <
   explain: (sql, queryOptions) =>
     executeInNewDbClient(
       async (client) => {
+        if (sqlExecutor.explain)
+          return sqlExecutor.explain(client, sql, queryOptions);
         const databaseType = getDatabaseType(sqlExecutor.driverType);
-        if (databaseType !== 'PostgreSQL' && databaseType !== 'SQLite')
+        if (databaseType !== 'SQLite')
           throw new InvalidOperationError(
             `EXPLAIN is not supported for ${databaseType}`,
           );
         const result = await sqlExecutor.query(
           client,
-          databaseType === 'SQLite'
-            ? SQL`EXPLAIN QUERY PLAN ${sql}`
-            : SQL`EXPLAIN ${sql}`,
+          SQL`EXPLAIN QUERY PLAN ${sql}`,
           queryOptions,
         );
-        return result.rows.map((row) =>
-          String(databaseType === 'SQLite' ? row.detail : row['QUERY PLAN']),
-        );
+        return result.rows.map((row) => String(row.detail));
       },
       { ...options, ...queryOptions },
     ),

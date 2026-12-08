@@ -34,6 +34,11 @@ for (const { variant, profile } of [
                         ({ tableReference, indexReference }) =>
                           SQL`CREATE INDEX ${indexReference} ON ${tableReference} ((data -> 'a') ASC NULLS FIRST)`,
                       ),
+                      nested: pongoSchema.index.custom(
+                        `${tableName}_nested_idx`,
+                        ({ tableReference, indexReference }) =>
+                          SQL`CREATE INDEX ${indexReference} ON ${tableReference} ((data #> '{nested,a}') ASC NULLS FIRST)`,
+                      ),
                     }
                   : {
                       a: pongoSchema.index.custom(
@@ -50,6 +55,11 @@ for (const { variant, profile } of [
                         `${tableName}_label_idx`,
                         ({ tableReference, indexReference }) =>
                           SQL`CREATE INDEX ${indexReference} ON ${tableReference} ((data #>> '{label,text}'))`,
+                      ),
+                      title: pongoSchema.index.custom(
+                        `${tableName}_title_idx`,
+                        ({ tableReference, indexReference }) =>
+                          SQL`CREATE INDEX ${indexReference} ON ${tableReference} ((data #>> '{title}'))`,
                       ),
                       ...(variant === 'text_paths'
                         ? {}

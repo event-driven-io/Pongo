@@ -53,6 +53,55 @@ describe('PostgreSQL query plans', () => {
     ).toEqual([{ value: 'original' }]);
   });
 
+  it('rejects multiple statements without executing a trailing write', async () => {
+    const result = await pool.execute
+      .explain(
+        SQL`SELECT 1; UPDATE explained SET value = 'changed' WHERE id = '2'`,
+      )
+      .then(
+        () => 'accepted',
+        () => 'rejected',
+      );
+    expect(
+      (
+        await pool.execute.query(
+          SQL`SELECT value FROM explained WHERE id = '2'`,
+        )
+      ).rows,
+    ).toEqual([{ value: 'original' }]);
+    expect(result).toBe('rejected');
+  });
+
+  it('accepts semicolons inside SQL strings and comments', async () => {
+    expect(
+      await pool.execute.explain(SQL`SELECT '; DELETE FROM explained' /* ; */`),
+    ).not.toEqual([]);
+  });
+
+  it.each([
+    {
+      name: 'ANALYZE keyword',
+      sql: SQL`ANALYZE UPDATE explained SET value = 'changed' WHERE id = '4'`,
+    },
+    {
+      name: 'ANALYZE option',
+      sql: SQL`(ANALYZE TRUE) UPDATE explained SET value = 'changed' WHERE id = '5'`,
+    },
+  ])('rejects a $name that would execute the statement', async ({ sql }) => {
+    const result = await pool.execute.explain(sql).then(
+      () => 'accepted',
+      () => 'rejected',
+    );
+    expect(
+      (
+        await pool.execute.query(
+          SQL`SELECT value FROM explained WHERE id IN ('4', '5')`,
+        )
+      ).rows,
+    ).toEqual([{ value: 'original' }, { value: 'original' }]);
+    expect(result).toBe('rejected');
+  });
+
   it('explains a query within the active transaction', async () => {
     await pool.withTransaction(async ({ execute }) => {
       await execute.command(
