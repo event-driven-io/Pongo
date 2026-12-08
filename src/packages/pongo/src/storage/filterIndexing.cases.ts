@@ -99,6 +99,46 @@ const filterIndexingFeatures = {
     filter: { a: { $in: [4999, 5000] } },
     ids: ['4999', 'array'],
   },
+  'bounded membership': {
+    filter: {
+      a: {
+        $in: [4999, 5000, ...Array.from({ length: 62 }, (_, i) => i + 10_000)],
+      },
+    },
+    ids: ['4999', 'array'],
+  },
+  'set membership': {
+    filter: {
+      a: {
+        $in: [4999, 5000, ...Array.from({ length: 63 }, (_, i) => i + 10_000)],
+      },
+    },
+    ids: ['4999', 'array'],
+  },
+  'large scalar membership': {
+    filter: {
+      a: {
+        $in: [
+          4999,
+          5000,
+          ...Array.from({ length: 3000 }, (_, i) => i + 10_000),
+        ],
+      },
+    },
+    ids: ['4999', 'array'],
+  },
+  'large nested membership': {
+    filter: {
+      'nested.a': {
+        $in: [
+          4999,
+          5000,
+          ...Array.from({ length: 3000 }, (_, i) => i + 10_000),
+        ],
+      },
+    } as PongoFilter<FilterIndexDocument>,
+    ids: ['4999', 'array'],
+  },
   'nested equality': { filter: { nested: { a: 4999 } }, ids: ['4999'] },
   'nested equality on an array': {
     filter: { nested: { a: 5000 } },
@@ -142,6 +182,10 @@ const filterIndexingFeatures = {
     ids: ['4999'],
   },
   all: { filter: { tags: { $all: ['target'] } }, ids: ['array'] },
+  'large all': {
+    filter: { a: { $all: Array.from({ length: 1000 }, (_, i) => i) } },
+    ids: [],
+  },
   'element match': {
     filter: { entries: { $elemMatch: { rank: 5000 } } },
     ids: ['array'],
@@ -183,6 +227,10 @@ const filterIndexPlans: Record<
   'scalar equality on an array': ['document', 'scan', 'a', 'a'],
   'literal array equality': ['document', 'scan', 'a', 'a'],
   'scalar membership': ['document', 'scan', 'a', 'a'],
+  'bounded membership': ['document', 'scan', 'a', 'a'],
+  'set membership': ['scan', 'scan', 'a', 'a'],
+  'large scalar membership': ['scan', 'scan', 'a', 'a'],
+  'large nested membership': ['scan', 'scan', 'nested', 'nested'],
   'nested equality': ['document', 'scan', 'nested', 'nested'],
   'nested equality on an array': ['document', 'scan', 'nested', 'nested'],
   'nested membership': ['document', 'scan', 'nested', 'nested'],
@@ -201,6 +249,7 @@ const filterIndexPlans: Record<
   or: ['document', 'scan', 'a', 'a'],
   'negation with an indexed condition': ['document', 'scan', 'a', 'a'],
   all: ['document', 'scan', 'scan', 'scan'],
+  'large all': ['document', 'scan', 'scan', 'a'],
   'element match': ['document', 'scan', 'scan', 'scan'],
   'all with an indexed condition': ['document', 'scan', 'a', 'a'],
   'element match with an indexed condition': ['document', 'scan', 'a', 'a'],

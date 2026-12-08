@@ -72,8 +72,11 @@ export const testQueryIndexing = (
             expect(
               (await collection.find(filter)).map(({ _id }) => _id).sort(),
             ).toEqual(ids);
-          if (operation === 'findOne')
-            expect(ids).toContain((await collection.findOne(filter))?._id);
+          if (operation === 'findOne') {
+            const found = await collection.findOne(filter);
+            if (ids.length) expect(ids).toContain(found?._id);
+            else expect(found).toBeNull();
+          }
           if (operation === 'countDocuments')
             expect(Number(await collection.countDocuments(filter))).toBe(
               ids.length,
