@@ -13,6 +13,10 @@ export type FilterDocument = {
   timestamp?: Date | Date[];
   traversal?: unknown;
   scalarParents?: unknown;
+  allValues?: unknown[];
+  allTraversal?: unknown;
+  lookalike?: unknown;
+  numericKeys?: unknown;
 };
 
 export const filterDocuments: FilterDocument[] = [
@@ -24,6 +28,21 @@ export const filterDocuments: FilterDocument[] = [
     typed: 1,
     traversal: [{ b: 1 }],
     scalarParents: [1],
+    lookalike: '[5]',
+    numericKeys: [{ '-1': Array.from({ length: 20 }, (_, i) => i) }, 10],
+    allValues: [
+      ...Array.from({ length: 20 }, (_, i) => i),
+      null,
+      'x',
+      true,
+      [1, 2],
+      { v: 1 },
+      new Date('2026-01-01T00:00:00.000Z'),
+    ],
+    allTraversal: [
+      { a: Array.from({ length: 10 }, (_, i) => i) },
+      { a: Array.from({ length: 10 }, (_, i) => i + 10) },
+    ],
     timestamp: new Date('2026-01-01T00:00:00.000Z'),
     entries: [
       { name: 'target', rank: 1 },
@@ -38,10 +57,19 @@ export const filterDocuments: FilterDocument[] = [
     typed: true,
     traversal: [{ b: null }],
     scalarParents: [null],
+    lookalike: [5],
+    numericKeys: [5, 10],
     timestamp: [new Date('2026-01-01T00:00:00.000Z')],
     entries: [{ name: 'target', rank: 2 }],
   },
-  { _id: '3', k: 3, tags: [], typed: '1', scalarParents: [] },
+  {
+    _id: '3',
+    k: 3,
+    tags: [],
+    typed: '1',
+    scalarParents: [],
+    lookalike: { v: 5 },
+  },
   {
     _id: '4',
     k: 4,
@@ -51,6 +79,7 @@ export const filterDocuments: FilterDocument[] = [
     typed: [true, 1],
     traversal: [{}],
     scalarParents: [{ b: null }],
+    lookalike: '[malformed',
   },
   {
     _id: '5',
@@ -60,6 +89,7 @@ export const filterDocuments: FilterDocument[] = [
     typed: null,
     traversal: 5,
     scalarParents: 5,
+    lookalike: null,
   },
   {
     _id: '6',
@@ -68,6 +98,7 @@ export const filterDocuments: FilterDocument[] = [
     typed: [null, '1'],
     traversal: [[{ b: 1 }]],
     scalarParents: [{ b: 1 }],
+    lookalike: '{"v":5}',
     nestedArrays: [[5, 20]],
     groups: [{ entries: [{ rank: 20 }] }],
   },
@@ -111,6 +142,11 @@ export const traversalFilterCases: FilterCase[] = [
     expected: [],
   },
   {
+    name: 'membership alternatives do not unwrap nested arrays',
+    filter: { nestedArrays: { $in: [5, 20] } },
+    expected: [],
+  },
+  {
     name: 'scalar ranges do not unwrap nested arrays',
     filter: { nestedArrays: { $gt: 10 } },
     expected: [],
@@ -134,6 +170,57 @@ export const traversalFilterCases: FilterCase[] = [
 
 export const filterCases: FilterCase[] = [
   ...traversalFilterCases,
+  {
+    name: 'negative numeric keys are not negative array positions',
+    filter: { 'numericKeys.-1': { $ne: 10 } } as PongoFilter<FilterDocument>,
+    expected: [2, 3, 4, 5, 6],
+  },
+  {
+    name: 'large membership traverses negative numeric keys',
+    filter: {
+      'numericKeys.-1': {
+        $in: [10, ...Array.from({ length: 100 }, (_, i) => i + 1000)],
+      },
+    } as PongoFilter<FilterDocument>,
+    expected: [1],
+  },
+  {
+    name: 'all traverses negative numeric keys',
+    filter: {
+      'numericKeys.-1': { $all: Array.from({ length: 20 }, (_, i) => i) },
+    } as PongoFilter<FilterDocument>,
+    expected: [1],
+  },
+  {
+    name: 'numeric equality distinguishes arrays from strings and objects',
+    filter: { lookalike: 5 },
+    expected: [2],
+  },
+  {
+    name: 'numeric exclusion distinguishes arrays from strings and objects',
+    filter: { lookalike: { $ne: 5 } },
+    expected: [1, 3, 4, 5, 6],
+  },
+  {
+    name: 'numeric membership distinguishes arrays from strings and objects',
+    filter: { lookalike: { $in: [5] } },
+    expected: [2],
+  },
+  {
+    name: 'string membership keeps strings that look like arrays',
+    filter: { lookalike: { $in: ['[5]'] } },
+    expected: [1],
+  },
+  {
+    name: 'array equality excludes strings that look like arrays',
+    filter: { lookalike: { $eq: [5] } },
+    expected: [2],
+  },
+  {
+    name: 'numeric ranges distinguish arrays from strings and objects',
+    filter: { lookalike: { $gt: 4 } },
+    expected: [2],
+  },
   { name: 'null equality', filter: { a: null }, expected: [3, 5] },
   {
     name: 'explicit null equality',
@@ -211,6 +298,69 @@ export const filterCases: FilterCase[] = [
     },
     expected: [2, 3, 4, 5],
   },
+  ...[
+    {
+      name: 'mixed types',
+      path: 'typed',
+      values: [true, '1', null],
+      expected: [2, 3, 4, 5, 6],
+    },
+    {
+      name: 'literal arrays',
+      path: 'nestedArrays',
+      values: [[5, 20]],
+      expected: [6],
+    },
+    {
+      name: 'nested traversal',
+      path: 'traversal.b',
+      values: [1],
+      expected: [1],
+    },
+    {
+      name: 'nested nulls',
+      path: 'traversal.b',
+      values: [null],
+      expected: [2, 3, 4, 5],
+    },
+    {
+      name: 'dates',
+      path: 'timestamp',
+      values: [new Date('2026-01-01T00:00:00.000Z')],
+      expected: [1, 2],
+    },
+    {
+      name: 'nested arrays stay nested',
+      path: 'nestedArrays',
+      values: [5],
+      expected: [],
+    },
+  ].flatMap(({ name, path, values, expected }) => [
+    {
+      name: `large membership preserves ${name}`,
+      filter: {
+        [path]: {
+          $in: [
+            ...values,
+            ...Array.from({ length: 10_000 }, (_, i) => i + 10_000),
+          ],
+        },
+      },
+      expected,
+    },
+    {
+      name: `large exclusion preserves ${name}`,
+      filter: {
+        [path]: {
+          $nin: [
+            ...values,
+            ...Array.from({ length: 10_000 }, (_, i) => i + 10_000),
+          ],
+        },
+      },
+      expected: [1, 2, 3, 4, 5, 6].filter((id) => !expected.includes(id)),
+    },
+  ]),
   {
     name: 'date equality',
     filter: { timestamp: { $eq: new Date('2026-01-01T00:00:00.000Z') } },
@@ -282,6 +432,45 @@ export const filterCases: FilterCase[] = [
     name: 'all requires every array value',
     filter: { tags: { $all: ['a', 'b'] } },
     expected: [1],
+  },
+  {
+    name: 'all accepts a large set of required values',
+    filter: { a: { $all: Array.from({ length: 10_000 }, (_, i) => i) } },
+    expected: [],
+  },
+  {
+    name: 'all matches every value from a large required set',
+    filter: { allValues: { $all: Array.from({ length: 20 }, (_, i) => i) } },
+    expected: [1],
+  },
+  {
+    name: 'all combines values across nested array parents',
+    filter: {
+      'allTraversal.a': { $all: Array.from({ length: 20 }, (_, i) => i) },
+    } as PongoFilter<FilterDocument>,
+    expected: [1],
+  },
+  {
+    name: 'all preserves types in a large mixed required set',
+    filter: {
+      allValues: {
+        $all: [
+          ...Array.from({ length: 20 }, (_, i) => i),
+          null,
+          'x',
+          true,
+          [1, 2],
+          { v: 1 },
+          new Date('2026-01-01T00:00:00.000Z'),
+        ],
+      },
+    },
+    expected: [1],
+  },
+  {
+    name: 'all ignores duplicate required values in a large list',
+    filter: { a: { $all: [20, ...Array.from({ length: 10_000 }, () => 5)] } },
+    expected: [6],
   },
   {
     name: 'all with no values matches no documents',

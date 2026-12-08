@@ -8,6 +8,8 @@ import {
   type PongoFilter,
 } from '../core';
 
+export const maxExpandedAllValues = 8;
+
 type FilterOperatorBuilder = (
   path: string,
   operator: string,

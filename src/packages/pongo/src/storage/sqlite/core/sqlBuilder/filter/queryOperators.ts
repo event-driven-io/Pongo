@@ -6,6 +6,7 @@ import {
   objectEntries,
   OperatorMap,
 } from '../../../../../core';
+import { maxExpandedAllValues } from '../../../../filterQuery';
 
 export const handleOperator = (
   path: string,
@@ -39,7 +40,16 @@ export const handleOperator = (
     case '$elemMatch':
       return elementMatchQuery(path, value, serializer);
     case '$all': {
-      const values = value as unknown[];
+      const values = [
+        ...new Map(
+          (value as unknown[]).map((item) => [
+            serializer.serialize(item),
+            item,
+          ]),
+        ).values(),
+      ];
+      if (values.length > maxExpandedAllValues)
+        return allQuery(path, values, serializer);
       return values.length
         ? SQL`(${SQL.merge(
             values.map((item) => comparisonQuery(path, '=', item, serializer)),
@@ -55,6 +65,30 @@ export const handleOperator = (
     default:
       throw new NotImplementedError(`Unsupported operator: ${operator}`);
   }
+};
+
+const allQuery = (
+  path: string,
+  values: unknown[],
+  serializer: JSONSerializer,
+): SQL => {
+  const field = SQL`json_extract(data, ${SQLiteJSON.path(path)})`;
+  const requiredMatch = fieldQuery(path, (value, type) => {
+    const equality = SQL`${value} = required.value`;
+    const typedEquality = SQL`(${equality} AND (
+        ${type} = required.type OR (${type} IN ('integer', 'real') AND required.type IN ('integer', 'real'))
+      ))`;
+    return SQL`((required.type = 'null' AND ${value} IS NULL) OR ${typedEquality})`;
+  });
+  const matches = SQL`NOT EXISTS (
+    SELECT 1 FROM json_each(${JSONParam.value(values, serializer)}) AS required
+    WHERE (${requiredMatch}) IS NOT TRUE
+  )`;
+  const length = SQL`CASE WHEN json_type(data, ${SQLiteJSON.path(path)}) = 'array' THEN json_array_length(${field}) END`;
+  const candidates = SQL`(${arrayCandidates(field)} AND ${length} >= ${values.length - 1})`;
+  return path.includes('.')
+    ? SQL`((${field} IS NULL OR ${candidates}) AND ${matches})`
+    : SQL`(${candidates} AND ${matches})`;
 };
 
 const comparisonQuery = (
@@ -96,13 +130,8 @@ const membershipQuery = (
       SQL`(${SQL.merge(
         [...groups].map(([type, group]) => {
           if (type === 'null') return SQL`${field} IS NULL`;
-          const matchingType =
-            type === 'number'
-              ? SQL`${fieldType} IN ('integer', 'real')`
-              : type === 'boolean'
-                ? SQL`${fieldType} IN ('true', 'false')`
-                : SQL`${fieldType} = ${SQL.literal(type)}`;
-          return SQL`(${field} IN (SELECT value FROM json_each(${JSON.stringify(group)})) AND ${matchingType})`;
+          const membership = SQL`${field} IN (SELECT value FROM json_each(${JSON.stringify(group)}))`;
+          return SQL`(${membership} AND ${matchesType(fieldType, type)})`;
         }),
         ' OR ',
       )})`,
@@ -119,11 +148,9 @@ const fieldQuery = (
   ): SQL => {
     const field = SQL`json_extract(${source}, ${jsonPath})`;
     const fieldType = SQL`json_type(${source}, ${jsonPath})`;
-    return SQL`(${match(field, fieldType)} OR (
-      ${arrayCandidates(field)} AND ${fieldType} = 'array'
-      AND EXISTS(SELECT 1 FROM json_each(${source}, ${jsonPath}) AS element
-        WHERE ${match(SQL`element.value`, SQL`element.type`)})
-    ))`;
+    return SQL`(${match(field, fieldType)} OR (${arrayCandidates(field)} AND EXISTS(
+        SELECT 1 FROM json_each(${source}, ${jsonPath}) AS element
+        WHERE ${match(SQL`element.value`, SQL`element.type`)})))`;
   };
   const direct = valuesAt(SQL`data`, SQLiteJSON.path(path));
   const parts = path.split('.');
@@ -173,6 +200,12 @@ const elementMatchQuery = (
 const arrayCandidates = (field: SQL): SQL =>
   SQL`${field} >= '[' AND ${field} < ${SQL.literal('\\')}`;
 
+const matchesType = (fieldType: SQL, type: string): SQL => {
+  if (type === 'number') return SQL`${fieldType} IN ('integer', 'real')`;
+  if (type === 'boolean') return SQL`${fieldType} IN ('true', 'false')`;
+  return SQL`${fieldType} = ${SQL.literal(type)}`;
+};
+
 const compareValue = (
   field: SQL,
   fieldType: SQL,
@@ -188,17 +221,20 @@ const compareValue = (
   }
 
   const type = typeof value;
-  const matchingType =
-    type === 'number'
-      ? SQL`${fieldType} IN ('integer', 'real')`
-      : type === 'boolean'
-        ? SQL`${fieldType} IN ('true', 'false')`
-        : type === 'object'
-          ? SQL`${fieldType} = ${SQL.literal(Array.isArray(value) ? 'array' : 'object')}`
-          : SQL`${fieldType} = 'text'`;
   const parameter =
     type === 'object' ? JSONParam.value(value, serializer) : value;
-  return SQL`(${field} ${SQL.plain(comparison)} ${parameter} AND ${matchingType})`;
+  const comparisonQuery = SQL`${field} ${SQL.plain(comparison)} ${parameter}`;
+  const matchingType = matchesType(
+    fieldType,
+    type === 'object'
+      ? Array.isArray(value)
+        ? 'array'
+        : 'object'
+      : type === 'string'
+        ? 'text'
+        : type,
+  );
+  return SQL`(${comparisonQuery} AND ${matchingType})`;
 };
 
 const handleMetadataOperator = (

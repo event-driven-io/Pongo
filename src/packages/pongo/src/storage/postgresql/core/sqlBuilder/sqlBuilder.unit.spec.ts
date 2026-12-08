@@ -111,6 +111,19 @@ describe('bound JSON params', () => {
     collectionInSchema(DefaultDatabaseSchemaName, 'users'),
   );
 
+  it.each(['$in', '$nin', '$all'] as const)(
+    'binds a large %s list without expanding the SQL statement',
+    (operator) => {
+      const { query, params } = formatSQL(
+        builder.find({
+          a: { [operator]: Array.from({ length: 10_000 }, (_, i) => i) },
+        }),
+      );
+      assert.ok(query.length < 2_000);
+      assert.ok(params.length <= 4);
+    },
+  );
+
   it('insertOne binds serialized document JSON without SQL escaping', () => {
     const result = builder.insertOne(specialDocument);
     const { params } = formatSQL(result, pgFormatter);
