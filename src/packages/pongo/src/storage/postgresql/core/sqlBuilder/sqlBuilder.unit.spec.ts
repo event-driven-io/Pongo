@@ -175,7 +175,7 @@ describe('bound JSON params', () => {
     assert.deepStrictEqual(params, [
       JSONSerializer.serialize(patch),
       JSONSerializer.serialize(specialDocument.title),
-      `$."title" ? (@ == ${JSONSerializer.serialize(specialDocument.title)})`,
+      `$."title" ? (@.type() == "string" && @ == ${JSONSerializer.serialize(specialDocument.title)})`,
     ]);
   });
 
@@ -226,7 +226,7 @@ describe('bound JSON params', () => {
     assert.ok(!query.includes(specialDocument.title), `got: ${query}`);
     assert.deepStrictEqual(params, [
       JSONSerializer.serialize(specialDocument.title),
-      `$."title" ? (@ == ${JSONSerializer.serialize(specialDocument.title)})`,
+      `$."title" ? (@.type() == "string" && @ == ${JSONSerializer.serialize(specialDocument.title)})`,
     ]);
   });
 
@@ -236,9 +236,10 @@ describe('bound JSON params', () => {
     });
     const { query, params } = formatSQL(result, pgFormatter);
 
-    assert.ok(query.includes('data @? $1::jsonpath'), `got: ${query}`);
+    assert.ok(query.includes('data @? $2::jsonpath'), `got: ${query}`);
     assert.deepStrictEqual(params, [
-      `$."nested"."quote" ? (@ == ${JSONSerializer.serialize(specialDocument.nested.quote)})`,
+      JSONSerializer.serialize(specialDocument.nested.quote),
+      `$."nested"."quote" ? (@.type() == "string" && @ == ${JSONSerializer.serialize(specialDocument.nested.quote)})`,
     ]);
   });
 
@@ -248,10 +249,11 @@ describe('bound JSON params', () => {
     });
     const { query, params } = formatSQL(result, pgFormatter);
 
-    assert.ok(query.includes('data @? $1::jsonpath'), `got: ${query}`);
+    assert.ok(query.includes('data @? $2::jsonpath'), `got: ${query}`);
     assert.ok(!query.includes("director's"), `got: ${query}`);
     assert.deepStrictEqual(params, [
-      `$."director's"."title" ? (@ == ${JSONSerializer.serialize(specialDocument.title)})`,
+      JSONSerializer.serialize(specialDocument.title),
+      `$."director's"."title" ? (@.type() == "string" && @ == ${JSONSerializer.serialize(specialDocument.title)})`,
     ]);
   });
 });
@@ -851,7 +853,7 @@ describe('rendering builder SQL with SQL.format and SQL.describe', () => {
     assert.deepStrictEqual(SQL.format(query, pgFormatter), {
       query:
         "SELECT data, _id, _version FROM users WHERE  ((data -> 'name' = $1::jsonb OR data -> 'name' > 'true'::jsonb) AND data @? $2::jsonpath) ;",
-      params: ['"Oskar"', '$."name" ? (@ == "Oskar")'],
+      params: ['"Oskar"', '$."name" ? (@.type() == "string" && @ == "Oskar")'],
     });
   });
 

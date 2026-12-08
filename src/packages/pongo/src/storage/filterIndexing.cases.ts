@@ -13,6 +13,7 @@ export type FilterIndexDocument = {
   nested?: { a: number | number[] };
   entries?: { name: string; rank: number }[];
   label?: { text: string | string[] };
+  title?: string;
   nestedArrays?: number[][];
   groups?: { entries: { rank: number }[] }[];
 };
@@ -66,6 +67,7 @@ export const seedFilterIndexingCollection = async (
           tags: [`tag-${k}`],
           entries: [{ name: `entry-${k}`, rank: k }],
           label: { text: `value-${String(k).padStart(4, '0')}` },
+          title: `value-${String(k).padStart(4, '0')}`,
         };
       }),
     );
@@ -80,6 +82,7 @@ export const seedFilterIndexingCollection = async (
     nestedArrays: [[5000]],
     groups: [{ entries: [{ rank: 5000 }] }],
     label: { text: ['value-5000'] },
+    title: 'value-5000',
   });
   await collection.insertOne({ _id: 'missing', k: 5001, tags: [] });
   await collection.insertOne({ _id: 'null', k: 5002, a: null, tags: [] });
@@ -101,6 +104,16 @@ const filterIndexingFeatures = {
     filter: { nested: { a: 5000 } },
     ids: ['array'],
   },
+  'nested membership': {
+    filter: {
+      'nested.a': { $in: [4999, 5000] },
+    } as PongoFilter<FilterIndexDocument>,
+    ids: ['4999', 'array'],
+  },
+  'nested numeric range': {
+    filter: { 'nested.a': { $gt: 4998 } } as PongoFilter<FilterIndexDocument>,
+    ids: ['4999', 'array'],
+  },
   'array membership': { filter: { tags: { $in: ['target'] } }, ids: ['array'] },
   'greater than': { filter: { a: { $gt: 4998 } }, ids: ['4999', 'array'] },
   'greater than or equal': {
@@ -114,6 +127,10 @@ const filterIndexingFeatures = {
     filter: {
       'label.text': { $gt: 'value-4998' },
     } as PongoFilter<FilterIndexDocument>,
+    ids: ['4999', 'array'],
+  },
+  'top-level string range': {
+    filter: { title: { $gt: 'value-4998' } },
     ids: ['4999', 'array'],
   },
   'not equal': { filter: { a: { $ne: 1 } } },
@@ -148,7 +165,8 @@ const filterIndexingFeatures = {
   { filter: PongoFilter<FilterIndexDocument>; ids?: string[] }
 >;
 
-type IndexTarget = 'a' | 'nested' | 'label' | 'document' | 'primaryKey';
+type IndexTarget =
+  'a' | 'nested' | 'label' | 'title' | 'document' | 'primaryKey';
 type IndexPlan = IndexTarget | 'scan';
 type IndexPlans = [
   postgresGin: IndexPlan,
@@ -165,8 +183,10 @@ const filterIndexPlans: Record<
   'scalar equality on an array': ['document', 'scan', 'a', 'a'],
   'literal array equality': ['document', 'scan', 'a', 'a'],
   'scalar membership': ['document', 'scan', 'a', 'a'],
-  'nested equality': ['document', 'scan', 'scan', 'nested'],
-  'nested equality on an array': ['document', 'scan', 'scan', 'nested'],
+  'nested equality': ['document', 'scan', 'nested', 'nested'],
+  'nested equality on an array': ['document', 'scan', 'nested', 'nested'],
+  'nested membership': ['document', 'scan', 'nested', 'nested'],
+  'nested numeric range': ['scan', 'scan', 'nested', 'nested'],
   'array membership': ['document', 'scan', 'scan', 'scan'],
   'greater than': ['scan', 'scan', 'a', 'a'],
   'greater than or equal': ['scan', 'scan', 'a', 'a'],
@@ -174,6 +194,7 @@ const filterIndexPlans: Record<
   'less than or equal': ['scan', 'scan', 'a', 'a'],
   'null equality': ['document', 'scan', 'a', 'a'],
   'existing string range behavior': ['label', 'label', 'scan', 'label'],
+  'top-level string range': ['title', 'title', 'scan', 'title'],
   'not equal': ['scan', 'scan', 'scan', 'scan'],
   'not in': ['scan', 'scan', 'scan', 'scan'],
   nor: ['scan', 'scan', 'scan', 'scan'],
@@ -228,6 +249,7 @@ export const filterIndexingCases = (
     a: `${tableName}_a_idx`,
     nested: `${tableName}_nested_idx`,
     label: `${tableName}_label_idx`,
+    title: `${tableName}_title_idx`,
     document: `${tableName}_data_idx`,
     primaryKey:
       profile === 'sqlite'

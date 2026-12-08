@@ -59,6 +59,11 @@ export const testQueryIndexing = (
           if (index) {
             expect(plan).toContain(index);
             expect(plan).not.toContain(tableScan);
+            expect(plan).toMatch(
+              profile === 'sqlite'
+                ? /SEARCH .* USING (?:COVERING )?INDEX/
+                : /Index Cond:/,
+            );
           } else {
             expect(plan).toContain(tableScan);
           }

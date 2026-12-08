@@ -1,6 +1,7 @@
 import pg from 'pg';
-import type { JSONSerializer, SQL } from '../../../../core';
+import type { JSONSerializer } from '../../../../core';
 import {
+  SQL,
   BatchCommandNoChangesError,
   mapSQLQueryResult,
   tracer,
@@ -71,7 +72,7 @@ export const pgSQLExecutor = ({
   async function executeBatch<Result extends QueryResultRow = QueryResultRow>(
     client: PgClientOrPoolClient,
     sqls: SQL[],
-    kind: 'query' | 'command',
+    kind: 'query' | 'command' | 'explain',
     options?: BatchSQLCommandOptions<PgTimeouts>,
   ): Promise<QueryResult<Result>[]> {
     const results: QueryResult<Result>[] = Array<QueryResult<Result>>(
@@ -90,16 +91,23 @@ export const pgSQLExecutor = ({
         const { query, params } = pgFormatter.format(sqls[i]!, {
           serializer,
         });
-        tracer.info(kind === 'query' ? 'db:sql:query' : 'db:sql:command', {
+        tracer.info(kind === 'command' ? 'db:sql:command' : 'db:sql:query', {
           query,
           params,
           debugSQL: pgFormatter.describe(sqls[i]!, { serializer }),
         });
         try {
+          const statement = {
+            text: query,
+            values: params,
+            queryMode: 'extended',
+          };
           let result =
-            params.length > 0
-              ? await client.query<Result>(query, params)
-              : await client.query<Result>(query);
+            kind === 'explain'
+              ? await client.query<Result>(statement)
+              : params.length > 0
+                ? await client.query<Result>(query, params)
+                : await client.query<Result>(query);
           if (Array.isArray(result))
             result = result[result.length - 1] as pg.QueryResult<Result>;
 
@@ -123,9 +131,9 @@ export const pgSQLExecutor = ({
           }
         } catch (error) {
           tracer.error(
-            kind === 'query'
-              ? 'db:sql:batch_query:execute:error'
-              : 'db:sql:batch_command:execute:error',
+            kind === 'command'
+              ? 'db:sql:batch_command:execute:error'
+              : 'db:sql:batch_query:execute:error',
             { error },
           );
           throw mapPostgresError(error);
@@ -145,6 +153,15 @@ export const pgSQLExecutor = ({
 
   return {
     driverType: PgDriverType,
+    explain: async (client, sql, options) => {
+      const [result] = await executeBatch(
+        client,
+        [SQL`EXPLAIN (ANALYZE FALSE) ${sql}`],
+        'explain',
+        options,
+      );
+      return result!.rows.map((row) => String(row['QUERY PLAN']));
+    },
     query: async <Result extends QueryResultRow = QueryResultRow>(
       client: PgClientOrPoolClient,
       sql: SQL,

@@ -60,10 +60,9 @@ const equalityQuery = (
   serializer: JSONSerializer,
 ): SQL => {
   const matches = equalityMatches(path, value, serializer);
-  if (path.includes('.')) return matches;
   const field = PostgreSQLJSON.field(SQL`data`, path);
   const candidates = SQL`(${field} = ${JSONParam.value(value, serializer)}::jsonb OR ${field} > 'true'::jsonb)`;
-  return value === null
+  return value === null || path.includes('.')
     ? SQL`((${field} IS NULL OR ${candidates}) AND ${matches})`
     : SQL`(${candidates} AND ${matches})`;
 };
@@ -85,9 +84,28 @@ const equalityMatches = (
     return SQL`(${candidates} AND ${matches})`;
   }
   const equality = jsonPathComparison(path, '==', value, serializer);
-  return value === null
-    ? SQL`(data #>> ${PostgreSQLJSON.path(path)} IS NULL OR ${equality})`
-    : equality;
+  if (value !== null) return equality;
+  const missing =
+    path.includes('.') && !hasArrayIndex(path)
+      ? SQL`(data #>> ${PostgreSQLJSON.path(path)} IS NULL AND ${missingPathQuery(path)})`
+      : SQL`data #>> ${PostgreSQLJSON.path(path)} IS NULL`;
+  return SQL`(${missing} OR ${equality})`;
+};
+
+const missingPathQuery = (path: string): SQL => {
+  let parent = '$';
+  let scalarParent: string | undefined;
+  const missing: SQL[] = [];
+  for (const part of path.split('.')) {
+    const key = JSON.stringify(part);
+    missing.push(
+      SQL`data @? ${`${parent} ? (@.type() == "object" && !exists(@.${key}))`}::jsonpath`,
+    );
+    if (scalarParent) missing.push(SQL`data @? ${scalarParent}::jsonpath`);
+    scalarParent = `${parent} ? (@.type() == "object" && @.${key}.type() != "object" && @.${key}.type() != "array")`;
+    parent += `.${key}`;
+  }
+  return SQL`(${SQL.merge(missing, ' OR ')})`;
 };
 
 const elementMatchQuery = (
@@ -129,7 +147,7 @@ const jsonPathComparison = (
   serializer: JSONSerializer,
 ): SQL => {
   if (comparison !== '==' && typeof value === 'string') {
-    return SQL`${PostgreSQLJSON.textField(SQL`data`, path)} ${SQL.plain(comparison)} ${value}`;
+    return SQL`data #>> ${PostgreSQLJSON.path(path)} ${SQL.plain(comparison)} ${value}`;
   }
   const positional = hasArrayIndex(path);
   const source = positional ? PostgreSQLJSON.field(SQL`data`, path) : SQL`data`;
@@ -140,10 +158,16 @@ const jsonPathComparison = (
         .split('.')
         .map((part) => `.${JSON.stringify(part)}`)
         .join('');
-  const matches = SQL`${source} @? ${`${jsonPath} ? (@ ${comparison} ${serializer.serialize(value)})`}::jsonpath`;
-  if (comparison !== '==' && typeof value === 'number' && !path.includes('.')) {
+  const serializedValue = serializer.serialize(value);
+  const type = value === null ? 'null' : typeof JSON.parse(serializedValue);
+  const matches = SQL`${source} @? ${`${jsonPath} ? (@.type() == "${type}" && @ ${comparison} ${serializedValue})`}::jsonpath`;
+  if (comparison !== '==' && typeof value === 'number') {
     const field = PostgreSQLJSON.field(SQL`data`, path);
-    return SQL`((${field} ${SQL.plain(comparison)} ${JSONParam.value(value, serializer)}::jsonb OR ${field} > 'true'::jsonb) AND ${matches})`;
+    const candidates = SQL`(${field} ${SQL.plain(comparison)} ${JSONParam.value(value, serializer)}::jsonb OR ${field} > 'true'::jsonb)`;
+    const bounds = path.includes('.')
+      ? SQL`(${field} IS NULL OR ${candidates})`
+      : candidates;
+    return SQL`(${bounds} AND ${matches})`;
   }
   return matches;
 };
