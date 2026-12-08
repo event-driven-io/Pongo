@@ -362,6 +362,7 @@ export interface PongoCollection<T extends PongoDocument> {
   }>;
   close: () => MaybePromise<void>;
   sql: {
+    explain(sql: SQL, options?: CollectionOperationOptions): Promise<string[]>;
     query<Result extends QueryResultRow = QueryResultRow>(
       sql: SQL,
       options?: CollectionOperationOptions,

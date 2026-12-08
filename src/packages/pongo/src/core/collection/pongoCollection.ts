@@ -961,6 +961,18 @@ export const pongoCollection = <
     close: () => cache.close(),
 
     sql: {
+      async explain(
+        sql: SQL,
+        options?: CollectionOperationOptions,
+      ): Promise<string[]> {
+        await ensureMigrated(options);
+        return (
+          await transactionExecutorOrDefault(db, options, sqlExecutor)
+        ).explain(sql, {
+          timeoutMS: timeoutMSOf(options),
+          abort: options?.abort,
+        });
+      },
       async query<Result extends QueryResultRow = QueryResultRow>(
         sql: SQL,
         options?: CollectionOperationOptions,

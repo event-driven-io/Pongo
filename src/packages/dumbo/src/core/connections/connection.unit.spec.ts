@@ -37,6 +37,7 @@ const initTransaction = (_connection: () => AnyConnection) => () => {
     driverType: fakeDriverType,
     connection: undefined,
     execute: {
+      explain: () => Promise.resolve([]),
       query: () => Promise.resolve({ rowCount: 0, rows: [] }),
       batchQuery: () => Promise.resolve([]),
       command: () => Promise.resolve({ rowCount: 0, rows: [] }),

@@ -172,6 +172,8 @@ export const createSingletonConnectionPool = <
       });
 
       return {
+        explain: (sql, opts) =>
+          executeIfOpen(() => ambientExecutor.explain(sql, opts), opts),
         query: (sql, opts) =>
           executeIfOpen(() => ambientExecutor.query(sql, opts), opts),
         batchQuery: (sqls, opts) =>
@@ -285,6 +287,8 @@ export const createBoundedConnectionPool = <
       );
     },
     execute: {
+      explain: (sql, opts) =>
+        executeWithPooledConnection((c) => c.execute.explain(sql, opts), opts),
       query: (sql, opts) =>
         executeWithPooledConnection((c) => c.execute.query(sql, opts), opts),
       batchQuery: (sqls, opts) =>

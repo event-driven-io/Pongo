@@ -33,6 +33,20 @@ describe('Cloudflare Durable Object SQLite executeCommand changes count accuracy
     assert.strictEqual(result.rowCount, 1);
   });
 
+  it('explains an indexed delete without deleting stored rows', async () => {
+    await pool.execute.command(
+      SQL`INSERT INTO changes_test (id, value) VALUES (1, 'original')`,
+    );
+    const plan = await pool.execute.explain(
+      SQL`DELETE FROM changes_test WHERE id = ${1}`,
+    );
+    assert.match(plan.join('\n'), /PRIMARY KEY/);
+    assert.deepStrictEqual(
+      (await pool.execute.query(SQL`SELECT value FROM changes_test`)).rows,
+      [{ value: 'original' }],
+    );
+  });
+
   it('returns correct rowCount for multi-row INSERT', async () => {
     const result = await pool.execute.command(
       SQL`INSERT INTO changes_test (id, value) VALUES (1, 'a'), (2, 'b'), (3, 'c')`,

@@ -175,7 +175,7 @@ describe('bound JSON params', () => {
     assert.deepStrictEqual(params, [
       JSONSerializer.serialize(patch),
       JSONSerializer.serialize(specialDocument.title),
-      JSONSerializer.serialize([specialDocument.title]),
+      `$."title" ? (@ == ${JSONSerializer.serialize(specialDocument.title)})`,
     ]);
   });
 
@@ -222,11 +222,11 @@ describe('bound JSON params', () => {
     });
     const { query, params } = formatSQL(result, pgFormatter);
 
-    assert.ok(query.includes(`data -> 'title' = $1::jsonb`), `got: ${query}`);
-    assert.ok(query.includes(`data -> 'title' @> $2::jsonb`), `got: ${query}`);
+    assert.ok(query.includes('data @? $2::jsonpath'), `got: ${query}`);
+    assert.ok(!query.includes(specialDocument.title), `got: ${query}`);
     assert.deepStrictEqual(params, [
       JSONSerializer.serialize(specialDocument.title),
-      JSONSerializer.serialize([specialDocument.title]),
+      `$."title" ? (@ == ${JSONSerializer.serialize(specialDocument.title)})`,
     ]);
   });
 
@@ -236,33 +236,22 @@ describe('bound JSON params', () => {
     });
     const { query, params } = formatSQL(result, pgFormatter);
 
-    assert.ok(
-      query.includes(`data #> '{nested,quote}' = $1::jsonb`),
-      `got: ${query}`,
-    );
-    assert.ok(
-      query.includes(`data #> '{nested,quote}' @> $2::jsonb`),
-      `got: ${query}`,
-    );
+    assert.ok(query.includes('data @? $1::jsonpath'), `got: ${query}`);
     assert.deepStrictEqual(params, [
-      JSONSerializer.serialize(specialDocument.nested.quote),
-      JSONSerializer.serialize([specialDocument.nested.quote]),
+      `$."nested"."quote" ? (@ == ${JSONSerializer.serialize(specialDocument.nested.quote)})`,
     ]);
   });
 
-  it('find keeps apostrophes in field names escaped in inline JSON field paths', () => {
+  it('find binds apostrophes in field names as part of the JSON path parameter', () => {
     const result = builder.find({
       "director's.title": specialDocument.title,
     });
     const { query, params } = formatSQL(result, pgFormatter);
 
-    assert.ok(
-      query.includes(`data #> '{"director''s",title}' = $1::jsonb`),
-      `got: ${query}`,
-    );
+    assert.ok(query.includes('data @? $1::jsonpath'), `got: ${query}`);
+    assert.ok(!query.includes("director's"), `got: ${query}`);
     assert.deepStrictEqual(params, [
-      JSONSerializer.serialize(specialDocument.title),
-      JSONSerializer.serialize([specialDocument.title]),
+      `$."director's"."title" ? (@ == ${JSONSerializer.serialize(specialDocument.title)})`,
     ]);
   });
 });
@@ -860,11 +849,9 @@ describe('rendering builder SQL with SQL.format and SQL.describe', () => {
     const query = builder.find({ name: 'Oskar' });
 
     assert.deepStrictEqual(SQL.format(query, pgFormatter), {
-      query: `SELECT data, _id, _version FROM users WHERE  (data -> 'name' = $1::jsonb OR data -> 'name' @> $2::jsonb) ;`,
-      params: [
-        JSONSerializer.serialize('Oskar'),
-        JSONSerializer.serialize(['Oskar']),
-      ],
+      query:
+        "SELECT data, _id, _version FROM users WHERE  ((data -> 'name' = $1::jsonb OR data -> 'name' > 'true'::jsonb) AND data @? $2::jsonpath) ;",
+      params: ['"Oskar"', '$."name" ? (@ == "Oskar")'],
     });
   });
 
@@ -883,7 +870,7 @@ describe('rendering builder SQL with SQL.format and SQL.describe', () => {
 
     assert.ok(
       described.startsWith(
-        `SELECT data, _id, _version FROM users WHERE  (data -> 'name' = `,
+        "SELECT data, _id, _version FROM users WHERE  ((data -> 'name' = ",
       ),
       `got: ${described}`,
     );

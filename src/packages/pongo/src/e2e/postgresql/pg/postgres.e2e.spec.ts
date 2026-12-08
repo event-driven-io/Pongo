@@ -2551,18 +2551,15 @@ describe('MongoDB Compatibility Tests', () => {
 
       assert.ok(
         described.startsWith(
-          `SELECT data, _id, _version FROM ${collectionName} WHERE  (data -> 'name' = `,
+          `SELECT data, _id, _version FROM ${collectionName} WHERE  ((data -> 'name' = `,
         ),
         `got: ${described}`,
       );
       assert.equal(
         query,
-        `SELECT data, _id, _version FROM ${collectionName} WHERE  (data -> 'name' = $1::jsonb OR data -> 'name' @> $2::jsonb) ;`,
+        `SELECT data, _id, _version FROM ${collectionName} WHERE  ((data -> 'name' = $1::jsonb OR data -> 'name' > 'true'::jsonb) AND data @? $2::jsonpath) ;`,
       );
-      assert.deepEqual(params, [
-        JSONSerializer.serialize('Oskar'),
-        JSONSerializer.serialize(['Oskar']),
-      ]);
+      assert.deepEqual(params, ['"Oskar"', '$."name" ? (@ == "Oskar")']);
 
       const pool = new pg.Pool({
         connectionString: postgresConnectionString,

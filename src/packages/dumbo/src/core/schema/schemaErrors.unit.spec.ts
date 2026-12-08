@@ -45,6 +45,7 @@ registerFormatter(databaseTypeWithoutMetadata, alwaysRenderingFormatter);
 registerDefaultMigratorOptions(databaseTypeWithoutMetadata, {});
 
 const noopExecutor = {
+  explain: () => Promise.resolve([]),
   query: () => Promise.resolve({ rowCount: 0, rows: [] }),
   batchQuery: () => Promise.resolve([]),
   command: () => Promise.resolve({ rowCount: 0, rows: [] }),
