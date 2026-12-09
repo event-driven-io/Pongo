@@ -28,6 +28,11 @@ export const ExpandSQLInProcessor: SQLProcessor<SQLIn> = SQLProcessor({
     const { builder, mapper, processorsRegistry, serializer } = context;
     const { values: inValues, column } = token;
 
+    if (inValues.sqlTokenType === 'SQL_JSON_LIST')
+      throw new NotRegisteredError(
+        'No SQL processor registered for token type: SQL_JSON_LIST',
+      );
+
     if (inValues.value.length === 0) {
       builder.addParam(mapper.mapValue(false, serializer));
       return;

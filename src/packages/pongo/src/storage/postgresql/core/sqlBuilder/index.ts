@@ -1,6 +1,7 @@
 import {
   createTableSQL,
   isSQL,
+  jsonDocumentIndexOf,
   JSONParam,
   SQL,
   type JSONSerializer,
@@ -41,9 +42,7 @@ export const postgresSQLBuilder = (
 ): PongoCollectionSQLBuilder => {
   const tableReference = collection.fullName;
   const constructFilterQuery = filterQueryBuilder({
-    wholeDocument: Object.values(collection.indexes).some(
-      (index) => index.target?.targetType === 'jsonDocument',
-    ),
+    wholeDocument: jsonDocumentIndexOf(collection, 'data') !== undefined,
   });
 
   return {

@@ -117,7 +117,7 @@ const allQuery = (
     WHERE (${requiredMatch}) IS NOT TRUE
   )`;
   const length = SQL`CASE WHEN ${SQL.json.isType(fieldValue, 'value_type:json:array')} THEN ${SQL.json.arrayLength(fieldValue)} END`;
-  const candidates = SQL`(${arrayCandidates(field)} AND ${length} >= ${values.length - 1})`;
+  const candidates = SQL`(${SQL.json.mayBeArray(fieldValue)} AND ${length} >= ${values.length - 1})`;
   return path.includes('.')
     ? SQL`((${field} IS NULL OR ${candidates}) AND ${matches})`
     : SQL`(${candidates} AND ${matches})`;
@@ -166,8 +166,7 @@ const membershipQuery = (
 const fieldQuery = (path: string, match: (value: JSONValue) => SQL): SQL => {
   const valuesAt = (source: SQL, fieldPath: string | string[]): SQL => {
     const fieldValue = SQL.json.field(source, fieldPath);
-    const field = SQL`${fieldValue}`;
-    return SQL`(${match(fieldValue)} OR (${arrayCandidates(field)} AND EXISTS(
+    return SQL`(${match(fieldValue)} OR (${SQL.json.mayBeArray(fieldValue)} AND EXISTS(
         SELECT 1 FROM ${SQL.json.elements(fieldValue, { alias: 'element' })}
         WHERE ${match(SQL.json.element('element'))})))`;
   };
@@ -190,7 +189,7 @@ const fieldQuery = (path: string, match: (value: JSONValue) => SQL): SQL => {
   };
   const fieldValue = SQL.json.field('data', path);
   const field = SQL`${fieldValue}`;
-  return SQL`((${match(fieldValue)} OR ${arrayCandidates(field)} OR ${field} IS NULL)
+  return SQL`((${match(fieldValue)} OR ${SQL.json.mayBeArray(fieldValue)} OR ${field} IS NULL)
     AND CASE WHEN ${field} IS NULL THEN ${traverse(SQL`data`, 0)} ELSE ${direct} END)`;
 };
 
@@ -211,9 +210,6 @@ const elementMatchQuery = (
     WHERE ${elementFilterQuery(value as PongoFilter<PongoDocument>, serializer)}
   ))`;
 };
-
-const arrayCandidates = (field: SQL): SQL =>
-  SQL`${field} >= '[' AND ${field} < ${SQL.literal('\\')}`;
 
 const jsonTypeOf = (value: unknown): JSONValueTypeName | undefined => {
   if (Array.isArray(value)) return 'value_type:json:array';
