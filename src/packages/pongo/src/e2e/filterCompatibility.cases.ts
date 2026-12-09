@@ -105,6 +105,17 @@ const membershipPreservations: MembershipPreservation[] = [
   },
 ];
 
+const lookalikeScalars = (): FilterDocument[] => [
+  { _id: '1', typed: 1 },
+  { _id: '2', typed: true },
+  { _id: '3', typed: '1' },
+  { _id: '4', typed: [true, 1] },
+  { _id: '5', typed: null },
+  { _id: '6', typed: [null, '1'] },
+  { _id: '7', typed: 'true' },
+  { _id: '8' },
+];
+
 export const traversalFilterCases: FilterCase[] = [
   {
     name: 'direct date equality',
@@ -729,6 +740,30 @@ export const filterCases: FilterCase[] = [
       { _id: '6', typed: [null, '1'] },
     ],
     matches: ['1', '3', '4', '6'],
+  },
+  {
+    name: 'exclusion keeps strings that look like numbers and booleans apart from them',
+    filter: { typed: { $nin: ['1', 'true'] } },
+    documents: lookalikeScalars(),
+    matches: ['1', '2', '4', '5', '8'],
+  },
+  {
+    name: 'numeric exclusion keeps strings and booleans',
+    filter: { typed: { $nin: [1, 2] } },
+    documents: lookalikeScalars(),
+    matches: ['2', '3', '5', '6', '7', '8'],
+  },
+  {
+    name: 'not equal to a string that looks like a boolean keeps the boolean',
+    filter: { typed: { $ne: 'true' } },
+    documents: lookalikeScalars(),
+    matches: ['1', '2', '3', '4', '5', '6', '8'],
+  },
+  {
+    name: 'boolean membership excludes strings that look like booleans',
+    filter: { typed: { $in: [true, false] } },
+    documents: lookalikeScalars(),
+    matches: ['2', '4'],
   },
   {
     name: 'membership with numbers and strings matches each type',

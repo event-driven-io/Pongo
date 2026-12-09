@@ -7,6 +7,8 @@ import {
 } from '../../../../../core';
 import {
   PostgreSQLArrayProcessor,
+  PostgreSQLCastProcessor,
+  PostgreSQLLikeProcessor,
   postgreSQLColumnProcessors,
   PostgreSQLCollationProcessor,
   PostgreSQLDropIndexProcessor,
@@ -33,6 +35,8 @@ const postgreSQLProcessorsRegistry = (): SQLProcessorsRegistry =>
     .register(postgreSQLColumnProcessors)
     .register(
       PostgreSQLArrayProcessor,
+      PostgreSQLCastProcessor,
+      PostgreSQLLikeProcessor,
       PostgreSQLExpandSQLInProcessor,
       PostgreSQLTableReferenceProcessor,
       PostgreSQLCreateSchemaProcessor,

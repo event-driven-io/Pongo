@@ -175,10 +175,16 @@ export const SQLJSONArrayLength = sqlToken<SQLJSONArrayLength>(
   'SQL_JSON_ARRAY_LENGTH',
 );
 
+export type SQLJSONAsArray = SQLToken<
+  'SQL_JSON_AS_ARRAY',
+  { value: SQLJSONValue }
+>;
+export const SQLJSONAsArray = sqlToken<SQLJSONAsArray>('SQL_JSON_AS_ARRAY');
+
 export type SQLJSONElements = SQLToken<
   'SQL_JSON_ELEMENTS',
   {
-    value: SQLJSONValue;
+    value: SQLJSONValue | SQLJSONAsArray;
     alias?: string | undefined;
     valueColumn?: string | undefined;
   }
@@ -230,7 +236,26 @@ export type SQLJSONSet = SQLToken<
 >;
 export const SQLJSONSet = sqlToken<SQLJSONSet>('SQL_JSON_SET');
 
-export type SQLJSONChange = SQLJSONMerge | SQLJSONRemove | SQLJSONSet;
+export type SQLJSONReplace = SQLToken<
+  'SQL_JSON_REPLACE',
+  { target: SQLJSONTarget; path: readonly string[]; value: unknown }
+>;
+export const SQLJSONReplace = sqlToken<SQLJSONReplace>('SQL_JSON_REPLACE');
+
+export type SQLJSONChange =
+  SQLJSONMerge | SQLJSONRemove | SQLJSONSet | SQLJSONReplace;
+
+export type SQLJSONPadArray = SQLToken<
+  'SQL_JSON_PAD_ARRAY',
+  { value: SQLJSONValue; length: number }
+>;
+export const SQLJSONPadArray = sqlToken<SQLJSONPadArray>('SQL_JSON_PAD_ARRAY');
+
+export type SQLJSONWithout = SQLToken<
+  'SQL_JSON_WITHOUT',
+  { value: SQLJSONValue; key: string }
+>;
+export const SQLJSONWithout = sqlToken<SQLJSONWithout>('SQL_JSON_WITHOUT');
 
 export type SQLJSONTarget = SQLJSONValue | SQLJSONChange;
 
@@ -245,10 +270,28 @@ export const SQLJSONAppend = sqlToken<SQLJSONAppend>('SQL_JSON_APPEND');
 
 export type SQLJSONIncrement = SQLToken<
   'SQL_JSON_INCREMENT',
-  { value: SQLJSONValue; by: number }
+  { value: SQLJSONValue; by: number | bigint }
 >;
 export const SQLJSONIncrement =
   sqlToken<SQLJSONIncrement>('SQL_JSON_INCREMENT');
+
+export type SQLCast = SQLToken<
+  'SQL_CAST',
+  { value: TokenizedSQL | AnySQLToken; type: AnyColumnTypeToken }
+>;
+export const SQLCast = sqlToken<SQLCast>('SQL_CAST');
+
+export type SQLLike = SQLToken<
+  'SQL_LIKE',
+  { value: TokenizedSQL | AnySQLToken; patterns: readonly string[] }
+>;
+export const SQLLike = sqlToken<SQLLike>('SQL_LIKE');
+
+export type SQLJSONCoalesce = SQLToken<
+  'SQL_JSON_COALESCE',
+  { value: SQLJSONValue; fallback: unknown }
+>;
+export const SQLJSONCoalesce = sqlToken<SQLJSONCoalesce>('SQL_JSON_COALESCE');
 
 export type SQLImmutableTimestampFunctions =
   SQLToken<'SQL_IMMUTABLE_TIMESTAMP_FUNCTIONS'>;

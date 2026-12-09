@@ -1,6 +1,12 @@
 import {
   InvalidOperationError,
+  isTokenizedSQL,
   mapDefaultSQLColumnProcessors,
+  processSQL,
+  processSQLToken,
+  SQLProcessor,
+  type SQLCast,
+  type SQLLike,
   type DefaultSQLColumnProcessors,
   type DefaultSQLColumnToken,
   type SQLProcessorContext,
@@ -30,6 +36,9 @@ const mapColumnType = (
       break;
     case 'SQL_COLUMN_INTEGER':
       columnSQL = 'INTEGER';
+      break;
+    case 'SQL_COLUMN_NUMERIC':
+      columnSQL = 'NUMERIC';
       break;
     case 'SQL_COLUMN_JSON':
       columnSQL = 'JSONB';
@@ -68,3 +77,30 @@ const mapColumnType = (
 
 export const postgreSQLColumnProcessors: DefaultSQLColumnProcessors =
   mapDefaultSQLColumnProcessors(mapColumnType);
+
+export const PostgreSQLCastProcessor: SQLProcessor<SQLCast> = SQLProcessor({
+  canHandle: 'SQL_CAST',
+  handle: ({ value, type }, context) => {
+    context.builder.addSQL('(');
+    if (isTokenizedSQL(value)) processSQL(value, context);
+    else processSQLToken(value, context);
+    context.builder.addSQL(')::');
+    processSQLToken(type, context);
+  },
+});
+
+export const PostgreSQLLikeProcessor: SQLProcessor<SQLLike> = SQLProcessor({
+  canHandle: 'SQL_LIKE',
+  handle: ({ value, patterns }, context) => {
+    if (isTokenizedSQL(value)) processSQL(value, context);
+    else processSQLToken(value, context);
+    if (patterns.length === 1) {
+      context.builder.addSQL(' LIKE ');
+      context.builder.addParam(patterns[0]);
+      return;
+    }
+    context.builder.addSQL(' LIKE ANY (');
+    context.builder.addParam(patterns);
+    context.builder.addSQL('::text[])');
+  },
+});

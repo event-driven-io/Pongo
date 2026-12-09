@@ -108,6 +108,10 @@ export const mapDefaultSQLColumnProcessors = (
     canHandle: 'SQL_COLUMN_INTEGER',
     handle: (token, context) => mapColumnType(token, context),
   }),
+  Numeric: SQLProcessor({
+    canHandle: 'SQL_COLUMN_NUMERIC',
+    handle: (token, context) => mapColumnType(token, context),
+  }),
   JSON: SQLProcessor({
     canHandle: 'SQL_COLUMN_JSON',
     handle: (token, context) => mapColumnType(token, context),

@@ -1,4 +1,4 @@
-import type { PongoUpdate } from '../core';
+import type { PongoFilter, PongoUpdate } from '../core';
 
 export type UpdateDocument = { _id: string } & Record<string, unknown>;
 
@@ -22,6 +22,8 @@ export const updateDocument = (): UpdateDocument => ({
   tags: ['x'],
   nested: { count: 2, tags: ['y'], text: 'n' },
   'odd-key': 5,
+  entries: [{ n: 1 }, { n: 2 }],
+  keyed: { '0': 1 },
 });
 
 const { _id, ...original } = updateDocument();
@@ -178,6 +180,65 @@ export const updateCases: UpdateCase[] = [
   },
 ];
 
+export const positionalUpdateCases: UpdateCase[] = [
+  {
+    name: 'sets an array element by position',
+    update: { $set: { 'tags.0': 'q' } },
+    expected: changed((d) => {
+      d.tags = ['q'];
+    }),
+  },
+  {
+    name: 'sets a field inside an array element',
+    update: { $set: { 'entries.1.n': 5 } },
+    expected: changed((d) => {
+      d.entries = [{ n: 1 }, { n: 5 }];
+    }),
+  },
+  {
+    name: 'increments a number inside an array element',
+    update: { $inc: { 'entries.0.n': 1 } },
+    expected: changed((d) => {
+      d.entries = [{ n: 2 }, { n: 2 }];
+    }),
+  },
+  {
+    name: 'pushes onto a missing array inside an array element',
+    update: { $push: { 'entries.0.list': 1 } },
+    expected: changed((d) => {
+      d.entries = [{ n: 1, list: [1] }, { n: 2 }];
+    }),
+  },
+  {
+    name: 'sets a numeric key on an object',
+    update: { $set: { 'keyed.0': 2, 'keyed.1': 3 } },
+    expected: changed((d) => {
+      d.keyed = { '0': 2, '1': 3 };
+    }),
+  },
+  {
+    name: 'unsets an array element by setting it to null',
+    update: { $unset: { 'tags.0': '' } },
+    expected: changed((d) => {
+      d.tags = [null];
+    }),
+  },
+  {
+    name: 'creates an element past the end of an array when setting a field in it',
+    update: { $set: { 'entries.3.n': 7 } },
+    expected: changed((d) => {
+      d.entries = [{ n: 1 }, { n: 2 }, null, { n: 7 }];
+    }),
+  },
+  {
+    name: 'pads an array with nulls when setting past its end',
+    update: { $set: { 'tags.2': 'q' } },
+    expected: changed((d) => {
+      d.tags = ['x', null, 'q'];
+    }),
+  },
+];
+
 export const conflictingUpdateCases: RejectedUpdateCase[] = [
   {
     name: 'setting and incrementing the same field',
@@ -211,4 +272,66 @@ export const knownDifferenceUpdateCases: RejectedUpdateCase[] = [
     name: 'incrementing a field inside a string',
     update: { $inc: { 'text.inner': 1 } },
   },
+];
+
+export const bigintDocument = (): UpdateDocument => ({
+  _id: '1',
+  big: 10n,
+  count: 1,
+  text: 'hello',
+});
+
+export const bigintUpdateCases: UpdateCase[] = [
+  {
+    name: 'adds a bigint to a stored bigint',
+    update: { $inc: { big: 5n } },
+    expected: { big: '15', count: 1, text: 'hello' },
+  },
+  {
+    name: 'adds a bigint to a whole number',
+    update: { $inc: { count: 5n } },
+    expected: { big: '10', count: '6', text: 'hello' },
+  },
+  {
+    name: 'starts a missing field at the bigint',
+    update: { $inc: { missing: 5n, 'created.deeper': 5n } },
+    expected: {
+      big: '10',
+      count: 1,
+      text: 'hello',
+      missing: '5',
+      created: { deeper: '5' },
+    },
+  },
+  {
+    name: 'keeps text that is not a whole number',
+    update: { $inc: { text: 5n } },
+    expected: { big: '10', count: 1, text: 'hello' },
+  },
+];
+
+export const incrementedNumberDocument = (): UpdateDocument => ({
+  _id: '1',
+  count: 1.5,
+});
+
+export type IncrementedNumberFilterCase = {
+  name: string;
+  filter: PongoFilter<UpdateDocument>;
+  found: boolean;
+};
+
+export const incrementedNumberFilterCases: IncrementedNumberFilterCase[] = [
+  { name: 'equality', filter: { count: 3 }, found: true },
+  { name: 'membership', filter: { count: { $in: [3, 7] } }, found: true },
+  {
+    name: 'membership with many values',
+    filter: {
+      count: { $in: [3, ...Array.from({ length: 10 }, (_, i) => i + 100)] },
+    },
+    found: true,
+  },
+  { name: 'exclusion', filter: { count: { $nin: [3, 7] } }, found: false },
+  { name: 'not equal', filter: { count: { $ne: 3 } }, found: false },
+  { name: 'range', filter: { count: { $gte: 3, $lt: 4 } }, found: true },
 ];

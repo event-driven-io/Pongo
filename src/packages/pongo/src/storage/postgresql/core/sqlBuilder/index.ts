@@ -2,6 +2,7 @@ import {
   createTableSQL,
   isSQL,
   jsonDocumentIndexOf,
+  jsonPathIndexOf,
   JSONParam,
   SQL,
   type JSONSerializer,
@@ -41,8 +42,13 @@ export const postgresSQLBuilder = (
   serializer: JSONSerializer,
 ): PongoCollectionSQLBuilder => {
   const tableReference = collection.fullName;
+  const hasCustomIndex = Object.values(collection.indexes).some(
+    (index) => index.sql !== undefined,
+  );
   const constructFilterQuery = filterQueryBuilder({
     wholeDocument: jsonDocumentIndexOf(collection, 'data') !== undefined,
+    indexedPath: (path) =>
+      hasCustomIndex || jsonPathIndexOf(collection, 'data', path) !== undefined,
   });
 
   return {

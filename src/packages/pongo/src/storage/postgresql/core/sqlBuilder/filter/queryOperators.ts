@@ -79,9 +79,18 @@ const documentField = (path: string): DocumentField => {
   };
 };
 
-export type DeclaredIndexes = Readonly<{ wholeDocument: boolean }>;
+export type DeclaredIndexes = Readonly<{
+  wholeDocument: boolean;
+  indexedPath: (path: string) => boolean;
+}>;
 
-export const noDeclaredIndexes: DeclaredIndexes = { wholeDocument: false };
+export const noDeclaredIndexes: DeclaredIndexes = {
+  wholeDocument: false,
+  indexedPath: () => false,
+};
+
+const mayUseIndex = (field: DocumentField, indexes: DeclaredIndexes) =>
+  indexes.wholeDocument || indexes.indexedPath(field.path);
 
 const isMetadataPath = (path: string): path is '_id' | '_version' =>
   path === '_id' || path === '_version';
@@ -117,7 +126,7 @@ export const handleOperators = (
   if (!sharesOneRange) return SQL.merge(queries(operators), ' AND ');
   return SQL.merge(
     [
-      rangeQuery(documentField(path), bounds, serializer),
+      rangeQuery(documentField(path), bounds, serializer, indexes),
       ...queries(operators.filter(([operator]) => !isRangeOperator(operator))),
     ],
     ' AND ',
@@ -139,13 +148,13 @@ const handleDocumentOperator = (
     case '$gte':
     case '$lt':
     case '$lte':
-      return rangeQuery(field, [{ operator, value }], serializer);
+      return rangeQuery(field, [{ operator, value }], serializer, indexes);
     case '$ne':
       return notEqualQuery(field, value, serializer);
     case '$in':
       return inQuery(field, value as unknown[], serializer, indexes);
     case '$nin':
-      return SQL`(${exactMembership(field, value as unknown[], serializer)}) IS NOT TRUE`;
+      return notInQuery(field, value as unknown[], serializer);
     case '$elemMatch':
       return elementMatchQuery(field, value, serializer);
     case '$all':
@@ -222,6 +231,8 @@ const notEqualQuery = (
 ): SQL => {
   if (field.hasNegativeIndex)
     return SQL`(${equalityMatches(field, value, serializer)}) IS NOT TRUE`;
+  if (isScalarValue(value) && !field.isNested)
+    return SQL`(${scannedMembership(field, [value], serializer)}) IS NOT TRUE`;
   if (isScalarValue(value) && !field.hasArrayIndex) {
     const differs = SQL`(${SQL.json.contains(field.json, JSONParam.value(value, serializer))}) IS NOT TRUE`;
     return field.traversesArrays
@@ -239,6 +250,7 @@ const rangeQuery = (
   field: DocumentField,
   bounds: RangeBound[],
   serializer: JSONSerializer,
+  indexes: DeclaredIndexes = noDeclaredIndexes,
 ): SQL => {
   const exact = SQL.merge(
     bounds.map(({ operator, value }) =>
@@ -257,7 +269,13 @@ const rangeQuery = (
     case 'number':
       return scalarOrExact(
         numberRange(field, bounds, serializer),
-        nonScalarJson(field),
+        mayUseIndex(field, indexes)
+          ? nonScalarJson(field)
+          : orMissing(
+              field,
+              field.json,
+              SQL`${SQL.json.isType(field.json, 'value_type:json:array')}`,
+            ),
         exact,
       );
     default:
@@ -322,6 +340,8 @@ const inQuery = (
       values.map((value) => equalityQuery(field, value, serializer)),
       ' OR ',
     )})`;
+  if (!field.isNested && !mayUseIndex(field, indexes))
+    return scannedMembership(field, values, serializer);
   const membership = scalarMembership(field, values, serializer);
   if (!indexes.wholeDocument || field.hasArrayIndex) return membership;
   const anyValue = values
@@ -347,6 +367,81 @@ const scalarMembership = (
     nonScalarJson(field),
     exact,
   );
+};
+
+const notInQuery = (
+  field: DocumentField,
+  values: unknown[],
+  serializer: JSONSerializer,
+): SQL =>
+  values.length > 0 &&
+  values.length <= maxExpandedMembershipValues &&
+  values.every(isScalarValue) &&
+  !field.isNested
+    ? SQL`(${scannedMembership(field, values, serializer)}) IS NOT TRUE`
+    : SQL`(${exactMembership(field, values, serializer)}) IS NOT TRUE`;
+
+const looksLikeAnotherJSONType = (text: string): boolean =>
+  /^-?\d+(\.\d+)?$/.test(text) ||
+  text === 'true' ||
+  text === 'false' ||
+  text.startsWith('[') ||
+  text.startsWith('{');
+
+const decimalText = (number: number): string => {
+  const [, sign, whole = '0', fraction = '', exponent = '0'] =
+    /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(JSON.stringify(number))!;
+  const digits = whole + fraction;
+  const point = whole.length + Number(exponent);
+  const text =
+    point <= 0
+      ? `0.${'0'.repeat(-point)}${digits}`
+      : point >= digits.length
+        ? digits + '0'.repeat(point - digits.length)
+        : `${digits.slice(0, point)}.${digits.slice(point)}`;
+  const trimmed = text.replace(/^0+(?=\d)/, '');
+  return sign && /[1-9]/.test(trimmed) ? `-${trimmed}` : trimmed;
+};
+
+const scannedMembership = (
+  field: DocumentField,
+  values: (string | number | boolean)[],
+  serializer: JSONSerializer,
+): SQL => {
+  const normalized = normalizedValues(values, serializer) as (
+    string | number | boolean
+  )[];
+  const isPlainString = (value: string | number | boolean): value is string =>
+    typeof value === 'string' && !looksLikeAnotherJSONType(value);
+  const plainStrings = normalized.filter(isPlainString);
+  const checkedTexts = normalized
+    .filter((value) => !isPlainString(value))
+    .map((value) =>
+      typeof value === 'number' ? decimalText(value) : String(value),
+    );
+  const patterns = normalized.some((value) => typeof value === 'number')
+    ? ['[%', '%.%0']
+    : ['[%'];
+  const candidates = SQL.merge(
+    [
+      ...(checkedTexts.length
+        ? [SQL`${SQL.in(field.textField, checkedTexts)}`]
+        : []),
+      SQL`${SQL.like(field.textField, patterns)}`,
+    ],
+    ' OR ',
+  );
+  const exact = SQL.merge(
+    normalized.map(
+      (value) =>
+        SQL`${SQL.json.contains(field.json, JSONParam.value(value, serializer))}`,
+    ),
+    ' OR ',
+  );
+  const checked = SQL`((${candidates}) AND (${exact})) IS TRUE`;
+  return plainStrings.length
+    ? SQL`(${SQL.in(field.textField, plainStrings)} OR ${checked})`
+    : checked;
 };
 
 const largeInQuery = (
@@ -641,7 +736,7 @@ const handleMetadataOperator = (
     case '$in':
       return SQL`${SQL.in(fieldName, value as unknown[])}`;
     case '$nin':
-      return SQL`${SQL.plain(fieldName)} != ALL (${value})`;
+      return SQL`NOT ${SQL.in(fieldName, value as unknown[])}`;
     default:
       throw new NotImplementedError(`Unsupported operator: ${operator}`);
   }

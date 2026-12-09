@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'vitest';
 import { PongoError } from '../errors';
 import {
+  arrayParentsChangedByPosition,
   assertUpdatePathsDoNotConflict,
   DOCUMENT_DOES_NOT_EXIST,
   DOCUMENT_EXISTS,
@@ -78,6 +79,35 @@ describe('update path conflicts', () => {
         error instanceof PongoError &&
         error.message ===
           "Updating the path 'a.b' would create a conflict at 'a'",
+    );
+  });
+});
+
+describe('array parents changed by position', () => {
+  it('pads each parent to the highest position set inside it', () => {
+    assert.deepStrictEqual(
+      arrayParentsChangedByPosition<Record<string, unknown>>({
+        $set: { 'tags.2': 'q', 'entries.1.n': 1, name: 'a' },
+        $inc: { 'tags.4': 1 },
+        $push: { 'entries.0.list': 1 },
+      }),
+      [
+        { parent: 'tags', padTo: 4, unset: [] },
+        { parent: 'entries', padTo: 1, unset: [] },
+      ],
+    );
+  });
+
+  it('collects positions to unset by parent', () => {
+    assert.deepStrictEqual(
+      arrayParentsChangedByPosition<Record<string, unknown>>({
+        $unset: { 'tags.0': '', 'tags.1': '', name: '', 'a.b.3': '' },
+        $set: { 'tags.5': 'q' },
+      }),
+      [
+        { parent: 'tags', padTo: 5, unset: ['0', '1'] },
+        { parent: 'a.b', padTo: 0, unset: ['3'] },
+      ],
     );
   });
 });

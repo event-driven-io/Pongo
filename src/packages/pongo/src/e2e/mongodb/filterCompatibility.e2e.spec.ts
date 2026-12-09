@@ -79,7 +79,7 @@ describe('filter results match MongoDB', () => {
           close: () => client.close(),
         };
       },
-      { reference },
+      { positionalPaths: true, reference },
     );
   });
 });

@@ -596,6 +596,45 @@ export type PongoUpdate<T> = {
   $push?: $push<T>;
 };
 
+export type ArrayParentChange = {
+  parent: string;
+  padTo: number;
+  unset: string[];
+};
+
+const isPosition = (segment: string): boolean => /^[0-9]+$/.test(segment);
+
+export const arrayParentsChangedByPosition = <T>(
+  update: PongoUpdate<T>,
+): ArrayParentChange[] => {
+  const parents = new Map<string, ArrayParentChange>();
+  const parentOf = (parent: string) => {
+    const change = parents.get(parent) ?? { parent, padTo: 0, unset: [] };
+    parents.set(parent, change);
+    return change;
+  };
+
+  for (const path of [update.$set, update.$inc, update.$push].flatMap(
+    (fields) => Object.keys(fields ?? {}),
+  )) {
+    const segments = path.split('.');
+    segments.forEach((segment, index) => {
+      if (index === 0 || !isPosition(segment)) return;
+      const change = parentOf(segments.slice(0, index).join('.'));
+      change.padTo = Math.max(change.padTo, Number(segment));
+    });
+  }
+
+  for (const path of Object.keys(update.$unset ?? {})) {
+    const segments = path.split('.');
+    const last = segments.at(-1)!;
+    if (segments.length > 1 && isPosition(last))
+      parentOf(segments.slice(0, -1).join('.')).unset.push(last);
+  }
+
+  return [...parents.values()];
+};
+
 export const assertUpdatePathsDoNotConflict = <T>(
   update: PongoUpdate<T>,
 ): void => {
