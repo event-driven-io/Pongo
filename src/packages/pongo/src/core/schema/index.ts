@@ -240,12 +240,16 @@ export type PongoClientWithSchema<
 
 export type PongoCollation = Readonly<{ locale: 'simple' | (string & {}) }>;
 
-export type PongoIndexOptions =
-  | Readonly<{
-      type?: 'string' | undefined;
-      collation?: PongoCollation | undefined;
-    }>
-  | Readonly<{ type: 'number' }>;
+export type PongoIndexOptions = Readonly<{
+  dropIfExists?: boolean | undefined;
+}> &
+  (
+    | Readonly<{
+        type?: 'string' | undefined;
+        collation?: PongoCollation | undefined;
+      }>
+    | Readonly<{ type: 'number' }>
+  );
 
 const collationFor = ({ locale }: PongoCollation) =>
   locale === 'simple' ? SQL.collation.Binary : SQL.collation.Locale(locale);
@@ -263,6 +267,7 @@ const pongoIndex = <
     kind: 'pongo_index',
     indexTargetNames: typeof path === 'string' ? [path] : path,
     unique,
+    dropIfExists: options.dropIfExists,
     target: jsonPathIndexTarget(
       'data',
       path,

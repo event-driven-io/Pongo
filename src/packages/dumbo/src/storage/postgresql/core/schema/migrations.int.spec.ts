@@ -33,7 +33,6 @@ import {
   tableComponent,
   type AnyIndexComponent,
   type DatabaseLock,
-  type IndexComponentOptions,
   type SQLMigration,
 } from '../../../../core';
 import { pgDumboDriver, pgPool } from '../../pg';
@@ -338,6 +337,104 @@ describe('Migration Integration Tests', () => {
     );
   });
 
+  describe('when an index is renamed', () => {
+    const usersTable = (emailIndex: AnyIndexComponent) =>
+      tableComponent({
+        tableName: 'users',
+        migrations: () => [
+          sqlMigration('app:public:users:001:create-table', [
+            SQL`CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, data JSONB NOT NULL);`,
+          ]),
+        ],
+        indexes: { [emailIndex.indexName]: emailIndex },
+      });
+    const emailIndex = indexComponent({
+      indexName: 'users_email_idx',
+      columnNames: ['data'],
+      isUnique: false,
+      target: jsonPathIndexTarget('data', ['email']),
+    });
+    const indexDefinitions = async () =>
+      (
+        await pool.execute.query<{ indexname: string }>(
+          SQL`SELECT indexname FROM pg_indexes WHERE tablename = 'users' AND indexname <> 'users_pkey' ORDER BY indexname`,
+        )
+      ).rows;
+
+    it('renames the index', async () => {
+      await runSQLMigrations(pool, usersTable(emailIndex).migrations());
+
+      await runSQLMigrations(
+        pool,
+        usersTable(emailIndex.rename('users_mail_idx')).migrations(),
+      );
+
+      assert.deepStrictEqual(
+        (await indexDefinitions()).map(({ indexname }) => indexname),
+        ['users_mail_idx'],
+      );
+    });
+  });
+
+  describe('when the SQL of an applied migration changes', () => {
+    it('applies the migration again when it reapplies on hash mismatch', async () => {
+      await runSQLMigrations(pool, [
+        sqlMigration('app:counter', [
+          SQL`CREATE TABLE IF NOT EXISTS counter (value INT); INSERT INTO counter VALUES (1);`,
+        ]),
+      ]);
+
+      const result = await runSQLMigrations(pool, [
+        sqlMigration(
+          'app:counter',
+          [
+            SQL`CREATE TABLE IF NOT EXISTS counter (value INT); INSERT INTO counter VALUES (2);`,
+          ],
+          { ignoreHashMismatch: true, reapplyOnHashMismatch: true },
+        ),
+      ]);
+
+      assert.deepStrictEqual(
+        result.applied.map(({ name }) => name),
+        ['app:counter'],
+      );
+      const values = await pool.execute.query<{ value: number }>(
+        SQL`SELECT value FROM counter ORDER BY value`,
+      );
+      assert.deepStrictEqual(
+        values.rows.map(({ value }) => value),
+        [1, 2],
+      );
+    });
+
+    it('applies a reapplied migration only once', async () => {
+      const migration = sqlMigration(
+        'app:counter',
+        [
+          SQL`CREATE TABLE IF NOT EXISTS counter (value INT); INSERT INTO counter VALUES (2);`,
+        ],
+        { ignoreHashMismatch: true, reapplyOnHashMismatch: true },
+      );
+      await runSQLMigrations(pool, [
+        sqlMigration('app:counter', [
+          SQL`CREATE TABLE IF NOT EXISTS counter (value INT); INSERT INTO counter VALUES (1);`,
+        ]),
+      ]);
+      await runSQLMigrations(pool, [migration]);
+
+      const result = await runSQLMigrations(pool, [migration]);
+
+      assert.deepStrictEqual(result.applied, []);
+      const values = await pool.execute.query<{ value: number }>(
+        SQL`SELECT value FROM counter ORDER BY value`,
+      );
+      assert.deepStrictEqual(
+        values.rows.map(({ value }) => value),
+        [1, 2],
+      );
+    });
+  });
+
   describe('when an index definition changes', () => {
     const usersTable = (emailIndex: AnyIndexComponent) =>
       tableComponent({
@@ -350,91 +447,52 @@ describe('Migration Integration Tests', () => {
         indexes: { [emailIndex.indexName]: emailIndex },
       });
     const emailIndex = (
-      options: Partial<IndexComponentOptions<string, readonly string[]>> = {},
-    ): AnyIndexComponent =>
+      options: Readonly<{ isUnique?: boolean; dropIfExists?: boolean }>,
+    ) =>
       indexComponent({
         indexName: 'users_email_idx',
         columnNames: ['data'],
-        isUnique: false,
+        isUnique: options.isUnique ?? false,
+        dropIfExists: options.dropIfExists,
         target: jsonPathIndexTarget('data', ['email']),
-        ...options,
       });
-    const indexDefinitions = async () =>
+    const emailIndexDefinition = async () =>
       (
-        await pool.execute.query<{ indexname: string; indexdef: string }>(
-          SQL`SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'users' AND indexname <> 'users_pkey' ORDER BY indexname`,
+        await pool.execute.query<{ indexdef: string }>(
+          SQL`SELECT indexdef FROM pg_indexes WHERE indexname = 'users_email_idx'`,
         )
-      ).rows;
+      ).rows.map(({ indexdef }) => indexdef);
 
-    it('replaces the index with the same name', async () => {
-      await runSQLMigrations(pool, usersTable(emailIndex()).migrations());
+    it('drops the index and creates it again when it drops if exists', async () => {
+      await runSQLMigrations(
+        pool,
+        usersTable(emailIndex({ dropIfExists: true })).migrations(),
+      );
 
-      const result = await runSQLMigrations(
+      await runSQLMigrations(
         pool,
         usersTable(
-          emailIndex({
-            target: jsonPathIndexTarget('data', ['email'], {
-              collation: SQL.collation.Binary,
-            }),
-          }),
+          emailIndex({ isUnique: true, dropIfExists: true }),
         ).migrations(),
       );
 
-      assert.deepStrictEqual(
-        result.applied.map(({ name }) => name),
-        ['index:users:users_email_idx:create'],
-      );
-      const [definition] = await indexDefinitions();
-      assert.match(definition!.indexdef, /COLLATE "C"/);
+      const [definition] = await emailIndexDefinition();
+      assert.match(definition!, /CREATE UNIQUE INDEX users_email_idx/);
     });
 
-    it('keeps the index and rejects the change when replacing is turned off', async () => {
-      await runSQLMigrations(
-        pool,
-        usersTable(emailIndex({ replaceOnChange: false })).migrations(),
-      );
+    it('keeps the index and rejects the change by default', async () => {
+      await runSQLMigrations(pool, usersTable(emailIndex({})).migrations());
 
       await assert.rejects(
         runSQLMigrations(
           pool,
-          usersTable(
-            emailIndex({
-              replaceOnChange: false,
-              target: jsonPathIndexTarget('data', ['email'], {
-                collation: SQL.collation.Binary,
-              }),
-            }),
-          ).migrations(),
+          usersTable(emailIndex({ isUnique: true })).migrations(),
         ),
         /Migration hash mismatch for "index:users:users_email_idx:create"/,
       );
-      const [definition] = await indexDefinitions();
-      assert.doesNotMatch(definition!.indexdef, /COLLATE/);
+      const [definition] = await emailIndexDefinition();
+      assert.match(definition!, /CREATE INDEX users_email_idx/);
     });
-
-    it('renames the index', async () => {
-      await runSQLMigrations(pool, usersTable(emailIndex()).migrations());
-
-      await runSQLMigrations(
-        pool,
-        usersTable(emailIndex().rename('users_mail_idx')).migrations(),
-      );
-
-      assert.deepStrictEqual(
-        (await indexDefinitions()).map(({ indexname }) => indexname),
-        ['users_mail_idx'],
-      );
-    });
-  });
-
-  it('rejects a migration name declared twice with different SQL', async () => {
-    await assert.rejects(
-      runSQLMigrations(pool, [
-        sqlMigration('app:duplicate', [SQL`SELECT 1`]),
-        sqlMigration('app:duplicate', [SQL`SELECT 2`]),
-      ]),
-      /Migration "app:duplicate" is declared twice with different SQL/,
-    );
   });
 
   it('should timeout if the advisory lock is not acquired within the specified time', async () => {

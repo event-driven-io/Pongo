@@ -3,10 +3,15 @@ import type { SQL } from '../sql';
 
 export type MigrationStyle = 'None' | 'EnsureMigrated' | 'CreateOrUpdate';
 
-export type SQLMigrationOptions = {
-  ignoreHashMismatch?: boolean | undefined;
-  revertOnHashMismatch?: SQL[] | undefined;
-};
+export type SQLMigrationOptions =
+  | {
+      ignoreHashMismatch?: false | undefined;
+      reapplyOnHashMismatch?: undefined;
+    }
+  | {
+      ignoreHashMismatch: true;
+      reapplyOnHashMismatch?: boolean | undefined;
+    };
 
 export type SQLMigration = {
   name: string;
