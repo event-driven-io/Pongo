@@ -20,10 +20,12 @@ import {
   extensionComponent,
   ensureSQLMigrations,
   indexComponent,
+  jsonPathIndexTarget,
   migrationTableComponentFor,
   runSQLMigrations,
   sqlMigration,
   tableComponent,
+  type AnyIndexComponent,
   type SQLMigration,
 } from '../../../../core/schema';
 import {
@@ -68,6 +70,69 @@ describe('Migration Integration Tests', () => {
         } catch (error) {
           console.log('Error deleting file:', error);
         }
+      });
+
+      it('creates timestamp JSON path indexes without PostgreSQL helper functions', async () => {
+        const events = tableComponent({
+          tableName: 'events',
+          migrations: () => [
+            sqlMigration('app:events:001:create-table', [
+              SQL`CREATE TABLE events (id TEXT PRIMARY KEY, data TEXT NOT NULL)`,
+            ]),
+          ],
+          indexes: {
+            events_created_idx: indexComponent({
+              indexName: 'events_created_idx',
+              columnNames: ['data'],
+              isUnique: false,
+              target: jsonPathIndexTarget('data', ['created'], {
+                type: SQL.column.type.Timestamptz,
+              }),
+            }),
+          },
+        });
+
+        const result = await runSQLMigrations(pool, events.migrations());
+
+        assert.deepStrictEqual(
+          result.applied.map(({ name }) => name),
+          [
+            'app:events:001:create-table',
+            'index:events:events_created_idx:create',
+          ],
+        );
+      });
+
+      it('renames an index by recreating it under the new name', async () => {
+        const users = (emailIndex: AnyIndexComponent) =>
+          tableComponent({
+            tableName: 'users',
+            migrations: () => [
+              sqlMigration('app:users:001:create-table', [
+                SQL`CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT NOT NULL)`,
+              ]),
+            ],
+            indexes: { [emailIndex.indexName]: emailIndex },
+          });
+        const emailIndex = indexComponent({
+          indexName: 'users_email_idx',
+          columnNames: ['email'],
+          isUnique: false,
+        });
+        await runSQLMigrations(pool, users(emailIndex).migrations());
+
+        await runSQLMigrations(
+          pool,
+          users(emailIndex.rename('users_mail_idx')).migrations(),
+        );
+
+        const indexes = await pool.execute.query<{ name: string }>(
+          SQL`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'users' AND name NOT LIKE 'sqlite_%' ORDER BY name`,
+        );
+        assert.deepStrictEqual(
+          indexes.rows.map(({ name }) => name),
+          ['users_mail_idx'],
+        );
       });
 
       it('accepts PostgreSQL lock timeout settings without changing SQLite migrations', async () => {

@@ -188,6 +188,7 @@ describe('bound JSON params', () => {
     assert.deepStrictEqual(params, [
       JSONSerializer.serialize(patch),
       JSONSerializer.serialize(specialDocument.title),
+      specialDocument.title,
       `$."title" ? (@.type() == "string" && @ == ${JSONSerializer.serialize(specialDocument.title)})`,
     ]);
   });
@@ -235,10 +236,11 @@ describe('bound JSON params', () => {
     });
     const { query, params } = formatSQL(result, pgFormatter);
 
-    assert.ok(query.includes('data @? $2::jsonpath'), `got: ${query}`);
+    assert.ok(query.includes('data @? $3::jsonpath'), `got: ${query}`);
     assert.ok(!query.includes(specialDocument.title), `got: ${query}`);
     assert.deepStrictEqual(params, [
       JSONSerializer.serialize(specialDocument.title),
+      specialDocument.title,
       `$."title" ? (@.type() == "string" && @ == ${JSONSerializer.serialize(specialDocument.title)})`,
     ]);
   });
@@ -249,9 +251,10 @@ describe('bound JSON params', () => {
     });
     const { query, params } = formatSQL(result, pgFormatter);
 
-    assert.ok(query.includes('data @? $2::jsonpath'), `got: ${query}`);
+    assert.ok(query.includes('data @? $3::jsonpath'), `got: ${query}`);
     assert.deepStrictEqual(params, [
       JSONSerializer.serialize(specialDocument.nested.quote),
+      specialDocument.nested.quote,
       `$."nested"."quote" ? (@.type() == "string" && @ == ${JSONSerializer.serialize(specialDocument.nested.quote)})`,
     ]);
   });
@@ -262,10 +265,11 @@ describe('bound JSON params', () => {
     });
     const { query, params } = formatSQL(result, pgFormatter);
 
-    assert.ok(query.includes('data @? $2::jsonpath'), `got: ${query}`);
+    assert.ok(query.includes('data @? $3::jsonpath'), `got: ${query}`);
     assert.ok(!query.includes("director's"), `got: ${query}`);
     assert.deepStrictEqual(params, [
       JSONSerializer.serialize(specialDocument.title),
+      specialDocument.title,
       `$."director's"."title" ? (@.type() == "string" && @ == ${JSONSerializer.serialize(specialDocument.title)})`,
     ]);
   });
@@ -333,17 +337,38 @@ describe('postgres collection schema migrations', () => {
     assert.ok(
       queries[1]?.includes('CREATE INDEX IF NOT EXISTS users_email_idx'),
     );
-    assert.ok(queries[1]?.includes(`data #>> '{email}'`));
+    assert.ok(queries[1]?.includes(`data #>> '{email}' COLLATE "C"`));
     assert.ok(
       queries[2]?.includes(
         'CREATE UNIQUE INDEX IF NOT EXISTS users_external_id_uq',
       ),
     );
-    assert.ok(queries[2]?.includes(`data #>> '{external,id}'`));
+    assert.ok(queries[2]?.includes(`data #>> '{external,id}' COLLATE "C"`));
     assert.ok(
       queries[3]?.includes('CREATE INDEX IF NOT EXISTS users_document_idx'),
     );
     assert.ok(queries[3]?.includes('USING GIN (data)'));
+  });
+
+  it('creates a JSON index with the collation of the given locale', () => {
+    const indexes = {
+      name: pongoSchema.index('users_name_idx', 'name', {
+        collation: { locale: 'de' },
+      }),
+      email: pongoSchema.index('users_email_idx', 'email', {
+        collation: { locale: 'simple' },
+      }),
+    };
+    const migrations = migrationsFor(
+      databaseWithCollection(DefaultDatabaseSchemaName, 'users', indexes)
+        .database,
+    );
+    const queries = migrations.flatMap((migration) =>
+      migration.sqls.map((sql) => formatSQL(sql, pgFormatter).query),
+    );
+
+    assert.ok(queries[1]?.includes(`data #>> '{name}' COLLATE "de-x-icu"`));
+    assert.ok(queries[2]?.includes(`data #>> '{email}' COLLATE "C"`));
   });
 
   const runtimeSQLCases: {
@@ -865,8 +890,12 @@ describe('rendering builder SQL with SQL.format and SQL.describe', () => {
 
     assert.deepStrictEqual(SQL.format(query, pgFormatter), {
       query:
-        "SELECT data, _id, _version FROM users WHERE  ((data -> 'name' = $1::jsonb OR data -> 'name' > 'true'::jsonb) AND data @? $2::jsonpath) ;",
-      params: ['"Oskar"', '$."name" ? (@.type() == "string" && @ == "Oskar")'],
+        "SELECT data, _id, _version FROM users WHERE  ((data -> 'name' = $1::jsonb OR data -> 'name' > 'true'::jsonb) AND (data #>> '{name}' COLLATE \"C\" = $2 OR data #>> '{name}' COLLATE \"C\" LIKE '[%') AND data @? $3::jsonpath) ;",
+      params: [
+        '"Oskar"',
+        'Oskar',
+        '$."name" ? (@.type() == "string" && @ == "Oskar")',
+      ],
     });
   });
 

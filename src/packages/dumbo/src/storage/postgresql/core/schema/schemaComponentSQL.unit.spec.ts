@@ -148,6 +148,101 @@ describe('using Dumbo components in PostgreSQL schemas', () => {
     );
   });
 
+  it('renders binary and locale collations', () => {
+    assert.strictEqual(
+      format(SQL`name ${SQL.collation.Binary}`),
+      'name COLLATE "C"',
+    );
+    assert.strictEqual(
+      format(SQL`name ${SQL.collation.Locale('fr')}`),
+      'name COLLATE "fr-x-icu"',
+    );
+  });
+
+  it('creates a JSON path index with a collation', () => {
+    const index = indexComponent({
+      indexName: 'users_email_idx',
+      columnNames: ['data'],
+      isUnique: false,
+      target: jsonPathIndexTarget('data', ['email'], {
+        collation: SQL.collation.Binary,
+      }),
+    });
+
+    assert.strictEqual(
+      format(createIndexSQL(index, identifier)),
+      'CREATE INDEX IF NOT EXISTS users_email_idx ON audit.users ((data #>> \'{email}\' COLLATE "C"))',
+    );
+  });
+
+  it('creates a JSON path index cast to a column type', () => {
+    const index = indexComponent({
+      indexName: 'users_age_idx',
+      columnNames: ['data'],
+      isUnique: false,
+      target: jsonPathIndexTarget('data', ['age'], {
+        type: SQL.column.type.Double,
+      }),
+    });
+
+    assert.strictEqual(
+      format(
+        createIndexSQL(index, { ...identifier, indexName: 'users_age_idx' }),
+      ),
+      "CREATE INDEX IF NOT EXISTS users_age_idx ON audit.users (((data #>> '{age}')::DOUBLE PRECISION))",
+    );
+  });
+
+  it('creates a JSON path index on timestamps with an immutable conversion', () => {
+    const index = indexComponent({
+      indexName: 'users_created_idx',
+      columnNames: ['data'],
+      isUnique: false,
+      target: jsonPathIndexTarget('data', ['created'], {
+        type: SQL.column.type.Timestamptz,
+      }),
+    });
+
+    assert.strictEqual(
+      format(
+        createIndexSQL(index, {
+          ...identifier,
+          indexName: 'users_created_idx',
+        }),
+      ),
+      "CREATE INDEX IF NOT EXISTS users_created_idx ON audit.users ((dmb_immutable_timestamptz(data #>> '{created}')))",
+    );
+  });
+
+  it('creates a JSON path index on JSON values', () => {
+    const index = indexComponent({
+      indexName: 'users_age_idx',
+      columnNames: ['data'],
+      isUnique: false,
+      target: jsonPathIndexTarget('data', ['age'], {
+        type: SQL.column.type.JSONB(),
+      }),
+    });
+
+    assert.strictEqual(
+      format(
+        createIndexSQL(index, { ...identifier, indexName: 'users_age_idx' }),
+      ),
+      "CREATE INDEX IF NOT EXISTS users_age_idx ON audit.users ((data #> '{age}'))",
+    );
+  });
+
+  it('rejects a collation on a JSON path index that is not text', () => {
+    assert.throws(
+      () =>
+        jsonPathIndexTarget('data', ['age'], {
+          type: SQL.column.type.Double,
+          collation: SQL.collation.Binary,
+        }),
+      /Collation applies only to text/,
+    );
+  });
+
   it('creates a GIN index for a JSON document', () => {
     const index = indexComponent({
       indexName: 'users_document_idx',

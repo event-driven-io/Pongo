@@ -19,7 +19,7 @@ import {
   type PongoDriverOptions,
   withPongoTransactionOptions,
 } from '../../../core';
-import { postgresMigrations, postgresSQLBuilder } from '../core';
+import { postgresSQLBuilder } from '../core';
 
 type PgConnectionOptions = DistributiveOmit<
   PgPoolOptions,
@@ -101,7 +101,6 @@ const pgPongoDriver: PongoDriver<
       pool: options.pool ?? createPgPool(options),
       sqlBuilderFor: (collection) =>
         postgresSQLBuilder(collection, options.serializer),
-      migrationsFor: postgresMigrations,
       databaseName,
       defaultSchemaName,
     });

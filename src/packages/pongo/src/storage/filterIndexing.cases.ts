@@ -21,7 +21,7 @@ export type FilterIndexDocument = {
 export type FilterIndexCase = {
   name: string;
   filter: PongoFilter<FilterIndexDocument>;
-  index: string | null;
+  index: string | string[] | null;
   ids?: string[];
 };
 
@@ -89,7 +89,11 @@ export const seedFilterIndexingCollection = async (
 };
 
 export type FilterIndexProfile =
-  'postgresGin' | 'postgresText' | 'postgresValue' | 'sqlite';
+  | 'postgresGin'
+  | 'postgresText'
+  | 'postgresValue'
+  | 'postgresIndexed'
+  | 'sqlite';
 
 const filterIndexingFeatures = {
   'scalar equality': { filter: { a: 4999 }, ids: ['4999'] },
@@ -161,6 +165,10 @@ const filterIndexingFeatures = {
     ids: ['4999', 'array'],
   },
   'less than': { filter: { a: { $lt: 1 } }, ids: ['0'] },
+  'bounded numeric range': {
+    filter: { a: { $gte: 2500, $lt: 2502 } },
+    ids: ['2500', '2501'],
+  },
   'less than or equal': { filter: { a: { $lte: 0 } }, ids: ['0'] },
   'null equality': { filter: { a: null }, ids: ['missing', 'null'] },
   'existing string range behavior': {
@@ -172,6 +180,33 @@ const filterIndexingFeatures = {
   'top-level string range': {
     filter: { title: { $gt: 'value-4998' } },
     ids: ['4999', 'array'],
+  },
+  'bounded string range': {
+    filter: { title: { $gte: 'value-2500', $lt: 'value-2502' } },
+    ids: ['2500', '2501'],
+  },
+  'string equality': { filter: { title: 'value-4999' }, ids: ['4999'] },
+  'nested string equality': {
+    filter: { 'label.text': 'value-5000' } as PongoFilter<FilterIndexDocument>,
+    ids: ['array'],
+  },
+  'string membership': {
+    filter: { title: { $in: ['value-4999', 'value-5000'] } },
+    ids: ['4999', 'array'],
+  },
+  'embedded document equality': {
+    filter: { nested: { $eq: { a: 4999 } } },
+    ids: ['4999'],
+  },
+  'embedded document equality in an array': {
+    filter: { entries: { $eq: { name: 'target', rank: 5000 } } },
+    ids: ['array'],
+  },
+  'nested embedded document equality': {
+    filter: {
+      'groups.entries': { $eq: { rank: 5000 } },
+    } as PongoFilter<FilterIndexDocument>,
+    ids: ['array'],
   },
   'not equal': { filter: { a: { $ne: 1 } } },
   'not in': { filter: { a: { $nin: [1] } } },
@@ -202,7 +237,7 @@ const filterIndexingFeatures = {
     filter: { a: 4999, tags: { $size: 1 } },
     ids: ['4999'],
   },
-  size: { filter: { tags: { $size: 1 } } },
+  size: { filter: { tags: { $size: 0 } }, ids: ['missing', 'null'] },
   'metadata equality': { filter: { _id: '4999' }, ids: ['4999'] },
 } satisfies Record<
   string,
@@ -210,12 +245,13 @@ const filterIndexingFeatures = {
 >;
 
 type IndexTarget =
-  'a' | 'nested' | 'label' | 'title' | 'document' | 'primaryKey';
-type IndexPlan = IndexTarget | 'scan';
+  'a' | 'nested' | 'label' | 'title' | 'tagsSize' | 'document' | 'primaryKey';
+type IndexPlan = IndexTarget | IndexTarget[] | 'scan';
 type IndexPlans = [
   postgresGin: IndexPlan,
   postgresText: IndexPlan,
   postgresValue: IndexPlan,
+  postgresIndexed: IndexPlan,
   sqlite: IndexPlan,
 ];
 
@@ -223,70 +259,171 @@ const filterIndexPlans: Record<
   keyof typeof filterIndexingFeatures,
   IndexPlans
 > = {
-  'scalar equality': ['document', 'scan', 'a', 'a'],
-  'scalar equality on an array': ['document', 'scan', 'a', 'a'],
-  'literal array equality': ['document', 'scan', 'a', 'a'],
-  'scalar membership': ['document', 'scan', 'a', 'a'],
-  'bounded membership': ['document', 'scan', 'a', 'a'],
-  'set membership': ['scan', 'scan', 'a', 'a'],
-  'large scalar membership': ['scan', 'scan', 'a', 'a'],
-  'large nested membership': ['scan', 'scan', 'nested', 'nested'],
-  'nested equality': ['document', 'scan', 'nested', 'nested'],
-  'nested equality on an array': ['document', 'scan', 'nested', 'nested'],
-  'nested membership': ['document', 'scan', 'nested', 'nested'],
-  'nested numeric range': ['scan', 'scan', 'nested', 'nested'],
-  'array membership': ['document', 'scan', 'scan', 'scan'],
-  'greater than': ['scan', 'scan', 'a', 'a'],
-  'greater than or equal': ['scan', 'scan', 'a', 'a'],
-  'less than': ['scan', 'scan', 'a', 'a'],
-  'less than or equal': ['scan', 'scan', 'a', 'a'],
-  'null equality': ['document', 'scan', 'a', 'a'],
-  'existing string range behavior': ['label', 'label', 'scan', 'label'],
-  'top-level string range': ['title', 'title', 'scan', 'title'],
-  'not equal': ['scan', 'scan', 'scan', 'scan'],
-  'not in': ['scan', 'scan', 'scan', 'scan'],
-  nor: ['scan', 'scan', 'scan', 'scan'],
-  or: ['document', 'scan', 'a', 'a'],
-  'negation with an indexed condition': ['document', 'scan', 'a', 'a'],
-  all: ['document', 'scan', 'scan', 'scan'],
-  'large all': ['document', 'scan', 'scan', 'a'],
-  'element match': ['document', 'scan', 'scan', 'scan'],
-  'all with an indexed condition': ['document', 'scan', 'a', 'a'],
-  'element match with an indexed condition': ['document', 'scan', 'a', 'a'],
-  'size with an indexed condition': ['document', 'scan', 'a', 'a'],
-  size: ['scan', 'scan', 'scan', 'scan'],
-  'metadata equality': ['primaryKey', 'primaryKey', 'primaryKey', 'primaryKey'],
+  'scalar equality': ['document', 'scan', 'a', ['a', 'document'], 'a'],
+  'scalar equality on an array': [
+    'document',
+    'scan',
+    'a',
+    ['a', 'document'],
+    'a',
+  ],
+  'literal array equality': ['document', 'scan', 'a', ['a', 'document'], 'a'],
+  'scalar membership': ['document', 'scan', 'a', ['a', 'document'], 'a'],
+  'bounded membership': ['document', 'scan', 'a', ['a', 'document'], 'a'],
+  'set membership': ['scan', 'scan', 'a', 'a', 'a'],
+  'large scalar membership': ['scan', 'scan', 'a', 'a', 'a'],
+  'large nested membership': ['scan', 'scan', 'nested', 'nested', 'nested'],
+  'nested equality': [
+    'document',
+    'scan',
+    'nested',
+    ['nested', 'document'],
+    'nested',
+  ],
+  'nested equality on an array': [
+    'document',
+    'scan',
+    'nested',
+    ['nested', 'document'],
+    'nested',
+  ],
+  'nested membership': [
+    'document',
+    'scan',
+    'nested',
+    ['nested', 'document'],
+    'nested',
+  ],
+  'nested numeric range': ['scan', 'scan', 'nested', 'nested', 'nested'],
+  'array membership': ['document', 'scan', 'scan', 'document', 'scan'],
+  'greater than': ['scan', 'scan', 'a', 'a', 'a'],
+  'greater than or equal': ['scan', 'scan', 'a', 'a', 'a'],
+  'less than': ['scan', 'scan', 'a', 'a', 'a'],
+  'bounded numeric range': ['scan', 'scan', 'a', 'a', 'a'],
+  'less than or equal': ['scan', 'scan', 'a', 'a', 'a'],
+  'null equality': ['document', 'scan', 'a', ['a', 'document'], 'a'],
+  'existing string range behavior': [
+    'label',
+    'label',
+    'scan',
+    'label',
+    'label',
+  ],
+  'top-level string range': ['title', 'title', 'scan', 'title', 'title'],
+  'bounded string range': ['title', 'title', 'scan', 'title', 'title'],
+  'string equality': ['title', 'title', 'scan', ['title', 'document'], 'title'],
+  'nested string equality': [
+    ['label', 'document'],
+    'label',
+    'scan',
+    ['label', 'document'],
+    'label',
+  ],
+  'string membership': [
+    'title',
+    'title',
+    'scan',
+    ['title', 'document'],
+    'title',
+  ],
+  'embedded document equality': [
+    'document',
+    'scan',
+    'scan',
+    'document',
+    'scan',
+  ],
+  'embedded document equality in an array': [
+    'document',
+    'scan',
+    'scan',
+    'document',
+    'scan',
+  ],
+  'nested embedded document equality': [
+    'document',
+    'scan',
+    'scan',
+    'document',
+    'scan',
+  ],
+  'not equal': ['scan', 'scan', 'scan', 'scan', 'scan'],
+  'not in': ['scan', 'scan', 'scan', 'scan', 'scan'],
+  nor: ['scan', 'scan', 'scan', 'scan', 'scan'],
+  or: ['document', 'scan', 'a', ['a', 'document'], 'a'],
+  'negation with an indexed condition': [
+    'document',
+    'scan',
+    'a',
+    ['a', 'document'],
+    'a',
+  ],
+  all: ['document', 'scan', 'scan', 'document', 'scan'],
+  'large all': ['document', 'scan', 'scan', 'document', 'a'],
+  'element match': ['document', 'scan', 'scan', 'document', 'scan'],
+  'all with an indexed condition': [
+    'document',
+    'scan',
+    'a',
+    ['a', 'document'],
+    'a',
+  ],
+  'element match with an indexed condition': [
+    'document',
+    'scan',
+    'a',
+    ['a', 'document'],
+    'a',
+  ],
+  'size with an indexed condition': [
+    'document',
+    'scan',
+    'a',
+    ['a', 'document'],
+    'a',
+  ],
+  size: ['scan', 'scan', 'scan', 'tagsSize', 'scan'],
+  'metadata equality': [
+    'primaryKey',
+    'primaryKey',
+    'primaryKey',
+    'primaryKey',
+    'primaryKey',
+  ],
 };
 
 const profileColumn = {
   postgresGin: 0,
   postgresText: 1,
   postgresValue: 2,
-  sqlite: 3,
+  postgresIndexed: 3,
+  sqlite: 4,
 } as const;
 
-const positionalIndexingFeatures = [
+const positionalIndexingFeatures: (Omit<FilterIndexCase, 'index'> & {
+  plans: Partial<Record<FilterIndexProfile, IndexTarget | IndexTarget[]>>;
+})[] = [
   {
-    name: 'positional equality fallback',
+    name: 'positional equality',
     filter: { 'nestedArrays.0': 5000 } as PongoFilter<FilterIndexDocument>,
     ids: ['array'],
-    index: null,
+    plans: { postgresGin: 'document', postgresIndexed: 'document' },
   },
   {
-    name: 'positional array equality fallback',
+    name: 'positional array equality',
     filter: {
       'nestedArrays.0': { $eq: [5000] },
     } as PongoFilter<FilterIndexDocument>,
     ids: ['array'],
-    index: null,
+    plans: { postgresGin: 'document', postgresIndexed: 'document' },
   },
   {
-    name: 'positional element match fallback',
+    name: 'positional element match',
     filter: {
       'groups.0.entries': { $elemMatch: { rank: 5000 } },
     } as PongoFilter<FilterIndexDocument>,
     ids: ['array'],
-    index: null,
+    plans: { postgresGin: 'document', postgresIndexed: 'document' },
   },
 ];
 
@@ -299,24 +436,35 @@ export const filterIndexingCases = (
     nested: `${tableName}_nested_idx`,
     label: `${tableName}_label_idx`,
     title: `${tableName}_title_idx`,
+    tagsSize: `${tableName}_tags_size_idx`,
     document: `${tableName}_data_idx`,
     primaryKey:
       profile === 'sqlite'
         ? `sqlite_autoindex_${tableName}_1`
         : `${tableName}_pkey`,
   };
+  const indexFor = (plan: IndexPlan) =>
+    plan === 'scan'
+      ? null
+      : Array.isArray(plan)
+        ? plan.map((target) => indexes[target])
+        : indexes[plan];
   const cases: FilterIndexCase[] = Object.keys(filterIndexingFeatures).map(
     (name) => {
       const feature = name as keyof typeof filterIndexingFeatures;
-      const plan = filterIndexPlans[feature][profileColumn[profile]];
       return {
         name,
         ...filterIndexingFeatures[feature],
-        index: plan === 'scan' ? null : indexes[plan],
+        index: indexFor(filterIndexPlans[feature][profileColumn[profile]]),
       };
     },
   );
-  return profile === 'sqlite'
-    ? cases
-    : [...cases, ...positionalIndexingFeatures];
+  if (profile === 'sqlite') return cases;
+  return [
+    ...cases,
+    ...positionalIndexingFeatures.map(({ plans, ...feature }) => ({
+      ...feature,
+      index: indexFor(plans[profile] ?? 'scan'),
+    })),
+  ];
 };

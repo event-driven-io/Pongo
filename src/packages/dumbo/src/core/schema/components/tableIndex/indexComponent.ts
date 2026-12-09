@@ -2,12 +2,15 @@ import { InvalidOperationError } from '../../../errors';
 import {
   haveSameTableReference,
   SQL,
+  SQLDropIndex,
   SQLIndexReference,
   SQLJSONDocumentIndexTarget,
   SQLJSONPathTarget,
+  SQLRenameIndex,
   SQLTableReference,
 } from '../../../sql';
 import { migrationName, schemaSegments } from '../../migrators/migrationName';
+import { immutableTimestampFunctionsMigration } from '../../migrators/systemMigrations';
 import { schemaComponent, type SchemaComponent } from '../../schemaComponent';
 import { sqlMigration, type SQLMigration } from '../../sqlMigration';
 import type { IndexTarget } from './indexTarget';
@@ -29,6 +32,27 @@ const indexMigrationName = (
       identifier.indexName,
     ],
     'create',
+  );
+
+const indexRenameMigrationName = (
+  identifier: Readonly<{
+    databaseSchemaName: string | undefined;
+    tableName: string;
+    indexName: string;
+  }>,
+  renamedFrom: string,
+  kind: string | undefined,
+): string =>
+  migrationName(
+    'index',
+    kind,
+    [
+      ...schemaSegments(identifier.databaseSchemaName),
+      identifier.tableName,
+      renamedFrom,
+      identifier.indexName,
+    ],
+    'rename',
   );
 
 export type IndexSQLContext = Readonly<{
@@ -55,6 +79,9 @@ export type IndexComponent<
     withTableReference: (
       tableReference: SQLTableReference,
     ) => IndexComponent<IndexName, ColumnNames, Kind>;
+    rename: <const NewIndexName extends string>(
+      indexName: NewIndexName,
+    ) => IndexComponent<NewIndexName, ColumnNames, Kind>;
   }>;
 
 export type AnyIndexComponent = IndexComponent<
@@ -76,6 +103,8 @@ export type IndexComponentOptions<
   target?: IndexTarget | undefined;
   sql?: ((context: IndexSQLContext) => SQL) | undefined;
   tableReference?: SQLTableReference | undefined;
+  replaceOnChange?: boolean | undefined;
+  renamedFrom?: string | undefined;
   migrations?:
     | ((indexReference: SQLIndexReference) => ReadonlyArray<SQLMigration>)
     | undefined;
@@ -103,6 +132,8 @@ const indexTargetSQL = (
       columnName: target.columnName,
       path:
         typeof target.path === 'string' ? target.path.split('.') : target.path,
+      type: target.type,
+      collation: target.collation,
     })}`;
 
   return SQL`(${SQL.merge(
@@ -141,12 +172,46 @@ const generatedIndexMigrations = (
     isUnique: boolean;
     target?: IndexTarget | undefined;
     sql?: ((context: IndexSQLContext) => SQL) | undefined;
+    replaceOnChange?: boolean | undefined;
+    renamedFrom?: string | undefined;
   }>,
 ): ReadonlyArray<SQLMigration> => [
-  sqlMigration(indexMigrationName(identifier, index.kind), [
-    createIndexSQL(index, identifier),
-  ]),
+  ...(usesTimestampType(index.target)
+    ? [immutableTimestampFunctionsMigration]
+    : []),
+  ...(index.renamedFrom !== undefined
+    ? [
+        sqlMigration(
+          indexRenameMigrationName(identifier, index.renamedFrom, index.kind),
+          [
+            SQL`${SQLRenameIndex.from({
+              index: SQLIndexReference.from({
+                ...identifier,
+                indexName: index.renamedFrom,
+              }),
+              newIndexName: identifier.indexName,
+            })}`,
+          ],
+        ),
+      ]
+    : []),
+  sqlMigration(
+    indexMigrationName(identifier, index.kind),
+    [createIndexSQL(index, identifier)],
+    index.replaceOnChange === false
+      ? undefined
+      : {
+          revertOnHashMismatch: [
+            SQL`${SQLDropIndex.from({ index: SQLIndexReference.from(identifier) })}`,
+          ],
+        },
+  ),
 ];
+
+const usesTimestampType = (target: IndexTarget | undefined): boolean =>
+  target?.targetType === 'jsonPath' &&
+  (target.type?.sqlTokenType === 'SQL_COLUMN_TIMESTAMP' ||
+    target.type?.sqlTokenType === 'SQL_COLUMN_TIMESTAMPTZ');
 
 export const indexComponent = <
   const IndexName extends string,
@@ -196,6 +261,13 @@ export const indexComponent = <
         return this;
 
       return indexComponent({ ...options, tableReference });
+    },
+    rename<const NewIndexName extends string>(indexName: NewIndexName) {
+      return indexComponent({
+        ...options,
+        indexName,
+        renamedFrom: options.indexName,
+      });
     },
   };
 

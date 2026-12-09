@@ -101,6 +101,49 @@ describe('using Dumbo components in logical SQLite schemas', () => {
     );
   });
 
+  it('renders the binary collation and rejects locales', () => {
+    assert.strictEqual(
+      format(SQL`name ${SQL.collation.Binary}`),
+      'name COLLATE BINARY',
+    );
+    assert.throws(
+      () => format(SQL`name ${SQL.collation.Locale('fr')}`),
+      /SQLite supports only the binary collation/,
+    );
+  });
+
+  it('keeps a JSON path index with the binary collation unchanged, as binary is the SQLite default', () => {
+    const index = indexComponent({
+      indexName: 'users_email_idx',
+      columnNames: ['data'],
+      isUnique: false,
+      target: jsonPathIndexTarget('data', ['email'], {
+        collation: SQL.collation.Binary,
+      }),
+    });
+
+    assert.strictEqual(
+      format(createIndexSQL(index, identifier)),
+      'CREATE INDEX IF NOT EXISTS "crm.users_email_idx" ON "crm.users" (json_extract(data, \'$.email\'))',
+    );
+  });
+
+  it('creates a JSON path index on the extracted value for every column type', () => {
+    const index = indexComponent({
+      indexName: 'users_email_idx',
+      columnNames: ['data'],
+      isUnique: false,
+      target: jsonPathIndexTarget('data', ['age'], {
+        type: SQL.column.type.Double,
+      }),
+    });
+
+    assert.strictEqual(
+      format(createIndexSQL(index, identifier)),
+      'CREATE INDEX IF NOT EXISTS "crm.users_email_idx" ON "crm.users" (json_extract(data, \'$.age\'))',
+    );
+  });
+
   it('creates an index for a JSON document', () => {
     const index = indexComponent({
       indexName: 'users_document_idx',

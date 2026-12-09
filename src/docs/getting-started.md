@@ -100,6 +100,10 @@ PostgreSQL SQL counts use `bigint`; the SQLite drivers return `number`. Counts c
 
 The MongoDB shim converts these counts with `Number(...)` to match the MongoDB API. Integer values above `Number.MAX_SAFE_INTEGER` can lose precision during conversion. Use the native API when you need to preserve PostgreSQL count values without converting them to JavaScript numbers.
 
+## Embedded document filters
+
+A filter value that is a plain object without operators matches documents that contain those fields, even when the embedded document has more fields. `{ address: { city: 'Paris' } }` works like `{ 'address.city': 'Paris' }`. MongoDB treats the same filter as an exact match of the whole embedded document. To get an exact match in Pongo, use `$eq`: `{ address: { $eq: { city: 'Paris' } } }`. Pongo does not compare the order of fields, because PostgreSQL `JSONB` does not keep it.
+
 ## Schema migrations
 
 By default, Pongo creates a collection's table on the first operation on that collection. To create the tables in a deployment step instead, register your collections and call `migrate()`:

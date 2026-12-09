@@ -17,8 +17,21 @@ type FilterOperatorBuilder = (
   serializer: JSONSerializer,
 ) => SQL;
 
+type FilterOperatorsBuilder = (
+  path: string,
+  operators: [string, unknown][],
+  serializer: JSONSerializer,
+) => SQL;
+
 export const createFilterQueryBuilder = (
   handleOperator: FilterOperatorBuilder,
+  handleOperators: FilterOperatorsBuilder = (path, operators, serializer) =>
+    SQL.merge(
+      operators.map(([operator, value]) =>
+        handleOperator(path, operator, value, serializer),
+      ),
+      ' AND ',
+    ),
 ) => {
   const AND = 'AND';
   const OR = 'OR';
@@ -132,18 +145,17 @@ export const createFilterQueryBuilder = (
     value: Record<string, unknown>,
     serializer: JSONSerializer,
   ): SQL => {
-    const isEquality = !hasOperators(value);
+    if (hasOperators(value))
+      return handleOperators(key, objectEntries(value), serializer);
 
     return SQL.merge(
       objectEntries(value).map(([nestedKey, val]) =>
-        isEquality
-          ? handleOperator(
-              `${key}.${nestedKey}`,
-              QueryOperators.$eq,
-              val,
-              serializer,
-            )
-          : handleOperator(key, nestedKey, val, serializer),
+        handleOperator(
+          `${key}.${nestedKey}`,
+          QueryOperators.$eq,
+          val,
+          serializer,
+        ),
       ),
       ` ${AND} `,
     );
@@ -163,7 +175,10 @@ export const createFilterQueryBuilder = (
     key === '$and' || key === '$nor' || key === '$or';
 
   const isRecord = (value: unknown): value is Record<string, unknown> =>
-    value !== null && typeof value === 'object' && !Array.isArray(value);
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    !(value instanceof Date);
 
   return constructFilterQuery;
 };

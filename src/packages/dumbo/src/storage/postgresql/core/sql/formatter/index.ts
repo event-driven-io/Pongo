@@ -8,6 +8,10 @@ import {
 import {
   PostgreSQLArrayProcessor,
   postgreSQLColumnProcessors,
+  PostgreSQLCollationProcessor,
+  PostgreSQLDropIndexProcessor,
+  PostgreSQLRenameIndexProcessor,
+  PostgreSQLImmutableTimestampFunctionsProcessor,
   PostgreSQLCreateSchemaProcessor,
   PostgreSQLRenameTableProcessor,
   PostgreSQLExpandSQLInProcessor,
@@ -34,6 +38,10 @@ const postgreSQLProcessorsRegistry = (): SQLProcessorsRegistry =>
       PostgreSQLIndexReferenceProcessor,
       PostgreSQLJSONDocumentIndexTargetProcessor,
       PostgreSQLJSONPathTargetProcessor,
+      PostgreSQLCollationProcessor,
+      PostgreSQLDropIndexProcessor,
+      PostgreSQLRenameIndexProcessor,
+      PostgreSQLImmutableTimestampFunctionsProcessor,
     ));
 
 const pgFormatter: SQLFormatter = SQLFormatter({

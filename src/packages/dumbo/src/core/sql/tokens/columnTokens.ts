@@ -150,6 +150,12 @@ export const IntegerToken = ColumnTypeToken<IntegerToken>(
   'value_type:js:number',
 );
 
+export type DoubleToken = ColumnTypeToken<'value_type:js:number', 'DOUBLE'>;
+export const DoubleToken = ColumnTypeToken<DoubleToken>(
+  'SQL_COLUMN_DOUBLE',
+  'value_type:js:number',
+);
+
 export type BigIntegerToken = ColumnTypeToken<'value_type:js:bigint', 'BIGINT'>;
 export const BigIntegerToken = ColumnTypeToken<BigIntegerToken>(
   'SQL_COLUMN_BIGINT',
@@ -304,6 +310,7 @@ export const SQLColumnTypeTokens = {
   BigInteger: BigIntegerToken,
   BigSerial: BigSerialToken,
   Boolean: BooleanToken,
+  Double: DoubleToken,
   Integer: IntegerToken,
   JSON: JSONToken,
   JSONB: JSONBToken,
@@ -319,6 +326,7 @@ export type SQLColumnTypeTokens = {
   BigInteger: BigIntegerToken;
   BigSerial: BigSerialToken;
   Boolean: BooleanToken;
+  Double: DoubleToken;
   Integer: IntegerToken;
   JSON: JSONToken;
   JSONB: JSONBToken;
@@ -341,6 +349,9 @@ export const SQLColumnTypeTokensFactory = {
   },
   get Boolean() {
     return BooleanToken.from();
+  },
+  get Double() {
+    return DoubleToken.from();
   },
   get Integer() {
     return IntegerToken.from();
@@ -373,6 +384,7 @@ export type DefaultSQLColumnToken =
   | SerialToken
   | BigSerialToken
   | BooleanToken
+  | DoubleToken
   | IntegerToken
   | JSONToken
   | JSONBToken

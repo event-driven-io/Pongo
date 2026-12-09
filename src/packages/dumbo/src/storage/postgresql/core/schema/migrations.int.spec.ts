@@ -22,6 +22,7 @@ import {
   dumboSchema,
   indexComponent,
   jsonDocumentIndexTarget,
+  jsonPathIndexTarget,
   migrationTableComponentFor,
   runSQLMigrations,
   extensionComponent,
@@ -30,7 +31,9 @@ import {
   SQL,
   sqlMigration,
   tableComponent,
+  type AnyIndexComponent,
   type DatabaseLock,
+  type IndexComponentOptions,
   type SQLMigration,
 } from '../../../../core';
 import { pgDumboDriver, pgPool } from '../../pg';
@@ -281,6 +284,156 @@ describe('Migration Integration Tests', () => {
         'app:public:users:001:create-table',
         'app:public:users:users_email_idx:002:create-index',
       ],
+    );
+  });
+
+  it('creates timestamp JSON path indexes that range queries use', async () => {
+    const timestampIndex = (indexName: string, path: string) =>
+      indexComponent({
+        indexName,
+        columnNames: ['data'],
+        isUnique: false,
+        target: jsonPathIndexTarget('data', [path], {
+          type: SQL.column.type.Timestamptz,
+        }),
+      });
+    const events = tableComponent({
+      tableName: 'events',
+      migrations: () => [
+        sqlMigration('app:public:events:001:create-table', [
+          SQL`CREATE TABLE events (id TEXT PRIMARY KEY, data JSONB NOT NULL);`,
+        ]),
+      ],
+      indexes: {
+        events_created_idx: timestampIndex('events_created_idx', 'created'),
+        events_updated_idx: timestampIndex('events_updated_idx', 'updated'),
+      },
+    });
+
+    await runSQLMigrations(pool, events.migrations());
+    await runSQLMigrations(pool, events.migrations());
+
+    const migrationNames = await pool.execute.query<{ name: string }>(
+      SQL`SELECT name FROM dmb_migrations WHERE name <> 'table:dmb_migrations:create' ORDER BY id`,
+    );
+    assert.deepStrictEqual(
+      migrationNames.rows.map((row) => row.name),
+      [
+        'app:public:events:001:create-table',
+        'dmb:system:immutable_timestamps',
+        'index:events:events_created_idx:create',
+        'index:events:events_updated_idx:create',
+      ],
+    );
+
+    const plan = await pool.withTransaction(async ({ execute }) => {
+      await execute.command(SQL`SET LOCAL enable_seqscan = off`);
+      return execute.query<{ 'QUERY PLAN': string }>(
+        SQL`EXPLAIN SELECT id FROM events WHERE dmb_immutable_timestamptz(data #>> '{created}') > ${new Date('2026-01-01T00:00:00.000Z')}`,
+      );
+    });
+    assert.match(
+      plan.rows.map((row) => row['QUERY PLAN']).join('\n'),
+      /events_created_idx/,
+    );
+  });
+
+  describe('when an index definition changes', () => {
+    const usersTable = (emailIndex: AnyIndexComponent) =>
+      tableComponent({
+        tableName: 'users',
+        migrations: () => [
+          sqlMigration('app:public:users:001:create-table', [
+            SQL`CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, data JSONB NOT NULL);`,
+          ]),
+        ],
+        indexes: { [emailIndex.indexName]: emailIndex },
+      });
+    const emailIndex = (
+      options: Partial<IndexComponentOptions<string, readonly string[]>> = {},
+    ): AnyIndexComponent =>
+      indexComponent({
+        indexName: 'users_email_idx',
+        columnNames: ['data'],
+        isUnique: false,
+        target: jsonPathIndexTarget('data', ['email']),
+        ...options,
+      });
+    const indexDefinitions = async () =>
+      (
+        await pool.execute.query<{ indexname: string; indexdef: string }>(
+          SQL`SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'users' AND indexname <> 'users_pkey' ORDER BY indexname`,
+        )
+      ).rows;
+
+    it('replaces the index with the same name', async () => {
+      await runSQLMigrations(pool, usersTable(emailIndex()).migrations());
+
+      const result = await runSQLMigrations(
+        pool,
+        usersTable(
+          emailIndex({
+            target: jsonPathIndexTarget('data', ['email'], {
+              collation: SQL.collation.Binary,
+            }),
+          }),
+        ).migrations(),
+      );
+
+      assert.deepStrictEqual(
+        result.applied.map(({ name }) => name),
+        ['index:users:users_email_idx:create'],
+      );
+      const [definition] = await indexDefinitions();
+      assert.match(definition!.indexdef, /COLLATE "C"/);
+    });
+
+    it('keeps the index and rejects the change when replacing is turned off', async () => {
+      await runSQLMigrations(
+        pool,
+        usersTable(emailIndex({ replaceOnChange: false })).migrations(),
+      );
+
+      await assert.rejects(
+        runSQLMigrations(
+          pool,
+          usersTable(
+            emailIndex({
+              replaceOnChange: false,
+              target: jsonPathIndexTarget('data', ['email'], {
+                collation: SQL.collation.Binary,
+              }),
+            }),
+          ).migrations(),
+        ),
+        /Migration hash mismatch for "index:users:users_email_idx:create"/,
+      );
+      const [definition] = await indexDefinitions();
+      assert.doesNotMatch(definition!.indexdef, /COLLATE/);
+    });
+
+    it('renames the index', async () => {
+      await runSQLMigrations(pool, usersTable(emailIndex()).migrations());
+
+      await runSQLMigrations(
+        pool,
+        usersTable(emailIndex().rename('users_mail_idx')).migrations(),
+      );
+
+      assert.deepStrictEqual(
+        (await indexDefinitions()).map(({ indexname }) => indexname),
+        ['users_mail_idx'],
+      );
+    });
+  });
+
+  it('rejects a migration name declared twice with different SQL', async () => {
+    await assert.rejects(
+      runSQLMigrations(pool, [
+        sqlMigration('app:duplicate', [SQL`SELECT 1`]),
+        sqlMigration('app:duplicate', [SQL`SELECT 2`]),
+      ]),
+      /Migration "app:duplicate" is declared twice with different SQL/,
     );
   });
 

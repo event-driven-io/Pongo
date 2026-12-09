@@ -3,10 +3,14 @@ import { JSONParam, SQL } from '@event-driven-io/dumbo';
 import { SQLiteJSON } from '@event-driven-io/dumbo/sqlite';
 import {
   NotImplementedError,
-  objectEntries,
   OperatorMap,
+  type PongoDocument,
+  type PongoFilter,
 } from '../../../../../core';
-import { maxExpandedAllValues } from '../../../../filterQuery';
+import {
+  createFilterQueryBuilder,
+  maxExpandedAllValues,
+} from '../../../../filterQuery';
 
 export const handleOperator = (
   path: string,
@@ -17,7 +21,15 @@ export const handleOperator = (
   if (path === '_id' || path === '_version') {
     return handleMetadataOperator(path, operator, value);
   }
+  return handleDocumentOperator(path, operator, value, serializer);
+};
 
+const handleDocumentOperator = (
+  path: string,
+  operator: string,
+  value: unknown,
+  serializer: JSONSerializer,
+): SQL => {
   switch (operator) {
     case '$eq':
     case '$gt':
@@ -31,7 +43,7 @@ export const handleOperator = (
         serializer,
       );
     case '$ne':
-      return SQL`(${handleOperator(path, '$eq', value, serializer)}) IS NOT TRUE`;
+      return SQL`(${handleDocumentOperator(path, '$eq', value, serializer)}) IS NOT TRUE`;
     case '$in':
     case '$nin': {
       const membership = membershipQuery(path, value as unknown[], serializer);
@@ -173,27 +185,21 @@ const fieldQuery = (
     AND CASE WHEN ${field} IS NULL THEN ${traverse(SQL`data`, 0)} ELSE ${direct} END)`;
 };
 
+const elementFilterQuery = createFilterQueryBuilder(handleDocumentOperator);
+
 const elementMatchQuery = (
   path: string,
   value: unknown,
   serializer: JSONSerializer,
 ): SQL => {
-  const element = SQL`CASE WHEN json_each.type = 'object' THEN json_each.value ELSE '{}' END`;
-  const subConditions = objectEntries(value as Record<string, unknown>).map(
-    ([subKey, subValue]) =>
-      compareValue(
-        SQL`json_extract(${element}, ${SQLiteJSON.path(subKey)})`,
-        SQL`json_type(${element}, ${SQLiteJSON.path(subKey)})`,
-        '=',
-        subValue,
-        serializer,
-      ),
-  );
-
   const jsonPath = SQLiteJSON.path(path);
   return SQL`(json_type(data, ${jsonPath}) = 'array' AND EXISTS(
-    SELECT 1 FROM json_each(data, ${jsonPath})
-    WHERE json_each.type = 'object' AND ${SQL.merge(subConditions, ' AND ')}
+    SELECT 1 FROM (
+      SELECT item AS data FROM (
+        SELECT value AS item FROM json_each(data, ${jsonPath}) WHERE type = 'object'
+      )
+    )
+    WHERE ${elementFilterQuery(value as PongoFilter<PongoDocument>, serializer)}
   ))`;
 };
 
