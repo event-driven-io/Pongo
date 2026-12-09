@@ -1109,6 +1109,106 @@ describe('Migration Integration Tests', () => {
       assert.strictEqual(await indexAccessMethod('users_document_uq'), 'btree');
     });
 
+    it('creates JSON path indexes on JSON values that queries reading the same field use', async () => {
+      const jsonValueIndex = (indexName: string, path: readonly string[]) =>
+        indexComponent({
+          indexName,
+          columnNames: ['data'],
+          isUnique: false,
+          target: jsonPathIndexTarget('data', path, {
+            type: SQL.column.type.JSONB(),
+          }),
+        });
+      await migrate({
+        tables: {
+          users: usersTable({
+            age: jsonValueIndex('users_age_idx', ['age']),
+            score: jsonValueIndex('users_score_idx', ['profile', 'score']),
+          }),
+        },
+      });
+
+      const planOf = (query: SQL) =>
+        pool.withTransaction(async ({ execute }) => {
+          await execute.command(SQL`SET LOCAL enable_seqscan = off`);
+          const plan = await execute.query<{ 'QUERY PLAN': string }>(
+            SQL`EXPLAIN ${query}`,
+          );
+          return plan.rows.map((row) => row['QUERY PLAN']).join('\n');
+        });
+
+      assert.match(
+        await planOf(
+          SQL`SELECT _id FROM users WHERE data -> 'age' = '5'::jsonb`,
+        ),
+        /users_age_idx/,
+      );
+      assert.match(
+        await planOf(
+          SQL`SELECT _id FROM users WHERE data #> '{profile,score}' > '5'::jsonb`,
+        ),
+        /users_score_idx/,
+      );
+    });
+
+    describe('names PostgreSQL would cut to 63 bytes', () => {
+      const tooLongName = 'n'.repeat(64);
+
+      it('refuses a table name and creates no table', async () => {
+        await assert.rejects(
+          migrate({
+            tables: {
+              users: tableComponent({
+                tableName: tooLongName,
+                columns: {
+                  _id: dumboSchema.column('_id', SQL.column.type.Text, {
+                    primaryKey: true,
+                  }),
+                },
+              }),
+            },
+          }),
+          new RegExp(`"${tooLongName}" is 64 bytes long`),
+        );
+
+        assert.ok(!(await tableExistsIn('public', tooLongName.slice(0, 63))));
+      });
+
+      it('refuses a schema name and creates no schema', async () => {
+        await assert.rejects(
+          migrate({ schemas: { crm: usersIn(tooLongName) } }),
+          new RegExp(`"${tooLongName}" is 64 bytes long`),
+        );
+
+        const schemas = await pool.execute.query(
+          SQL`SELECT 1 FROM information_schema.schemata WHERE schema_name = ${tooLongName.slice(0, 63)}`,
+        );
+        assert.strictEqual(schemas.rows.length, 0);
+      });
+
+      it('refuses an index name and creates no index', async () => {
+        await assert.rejects(
+          migrate({
+            tables: {
+              users: usersTable({
+                email: indexComponent({
+                  indexName: tooLongName,
+                  columnNames: ['email'],
+                  isUnique: false,
+                }),
+              }),
+            },
+          }),
+          new RegExp(`"${tooLongName}" is 64 bytes long`),
+        );
+
+        const indexes = await pool.execute.query(
+          SQL`SELECT 1 FROM pg_indexes WHERE indexname = ${tooLongName.slice(0, 63)}`,
+        );
+        assert.strictEqual(indexes.rows.length, 0);
+      });
+    });
+
     it('creates a named schema and qualifies its table with it', async () => {
       await migrate({ schemas: { crm: usersIn('crm') } });
 

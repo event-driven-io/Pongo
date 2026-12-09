@@ -60,6 +60,26 @@ describe('using Dumbo components in logical SQLite schemas', () => {
     );
   });
 
+  it('keeps table and index names longer than 63 bytes, as SQLite does not cut names', () => {
+    const longName = 'n'.repeat(64);
+    const index = indexComponent({
+      indexName: longName,
+      columnNames: ['email'],
+      isUnique: false,
+    });
+
+    assert.strictEqual(
+      format(
+        createIndexSQL(index, {
+          databaseSchemaName: DefaultDatabaseSchemaName,
+          tableName: longName,
+          indexName: longName,
+        }),
+      ),
+      `CREATE INDEX IF NOT EXISTS ${longName} ON ${longName} (email)`,
+    );
+  });
+
   it('creates an index over several columns', () => {
     const index = indexComponent({
       indexName: 'users_email_idx',

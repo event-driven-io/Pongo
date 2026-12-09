@@ -24,6 +24,7 @@ import {
   type TableRelationships,
   type ValidateDatabaseSchemas,
 } from '../components';
+import type { SQLObjectName } from '../objectName';
 import type { SQLMigration } from '../sqlMigration';
 import { withProps } from '../../utils/withProps';
 
@@ -73,7 +74,7 @@ const dumboIndex = <
   const ColumnNames extends readonly string[],
   const Kind extends string | undefined = undefined,
 >(
-  name: Name,
+  name: SQLObjectName<Name>,
   columnNames: ColumnNames,
   options?: Omit<
     Parameters<typeof indexComponent<Name, ColumnNames, Kind>>[0],
@@ -95,7 +96,7 @@ const dumboTable = <
     TableRelationships<keyof Columns & string>,
   const Kind extends string | undefined = undefined,
 >(
-  name: TableName,
+  name: SQLObjectName<TableName>,
   definition: Readonly<{
     kind?: Kind;
     columns?: Columns;
@@ -117,7 +118,7 @@ const dumboDatabaseSchema = <
   const Name extends string,
   const Extensions extends SchemaExtensions = EmptyComponentMap,
 >(
-  name: Name,
+  name: SQLObjectName<Name>,
   tables: Tables,
   extensions?: Extensions,
 ): DatabaseSchemaComponent<Tables, Name, Extensions> =>
