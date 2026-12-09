@@ -1,6 +1,7 @@
 import { NotRegisteredError } from '../../errors';
 import type { JSONSerializer } from '../../serializer';
 import type { ParametrizedSQLBuilder } from '../parametrizedSQL';
+import { TokenizedSQL } from '../tokenizedSQL';
 import type { AnySQLToken } from '../tokens';
 import type { SQLValueMapper } from '../valueMappers';
 import type { SQLProcessorsReadonlyRegistry } from './sqlProcessorRegistry';
@@ -37,8 +38,20 @@ export const processSQLToken = (
   const processor = context.processorsRegistry.get(token.sqlTokenType);
   if (processor === null)
     throw new NotRegisteredError(
-      `No SQL processor registered for ${token.sqlTokenType}`,
+      `No SQL processor registered for token type: ${token.sqlTokenType}`,
     );
 
   processor.handle(token, context);
+};
+
+export const processSQL = (
+  sql: TokenizedSQL,
+  context: SQLProcessorContext,
+): void => {
+  let tokenIndex = 0;
+  for (const chunk of sql.sqlChunks) {
+    if (chunk === TokenizedSQL.paramPlaceholder)
+      processSQLToken(sql.sqlTokens[tokenIndex++]!, context);
+    else context.builder.addSQL(chunk);
+  }
 };

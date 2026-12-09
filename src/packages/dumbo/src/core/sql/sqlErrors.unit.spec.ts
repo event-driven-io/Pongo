@@ -178,7 +178,7 @@ describe('SQL typed errors', () => {
         {
           errorType: 'NotRegisteredError',
           errorCode: 500,
-          message: 'No SQL processor registered for SQL_IDENTIFIER',
+          message: 'No SQL processor registered for token type: SQL_IDENTIFIER',
         },
       );
     });

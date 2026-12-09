@@ -1,5 +1,6 @@
 import {
   InvalidOperationError,
+  processSQL,
   processSQLToken,
   SQLIdentifier,
   SQLProcessor,
@@ -11,6 +12,7 @@ import {
   type SQLImmutableTimestampFunctions,
   type SQLIndexReference,
   type SQLJSONDocumentIndexTarget,
+  type SQLJSONField,
   type SQLJSONPathTarget,
   type SQLProcessorContext,
   type SQLRenameTable,
@@ -90,20 +92,41 @@ export const SQLiteJSONDocumentIndexTargetProcessor: SQLProcessor<SQLJSONDocumen
     },
   });
 
+const jsonFieldExpression = (
+  addSource: () => void,
+  { path, collation }: Omit<SQLJSONField, 'source' | 'sqlTokenType'>,
+  context: SQLProcessorContext,
+): void => {
+  context.builder.addSQL('json_extract(');
+  addSource();
+  context.builder.addSQL(`, ${SQLiteJSON.path(path).value})`);
+  if (collation !== undefined && collation.collation !== 'binary') {
+    context.builder.addSQL(' ');
+    processSQLToken(collation, context);
+  }
+};
+
+export const SQLiteJSONFieldProcessor: SQLProcessor<SQLJSONField> =
+  SQLProcessor({
+    canHandle: 'SQL_JSON_FIELD',
+    handle: (token, context) =>
+      jsonFieldExpression(
+        () => processSQL(token.source, context),
+        token,
+        context,
+      ),
+  });
+
 export const SQLiteJSONPathTargetProcessor: SQLProcessor<SQLJSONPathTarget> =
   SQLProcessor({
     canHandle: 'SQL_JSON_PATH_TARGET',
     handle: (token, context) => {
-      context.builder.addSQL('(json_extract(');
-      addIdentifier(token.columnName, context);
-      context.builder.addSQL(`, ${SQLiteJSON.path(token.path).value})`);
-      if (
-        token.collation !== undefined &&
-        token.collation.collation !== 'binary'
-      ) {
-        context.builder.addSQL(' ');
-        processSQLToken(token.collation, context);
-      }
+      context.builder.addSQL('(');
+      jsonFieldExpression(
+        () => addIdentifier(token.columnName, context),
+        token,
+        context,
+      );
       context.builder.addSQL(')');
     },
   });

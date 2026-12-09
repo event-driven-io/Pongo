@@ -1,10 +1,11 @@
 import { InvalidOperationError } from '../../../errors';
-import type { AnyColumnTypeToken, SQLCollation } from '../../../sql';
+import type {
+  AnyColumnTypeToken,
+  JSONFieldOptions,
+  SQLCollation,
+} from '../../../sql';
 
-export type JSONPathIndexTargetOptions = Readonly<{
-  type?: AnyColumnTypeToken | undefined;
-  collation?: SQLCollation | undefined;
-}>;
+export type JSONPathIndexTargetOptions = JSONFieldOptions;
 
 export type IndexTarget =
   | Readonly<{

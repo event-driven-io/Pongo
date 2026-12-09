@@ -1,0 +1,244 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'vitest';
+import {
+  createIndexSQL,
+  jsonPathIndexTarget,
+  JSONSerializer,
+  SQL,
+  type JSONPathIndexTargetOptions,
+} from '../../../../../core';
+import { pgFormatter } from '../formatter';
+import { PostgreSQLJSON } from '../json';
+
+const format = (sql: SQL): string =>
+  pgFormatter.format(sql, { serializer: JSONSerializer }).query;
+
+const formatWithParams = (sql: SQL) =>
+  pgFormatter.format(sql, { serializer: JSONSerializer });
+
+const tags = SQL.json.field('data', 'tags', { type: SQL.column.type.JSONB() });
+
+describe('PostgreSQL JSON fields', () => {
+  it('reads a top-level JSON value with the single-key operator', () => {
+    assert.strictEqual(
+      format(
+        SQL`${SQL.json.field('data', ['age'], { type: SQL.column.type.JSONB() })}`,
+      ),
+      "data -> 'age'",
+    );
+  });
+
+  it('reads a nested JSON value with the path operator', () => {
+    assert.strictEqual(
+      format(
+        SQL`${SQL.json.field('data', ['profile', 'age'], {
+          type: SQL.column.type.JSONB(),
+        })}`,
+      ),
+      "data #> '{profile,age}'",
+    );
+  });
+
+  it('reads text with the requested collation', () => {
+    assert.strictEqual(
+      format(
+        SQL`${SQL.json.field('data', ['name'], { collation: SQL.collation.Binary })}`,
+      ),
+      'data #>> \'{name}\' COLLATE "C"',
+    );
+  });
+
+  it('reads text without collation by default', () => {
+    assert.strictEqual(
+      format(SQL`${SQL.json.field('data', ['name'])}`),
+      "data #>> '{name}'",
+    );
+  });
+
+  it('reads a value from an SQL expression', () => {
+    assert.strictEqual(
+      format(
+        SQL`${SQL.json.field(SQL`element.value`, ['age'], {
+          type: SQL.column.type.JSONB(),
+        })}`,
+      ),
+      "element.value -> 'age'",
+    );
+  });
+
+  it('keeps a dotted key as one key', () => {
+    assert.strictEqual(
+      format(
+        SQL`${SQL.json.field('data', ['user.age'], { type: SQL.column.type.JSONB() })}`,
+      ),
+      "data -> 'user.age'",
+    );
+  });
+
+  describe('reads a field the same way as an index on it', () => {
+    const cases: [string, readonly string[], JSONPathIndexTargetOptions][] = [
+      ['text', ['profile', 'email'], {}],
+      ['binary text', ['email'], { collation: SQL.collation.Binary }],
+      ['JSON', ['age'], { type: SQL.column.type.JSONB() }],
+      ['nested JSON', ['profile', 'age'], { type: SQL.column.type.JSONB() }],
+      ['number', ['age'], { type: SQL.column.type.Double }],
+      ['timestamp', ['created'], { type: SQL.column.type.Timestamptz }],
+    ];
+
+    for (const [name, path, options] of cases)
+      it(name, () => {
+        const index = format(
+          createIndexSQL(
+            {
+              columnNames: [],
+              isUnique: false,
+              target: jsonPathIndexTarget('data', path, options),
+            },
+            {
+              databaseSchemaName: 'public',
+              tableName: 'users',
+              indexName: 'users_idx',
+            },
+          ),
+        );
+        const field = format(SQL`${SQL.json.field('data', path, options)}`);
+
+        assert.ok(
+          index.endsWith(`((${field}))`),
+          `${index} does not read ${field}`,
+        );
+      });
+  });
+
+  describe('JSON value types', () => {
+    it('checks the type of a JSON field', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.isType(tags, 'value_type:json:array')}`),
+        "jsonb_typeof(data -> 'tags') = 'array'",
+      );
+    });
+
+    it('names each JSON type as PostgreSQL does', () => {
+      const types = [
+        ['value_type:json:object', 'object'],
+        ['value_type:json:array', 'array'],
+        ['value_type:json:string', 'string'],
+        ['value_type:json:number', 'number'],
+        ['value_type:json:boolean', 'boolean'],
+        ['value_type:json:null', 'null'],
+      ] as const;
+
+      for (const [type, name] of types)
+        assert.strictEqual(
+          format(SQL`${SQL.json.isType(SQL`value`, type)}`),
+          `jsonb_typeof(value) = '${name}'`,
+        );
+    });
+
+    it('checks the type of an array element', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.isType(SQL.json.element('item'), 'value_type:json:object')}`,
+        ),
+        "jsonb_typeof(item.value) = 'object'",
+      );
+    });
+  });
+
+  describe('JSON arrays', () => {
+    it('counts array elements', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.arrayLength(tags)}`),
+        "jsonb_array_length(data -> 'tags')",
+      );
+    });
+
+    it('lists array elements as rows', () => {
+      assert.strictEqual(
+        format(
+          SQL`SELECT 1 FROM ${SQL.json.elements(tags, { alias: 'item' })} WHERE ${SQL.json.element('item')} = 'null'::jsonb`,
+        ),
+        "SELECT 1 FROM jsonb_array_elements(data -> 'tags') AS item(value) WHERE item.value = 'null'::jsonb",
+      );
+    });
+
+    it('names the column of listed elements', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.elements(SQL`value`, { alias: 'item', valueColumn: 'data' })}`,
+        ),
+        'jsonb_array_elements(value) AS item(data)',
+      );
+    });
+  });
+
+  describe('membership', () => {
+    it('compares a JSON field with JSON values', () => {
+      const { query, params } = formatWithParams(
+        SQL`${SQL.in(tags, [1, 'a'])}`,
+      );
+
+      assert.strictEqual(query, "data -> 'tags' = ANY ($1::jsonb[])");
+      assert.deepStrictEqual(params, [['1', '"a"']]);
+    });
+
+    it('compares a text field with text values', () => {
+      const { query, params } = formatWithParams(
+        SQL`${SQL.in(
+          SQL.json.field('data', 'name', { collation: SQL.collation.Binary }),
+          ['a', 'b'],
+        )}`,
+      );
+
+      assert.strictEqual(
+        query,
+        'data #>> \'{name}\' COLLATE "C" = ANY ($1::text[])',
+      );
+      assert.deepStrictEqual(params, [['a', 'b']]);
+    });
+
+    it('compares an array element with JSON values', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.in(SQL.json.element('item'), [1])}`),
+        'item.value = ANY ($1::jsonb[])',
+      );
+    });
+  });
+
+  describe('JSON documents', () => {
+    it('checks that a document contains a JSON value', () => {
+      const { query, params } = formatWithParams(
+        SQL`${SQL.json.contains('data', '{"a":1}')}`,
+      );
+
+      assert.strictEqual(query, 'data @> $1::jsonb');
+      assert.deepStrictEqual(params, ['{"a":1}']);
+    });
+
+    it('checks that a JSON path matches', () => {
+      const { query, params } = formatWithParams(
+        SQL`${SQL.json.matchesPath(tags, '$ ? (@ == 1)')}`,
+      );
+
+      assert.strictEqual(query, "data -> 'tags' @? $1::jsonpath");
+      assert.deepStrictEqual(params, ['$ ? (@ == 1)']);
+    });
+
+    it('lists the values a JSON path finds as rows', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.pathValues('data', '$."a"', { alias: 'found' })}`,
+        ),
+        'jsonb_path_query(data, $1::jsonpath) AS found(value)',
+      );
+    });
+
+    it('encodes a field path as a JSON path', () => {
+      assert.strictEqual(
+        PostgreSQLJSON.jsonPath('profile.user name'),
+        '$."profile"."user name"',
+      );
+      assert.strictEqual(PostgreSQLJSON.jsonPath(['a.b']), '$."a.b"');
+    });
+  });
+});

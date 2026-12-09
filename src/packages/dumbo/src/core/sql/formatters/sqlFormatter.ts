@@ -6,11 +6,12 @@ import {
 } from '../parametrizedSQL';
 import {
   defaultProcessorsRegistry,
+  processSQL,
   type SQLProcessorContext,
   type SQLProcessorsReadonlyRegistry,
 } from '../processors';
 import { SQL } from '../sql';
-import { isTokenizedSQL, TokenizedSQL } from '../tokenizedSQL';
+import { isTokenizedSQL, type TokenizedSQL } from '../tokenizedSQL';
 import { SQLValueMapper, type MapSQLParamValueOptions } from '../valueMappers';
 
 export interface SQLFormatter {
@@ -64,33 +65,12 @@ export const SQLFormatter = ({
       mapParamPlaceholder: mapper.mapPlaceholder,
     });
 
-    let paramIndex = 0;
-
-    for (let i = 0; i < merged.sqlChunks.length; i++) {
-      const sqlChunk = merged.sqlChunks[i]!;
-
-      if (sqlChunk !== TokenizedSQL.paramPlaceholder) {
-        builder.addSQL(sqlChunk);
-        continue;
-      }
-
-      const token = merged.sqlTokens[paramIndex++]!;
-
-      const processor = registry.get(token.sqlTokenType);
-
-      if (!processor) {
-        throw new NotRegisteredError(
-          `No SQL processor registered for token type: ${token.sqlTokenType}`,
-        );
-      }
-
-      processor.handle(token, {
-        builder,
-        processorsRegistry: registry,
-        serializer,
-        mapper,
-      });
-    }
+    processSQL(merged, {
+      builder,
+      processorsRegistry: registry,
+      serializer,
+      mapper,
+    });
 
     return builder.build();
   };

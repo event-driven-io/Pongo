@@ -1,5 +1,6 @@
 import { withProps } from '../../utils/withProps';
-import type { AnyColumnTypeToken } from './columnTokens';
+import type { TokenizedSQL } from '../tokenizedSQL';
+import type { AnyColumnTypeToken, JSONValueTypeName } from './columnTokens';
 import { isSQLToken, sqlToken } from './sqlTokenFactory';
 
 export type SQLToken<
@@ -117,6 +118,76 @@ export const SQLJSONPathTarget = sqlToken<SQLJSONPathTarget>(
   'SQL_JSON_PATH_TARGET',
 );
 
+export type SQLJSONField = SQLToken<
+  'SQL_JSON_FIELD',
+  {
+    source: TokenizedSQL;
+    path: readonly string[];
+    type?: AnyColumnTypeToken | undefined;
+    collation?: SQLCollation | undefined;
+  }
+>;
+export const SQLJSONField = sqlToken<SQLJSONField>('SQL_JSON_FIELD');
+
+export type SQLJSONElement = SQLToken<
+  'SQL_JSON_ELEMENT',
+  { alias?: string | undefined }
+>;
+export const SQLJSONElement = sqlToken<SQLJSONElement>('SQL_JSON_ELEMENT');
+
+export type SQLJSONValue = SQLJSONField | SQLJSONElement | TokenizedSQL;
+
+export type SQLJSONIsType = SQLToken<
+  'SQL_JSON_IS_TYPE',
+  { value: SQLJSONValue; type: JSONValueTypeName }
+>;
+export const SQLJSONIsType = sqlToken<SQLJSONIsType>('SQL_JSON_IS_TYPE');
+
+export type SQLJSONArrayLength = SQLToken<
+  'SQL_JSON_ARRAY_LENGTH',
+  { value: SQLJSONValue }
+>;
+export const SQLJSONArrayLength = sqlToken<SQLJSONArrayLength>(
+  'SQL_JSON_ARRAY_LENGTH',
+);
+
+export type SQLJSONElements = SQLToken<
+  'SQL_JSON_ELEMENTS',
+  {
+    value: SQLJSONValue;
+    alias?: string | undefined;
+    valueColumn?: string | undefined;
+  }
+>;
+export const SQLJSONElements = sqlToken<SQLJSONElements>('SQL_JSON_ELEMENTS');
+
+export type SQLJSONContains = SQLToken<
+  'SQL_JSON_CONTAINS',
+  { source: SQLJSONValue; json: string }
+>;
+export const SQLJSONContains = sqlToken<SQLJSONContains>('SQL_JSON_CONTAINS');
+
+export type SQLJSONMatchesPath = SQLToken<
+  'SQL_JSON_MATCHES_PATH',
+  { source: SQLJSONValue; jsonPath: string }
+>;
+export const SQLJSONMatchesPath = sqlToken<SQLJSONMatchesPath>(
+  'SQL_JSON_MATCHES_PATH',
+);
+
+export type SQLJSONPathValues = SQLToken<
+  'SQL_JSON_PATH_VALUES',
+  {
+    source: SQLJSONValue;
+    jsonPath: string;
+    alias: string;
+    valueColumn?: string | undefined;
+  }
+>;
+export const SQLJSONPathValues = sqlToken<SQLJSONPathValues>(
+  'SQL_JSON_PATH_VALUES',
+);
+
 export type SQLImmutableTimestampFunctions =
   SQLToken<'SQL_IMMUTABLE_TIMESTAMP_FUNCTIONS'>;
 export const SQLImmutableTimestampFunctions =
@@ -156,24 +227,27 @@ export const SQLArray = sqlToken<
 
 export type SQLIn = SQLToken<
   'SQL_IN',
-  { column: SQLIdentifier; values: SQLArray; mode?: SQLArrayMode }
+  {
+    column: SQLIdentifier | SQLJSONField | SQLJSONElement;
+    values: SQLArray;
+    mode?: SQLArrayMode;
+  }
 >;
 
 export const SQLIn = sqlToken<
   SQLIn,
-  { column: string; values: unknown[]; mode?: SQLArrayMode }
->('SQL_IN', ({ column, values, mode }) =>
-  mode !== undefined
-    ? {
-        column: SQLIdentifier.from(column),
-        values: SQLArray.from(values),
-        mode,
-      }
-    : {
-        column: SQLIdentifier.from(column),
-        values: SQLArray.from(values),
-      },
-);
+  {
+    column: string | SQLJSONField | SQLJSONElement;
+    values: unknown[];
+    mode?: SQLArrayMode;
+  }
+>('SQL_IN', ({ column, values, mode }) => {
+  const token = {
+    column: typeof column === 'string' ? SQLIdentifier.from(column) : column,
+    values: SQLArray.from(values),
+  };
+  return mode !== undefined ? { ...token, mode } : token;
+});
 
 export type SQLDefaultTokens = SQLIdentifier | SQLPlain | SQLLiteral | SQLArray;
 export type SQLDefaultTokensTypes = SQLDefaultTokens['sqlTokenType'];

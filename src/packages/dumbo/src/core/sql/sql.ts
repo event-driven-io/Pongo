@@ -11,9 +11,27 @@ import {
   SQLColumnTypeTokensFactory,
   SQLIdentifier,
   SQLIn,
+  SQLJSONArrayLength,
+  SQLJSONContains,
+  SQLJSONElement,
+  SQLJSONElements,
+  SQLJSONField,
+  SQLJSONIsType,
+  SQLJSONMatchesPath,
+  SQLJSONPathValues,
   SQLPlain,
+  type AnyColumnTypeToken,
+  type JSONValueTypeName,
+  type SQLJSONValue,
   type SQLArrayMode,
 } from './tokens';
+
+type JSONValue = SQLJSONField | SQLJSONElement | SQL;
+
+export type JSONFieldOptions = Readonly<{
+  type?: AnyColumnTypeToken | undefined;
+  collation?: SQLCollation | undefined;
+}>;
 
 /** A tokenized SQL statement created with the {@link SQL} template tag. */
 export type SQL = string & { __brand: 'sql' };
@@ -56,7 +74,7 @@ export type SQLTag = {
 
   /** Creates a SQL `IN`/native-array token for the provided column and values. */
   in: (
-    column: string,
+    column: string | SQLJSONField | SQLJSONElement,
     values: unknown[],
     options?: { mode?: SQLArrayMode },
   ) => SQLIn;
@@ -100,6 +118,44 @@ export type SQLTag = {
     Binary: SQLCollation;
     /** Compares text with the rules of a language, such as `fr` or `en-US`. */
     Locale: (locale: string) => SQLCollation;
+  };
+
+  /** JSON values stored in columns. */
+  json: {
+    /**
+     * Reads the value at a path of a JSON column or expression. A field read
+     * with the same options as a JSON path index renders the expression that
+     * index stores, so the database can use it.
+     */
+    field: (
+      source: string | SQL,
+      path: string | readonly string[],
+      options?: JSONFieldOptions,
+    ) => SQLJSONField;
+    /** Refers to the current element of the rows listed by `elements`. */
+    element: (alias?: string) => SQLJSONElement;
+    /** Checks that a JSON value has the given JSON type. */
+    isType: (value: JSONValue, type: JSONValueTypeName) => SQLJSONIsType;
+    /** Counts the elements of a JSON array. */
+    arrayLength: (value: JSONValue) => SQLJSONArrayLength;
+    /** Lists the elements of a JSON array as rows. */
+    elements: (
+      value: JSONValue,
+      options?: Readonly<{ alias?: string; valueColumn?: string }>,
+    ) => SQLJSONElements;
+    /** Checks that a JSON document contains the given JSON text. PostgreSQL only. */
+    contains: (source: string | JSONValue, json: string) => SQLJSONContains;
+    /** Checks that a JSON path finds a value. PostgreSQL only. */
+    matchesPath: (
+      source: string | JSONValue,
+      jsonPath: string,
+    ) => SQLJSONMatchesPath;
+    /** Lists the values a JSON path finds as rows. PostgreSQL only. */
+    pathValues: (
+      source: string | JSONValue,
+      jsonPath: string,
+      options: Readonly<{ alias: string; valueColumn?: string }>,
+    ) => SQLJSONPathValues;
   };
 
   /** Creates a schema column token for SQL generation. */
@@ -198,6 +254,16 @@ const isEmpty = (sql: SQL): boolean => {
   return false;
 };
 
+const jsonValue = (value: SQLJSONField | SQLJSONElement | SQL): SQLJSONValue =>
+  isTokenizedSQL(value) ? value : (value as SQLJSONField | SQLJSONElement);
+
+const jsonSource = (
+  source: string | SQLJSONField | SQLJSONElement | SQL,
+): SQLJSONValue =>
+  typeof source === 'string' && !isTokenizedSQL(source)
+    ? (createSQL`${SQLIdentifier.from(source)}` as unknown as TokenizedSQL)
+    : jsonValue(source as SQLJSONField | SQLJSONElement | SQL);
+
 const columnFactory = withProps(
   (input: Omit<SQLColumnToken, 'sqlTokenType'>): SQLColumnToken =>
     SQLColumnToken.from(input),
@@ -221,7 +287,7 @@ export const SQL: SQLTag = withProps(createSQL, {
   ): string =>
     describeSQL(sql, formatter, options?.serializer ?? JSONSerializer, options),
   in: (
-    column: string,
+    column: string | SQLJSONField | SQLJSONElement,
     values: unknown[],
     options?: { mode?: SQLArrayMode },
   ): SQLIn =>
@@ -249,6 +315,53 @@ export const SQL: SQLTag = withProps(createSQL, {
     Binary: SQLCollation.from({ collation: 'binary' }),
     Locale: (locale: string): SQLCollation =>
       SQLCollation.from({ collation: 'locale', locale }),
+  },
+  json: {
+    field: (
+      source: string | SQL,
+      path: string | readonly string[],
+      options: JSONFieldOptions = {},
+    ): SQLJSONField =>
+      SQLJSONField.from({
+        source: (typeof source === 'string'
+          ? createSQL`${SQLIdentifier.from(source)}`
+          : source) as unknown as TokenizedSQL,
+        path: typeof path === 'string' ? path.split('.') : path,
+        type: options.type,
+        collation: options.collation,
+      }),
+    element: (alias?: string): SQLJSONElement => SQLJSONElement.from({ alias }),
+    isType: (value: JSONValue, type: JSONValueTypeName): SQLJSONIsType =>
+      SQLJSONIsType.from({ value: jsonValue(value), type }),
+    arrayLength: (value: JSONValue): SQLJSONArrayLength =>
+      SQLJSONArrayLength.from({ value: jsonValue(value) }),
+    elements: (
+      value: JSONValue,
+      options: Readonly<{ alias?: string; valueColumn?: string }> = {},
+    ): SQLJSONElements =>
+      SQLJSONElements.from({
+        value: jsonValue(value),
+        alias: options.alias,
+        valueColumn: options.valueColumn,
+      }),
+    contains: (source: string | JSONValue, json: string): SQLJSONContains =>
+      SQLJSONContains.from({ source: jsonSource(source), json }),
+    matchesPath: (
+      source: string | JSONValue,
+      jsonPath: string,
+    ): SQLJSONMatchesPath =>
+      SQLJSONMatchesPath.from({ source: jsonSource(source), jsonPath }),
+    pathValues: (
+      source: string | JSONValue,
+      jsonPath: string,
+      options: Readonly<{ alias: string; valueColumn?: string }>,
+    ): SQLJSONPathValues =>
+      SQLJSONPathValues.from({
+        source: jsonSource(source),
+        jsonPath,
+        alias: options.alias,
+        valueColumn: options.valueColumn,
+      }),
   },
   column: columnFactory,
 });
