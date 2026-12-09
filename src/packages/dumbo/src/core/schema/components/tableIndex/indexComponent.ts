@@ -103,7 +103,7 @@ export type IndexComponentOptions<
   target?: IndexTarget | undefined;
   sql?: ((context: IndexSQLContext) => SQL) | undefined;
   tableReference?: SQLTableReference | undefined;
-  replaceOnChange?: boolean | undefined;
+  dropIfExists?: boolean | undefined;
   renamedFrom?: string | undefined;
   migrations?:
     | ((indexReference: SQLIndexReference) => ReadonlyArray<SQLMigration>)
@@ -172,7 +172,7 @@ const generatedIndexMigrations = (
     isUnique: boolean;
     target?: IndexTarget | undefined;
     sql?: ((context: IndexSQLContext) => SQL) | undefined;
-    replaceOnChange?: boolean | undefined;
+    dropIfExists?: boolean | undefined;
     renamedFrom?: string | undefined;
   }>,
 ): ReadonlyArray<SQLMigration> => [
@@ -195,17 +195,18 @@ const generatedIndexMigrations = (
         ),
       ]
     : []),
-  sqlMigration(
-    indexMigrationName(identifier, index.kind),
-    [createIndexSQL(index, identifier)],
-    index.replaceOnChange === false
-      ? undefined
-      : {
-          revertOnHashMismatch: [
-            SQL`${SQLDropIndex.from({ index: SQLIndexReference.from(identifier) })}`,
-          ],
-        },
-  ),
+  index.dropIfExists === true
+    ? sqlMigration(
+        indexMigrationName(identifier, index.kind),
+        [
+          SQL`${SQLDropIndex.from({ index: SQLIndexReference.from(identifier) })}`,
+          createIndexSQL(index, identifier),
+        ],
+        { ignoreHashMismatch: true, reapplyOnHashMismatch: true },
+      )
+    : sqlMigration(indexMigrationName(identifier, index.kind), [
+        createIndexSQL(index, identifier),
+      ]),
 ];
 
 const usesTimestampType = (target: IndexTarget | undefined): boolean =>

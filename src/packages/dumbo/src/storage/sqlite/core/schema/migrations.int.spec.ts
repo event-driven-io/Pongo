@@ -103,6 +103,34 @@ describe('Migration Integration Tests', () => {
         );
       });
 
+      it('drops an index and creates it again when it drops if exists and its definition changes', async () => {
+        const users = (isUnique: boolean) =>
+          tableComponent({
+            tableName: 'users',
+            migrations: () => [
+              sqlMigration('app:users:001:create-table', [
+                SQL`CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT NOT NULL)`,
+              ]),
+            ],
+            indexes: {
+              email: indexComponent({
+                indexName: 'users_email_idx',
+                columnNames: ['email'],
+                isUnique,
+                dropIfExists: true,
+              }),
+            },
+          });
+        await runSQLMigrations(pool, users(false).migrations());
+
+        await runSQLMigrations(pool, users(true).migrations());
+
+        const indexes = await pool.execute.query<{ sql: string }>(
+          SQL`SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'users_email_idx'`,
+        );
+        assert.match(indexes.rows[0]!.sql, /CREATE UNIQUE INDEX/);
+      });
+
       it('renames an index by recreating it under the new name', async () => {
         const users = (emailIndex: AnyIndexComponent) =>
           tableComponent({

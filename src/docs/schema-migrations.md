@@ -130,6 +130,26 @@ Under `CreateOrUpdate`, `collection.rename(newName)` renames the table immediate
 
 Under `EnsureMigrated` and `None`, `rename()` registers the rename migration, and the table keeps its old name until your deployment step calls `db.schema.migrate()`. Until then, under `EnsureMigrated`, operations on the renamed collection throw `PendingMigrationsError`. Under `None`, they fail with the database error for the missing table.
 
+## Changing an index
+
+Pongo creates each declared index in its own migration, named after the index. If you change an index and keep its name, the SQL of that migration changes, and by default the next migration throws `Migration hash mismatch for "index:pongo_index:users:users_email_idx:create"`. Pongo does not rebuild the index on its own, because rebuilding an index on a large table takes time and blocks writes to it.
+
+To let Pongo rebuild an index when its definition changes, set `dropIfExists`:
+
+<<< @/../packages/pongo/src/storage/postgresql/pg/migrations/changingIndexes.int.spec.ts#drop-if-exists{ts}
+
+The index migration then drops the index before it creates it. When you change the definition, the next migration drops the old index, creates the new one, and records the new hash. Turning the option on for an existing index also changes its SQL, so that index is rebuilt once.
+
+Indexes declared with `pongoSchema.index()` before version 0.17 compare strings with the database collation. They now compare them byte by byte, as MongoDB does, so their SQL changed. After upgrading, set `dropIfExists: true` on each of them, or the migration throws the hash mismatch above.
+
+## Adding your own migrations
+
+To run your own SQL with the schema migrations, add a Dumbo extension with `migrations` to the database. Pongo runs them after the collections and their indexes, once per database. `dumboSchema`, `SQL`, and `sqlMigration` come from `@event-driven-io/dumbo`:
+
+<<< @/../packages/pongo/src/storage/postgresql/pg/migrations/changingIndexes.int.spec.ts#own-migrations{ts}
+
+This example replaces the index `users_email_idx` with `users_email_uq` and drops the old one. The migration that created the old index stays in the history, but Pongo no longer checks it, because no index declares it.
+
 ## Several application instances
 
 PostgreSQL uses an advisory lock to run migrations one batch at a time. After acquiring the lock, each run checks migration history again. If another run has already applied a migration with the same SQL hash, it skips that migration.

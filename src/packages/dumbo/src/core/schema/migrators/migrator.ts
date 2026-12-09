@@ -123,7 +123,8 @@ type PreparedSQLMigration = {
 };
 
 type PendingSQLMigration = PreparedSQLMigration & {
-  mode: 'apply' | 'rerun' | 'overrideHash';
+  overrideHash: boolean;
+  recorded: boolean;
 };
 
 export class PendingMigrationsError extends Error {
@@ -339,12 +340,12 @@ const applySQLMigrations = async (
     await execute.batchCommand(sqls, commandOptions);
   }
 
-  for (const { migration, sqlHash, sqls, mode } of pending) {
+  for (const { migration, sqlHash, sqls, overrideHash, recorded } of pending) {
     const record = { name: migration.name, sqlHash };
     try {
       await execute.batchCommand(
         [
-          mode !== 'apply'
+          recorded
             ? overrideMigrationHashSQL(record, migrationTableReference)
             : recordMigrationSQL(record, migrationTableReference),
           ...sqls,
@@ -352,11 +353,7 @@ const applySQLMigrations = async (
         commandOptions,
       );
       tracer.info(
-        mode === 'overrideHash'
-          ? 'migration-hash-overridden'
-          : mode === 'rerun'
-            ? 'migration-rerun'
-            : 'migration-applied',
+        overrideHash ? 'migration-hash-overridden' : 'migration-applied',
         {
           migrationName: migration.name,
         },
@@ -376,7 +373,7 @@ const migrationRunResult = (
   pending: ReadonlyArray<PendingSQLMigration>,
 ): RunSQLMigrationsResult => {
   const applied = pending
-    .filter(({ mode }) => mode !== 'overrideHash')
+    .filter(({ overrideHash }) => !overrideHash)
     .map(({ migration }) => migration);
   return {
     applied,
@@ -462,12 +459,7 @@ const inspectSQLMigrations = async (
     );
     if (sqls.length === 0) continue;
     const sqlHash = await getMigrationHash(sqls, formatter);
-    const preparedHash = preparedHashes.get(migration.name);
-    if (preparedHash === sqlHash) continue;
-    if (preparedHash !== undefined)
-      throw new InvalidOperationError(
-        `Migration "${migration.name}" is declared twice with different SQL.`,
-      );
+    if (preparedHashes.get(migration.name) === sqlHash) continue;
     preparedHashes.set(migration.name, sqlHash);
     const preparedMigration = { migration, sqls, sqlHash };
     const pendingMigration = selectPendingMigration(
@@ -502,7 +494,7 @@ const selectPendingMigration = (
   options: MigratorOptions<SQLTimeouts> & { overrideMigrationHashes?: boolean },
 ): PendingSQLMigration | undefined => {
   if (recordedHash === undefined)
-    return { migration, sqls, sqlHash, mode: 'apply' };
+    return { migration, sqls, sqlHash, overrideHash: false, recorded: false };
 
   if (recordedHash === sqlHash) {
     tracer.info('migration-already-applied', {
@@ -512,15 +504,13 @@ const selectPendingMigration = (
   }
 
   if (options.overrideMigrationHashes)
-    return { migration, sqls: [], sqlHash, mode: 'overrideHash' };
+    return { migration, sqls: [], sqlHash, overrideHash: true, recorded: true };
 
-  if (migration.revertOnHashMismatch !== undefined)
-    return {
-      migration,
-      sqls: [...migration.revertOnHashMismatch, ...sqls],
-      sqlHash,
-      mode: 'rerun',
-    };
+  if (
+    migration.ignoreHashMismatch === true &&
+    migration.reapplyOnHashMismatch === true
+  )
+    return { migration, sqls, sqlHash, overrideHash: false, recorded: true };
 
   if (
     migration.ignoreHashMismatch !== true &&
