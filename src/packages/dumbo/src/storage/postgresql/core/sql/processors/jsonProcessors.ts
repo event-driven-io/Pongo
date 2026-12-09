@@ -4,7 +4,13 @@ import {
   processSQL,
   processSQLToken,
   SQLProcessor,
+  SQL,
+  type SQLJSONAppend,
   type SQLJSONArrayLength,
+  type SQLJSONMerge,
+  type SQLJSONOf,
+  type SQLJSONRemove,
+  type SQLJSONSet,
   type SQLJSONContains,
   type SQLJSONElement,
   type SQLJSONElements,
@@ -16,10 +22,15 @@ import {
   type SQLJSONMatchesPath,
   type SQLJSONPathValues,
   type SQLJSONValue,
+  type SQLJSONSetValue,
   type SQLProcessorContext,
 } from '../../../../../core';
+import { PostgreSQLJSON } from '../json';
 
-const addJSONValue = (value: SQLJSONValue, context: SQLProcessorContext) =>
+const addJSONValue = (
+  value: SQLJSONValue | SQLJSONSetValue,
+  context: SQLProcessorContext,
+) =>
   isTokenizedSQL(value)
     ? processSQL(value, context)
     : processSQLToken(value, context);
@@ -179,6 +190,63 @@ export const PostgreSQLJSONPathValuesProcessor: SQLProcessor<SQLJSONPathValues> 
     },
   });
 
+export const PostgreSQLJSONMergeProcessor: SQLProcessor<SQLJSONMerge> =
+  SQLProcessor({
+    canHandle: 'SQL_JSON_MERGE',
+    handle: ({ target, json }, context) => {
+      addJSONValue(target, context);
+      context.builder.addSQL(' || ');
+      context.builder.addParam(json);
+      context.builder.addSQL('::jsonb');
+    },
+  });
+
+export const PostgreSQLJSONRemoveProcessor: SQLProcessor<SQLJSONRemove> =
+  SQLProcessor({
+    canHandle: 'SQL_JSON_REMOVE',
+    handle: ({ target, path }, context) => {
+      addJSONValue(target, context);
+      context.builder.addSQL(
+        path.length === 1
+          ? ` - ${SQL.literal(path[0]!).value}`
+          : ` #- ${PostgreSQLJSON.path(path).value}`,
+      );
+    },
+  });
+
+export const PostgreSQLJSONSetProcessor: SQLProcessor<SQLJSONSet> =
+  SQLProcessor({
+    canHandle: 'SQL_JSON_SET',
+    handle: ({ target, path, value }, context) => {
+      context.builder.addSQL('jsonb_set(');
+      addJSONValue(target, context);
+      context.builder.addSQL(`, ${PostgreSQLJSON.path(path).value}, `);
+      addJSONValue(value, context);
+      context.builder.addSQL(', true)');
+    },
+  });
+
+export const PostgreSQLJSONOfProcessor: SQLProcessor<SQLJSONOf> = SQLProcessor({
+  canHandle: 'SQL_JSON_OF',
+  handle: ({ value }, context) => {
+    context.builder.addSQL('to_jsonb(');
+    processSQL(value, context);
+    context.builder.addSQL(')');
+  },
+});
+
+export const PostgreSQLJSONAppendProcessor: SQLProcessor<SQLJSONAppend> =
+  SQLProcessor({
+    canHandle: 'SQL_JSON_APPEND',
+    handle: ({ array, json }, context) => {
+      context.builder.addSQL('COALESCE(');
+      addJSONValue(array, context);
+      context.builder.addSQL(", '[]'::jsonb) || jsonb_build_array(");
+      context.builder.addParam(json);
+      context.builder.addSQL('::jsonb)');
+    },
+  });
+
 export const postgreSQLJSONProcessors = [
   PostgreSQLJSONElementProcessor,
   PostgreSQLJSONIsTypeProcessor,
@@ -190,4 +258,9 @@ export const postgreSQLJSONProcessors = [
   PostgreSQLJSONContainsProcessor,
   PostgreSQLJSONMatchesPathProcessor,
   PostgreSQLJSONPathValuesProcessor,
+  PostgreSQLJSONMergeProcessor,
+  PostgreSQLJSONRemoveProcessor,
+  PostgreSQLJSONSetProcessor,
+  PostgreSQLJSONOfProcessor,
+  PostgreSQLJSONAppendProcessor,
 ] as const;

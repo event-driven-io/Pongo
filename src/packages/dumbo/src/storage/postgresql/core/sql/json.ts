@@ -38,15 +38,8 @@ const textField = (source: SQL, path: string): SQL => {
     : SQL`${source} #>> ${PostgreSQLJSON.path(path)}`;
 };
 
-const jsonPath = (path: string | readonly string[]): string =>
-  '$' +
-  pathParts(path)
-    .map((part) => `.${JSON.stringify(part)}`)
-    .join('');
-
 export const PostgreSQLJSON = {
   field,
-  jsonPath,
   fieldOperator,
   path,
   textField,

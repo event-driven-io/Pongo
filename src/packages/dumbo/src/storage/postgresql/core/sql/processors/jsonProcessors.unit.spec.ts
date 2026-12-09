@@ -8,7 +8,6 @@ import {
   type JSONPathIndexTargetOptions,
 } from '../../../../../core';
 import { pgFormatter } from '../formatter';
-import { PostgreSQLJSON } from '../json';
 
 const format = (sql: SQL): string =>
   pgFormatter.format(sql, { serializer: JSONSerializer }).query;
@@ -235,10 +234,10 @@ describe('PostgreSQL JSON fields', () => {
 
     it('encodes a field path as a JSON path', () => {
       assert.strictEqual(
-        PostgreSQLJSON.jsonPath('profile.user name'),
+        SQL.json.path('profile.user name'),
         '$."profile"."user name"',
       );
-      assert.strictEqual(PostgreSQLJSON.jsonPath(['a.b']), '$."a.b"');
+      assert.strictEqual(SQL.json.path(['a.b']), '$."a.b"');
     });
   });
 
@@ -351,6 +350,68 @@ describe('PostgreSQL JSON fields', () => {
         "SELECT 1 FROM (VALUES ($1::jsonb[])) AS membership(candidates) WHERE data -> 'tags' = ANY (membership.candidates) OR item.value = ANY (membership.candidates)",
       );
       assert.deepStrictEqual(params, [['1', '"a"']]);
+    });
+  });
+
+  describe('JSON document changes', () => {
+    it('merges top-level fields into a document', () => {
+      const { query, params } = formatWithParams(
+        SQL`${SQL.json.merge('data', '{"a":1}')}`,
+      );
+
+      assert.strictEqual(query, 'data || $1::jsonb');
+      assert.deepStrictEqual(params, ['{"a":1}']);
+    });
+
+    it('removes a top-level field with the key operator', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.remove('data', ['user.name'])}`),
+        "data - 'user.name'",
+      );
+    });
+
+    it('removes a nested field with the path operator', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.remove('data', ['profile', 'age'])}`),
+        "data #- '{profile,age}'",
+      );
+    });
+
+    it('sets a value at a path, creating a missing field', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.set('data', ['profile', 'age'], SQL.json.value(SQL.literal('1')))}`,
+        ),
+        "jsonb_set(data, '{profile,age}', '1'::jsonb, true)",
+      );
+    });
+
+    it('reads a dotted path as nested keys', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.set(SQL`${SQL.json.remove('data', 'profile.age')}`, 'profile.age', SQL.json.value(SQL.literal('1')))}`,
+        ),
+        "jsonb_set(data #- '{profile,age}', '{profile,age}', '1'::jsonb, true)",
+      );
+    });
+
+    it('turns an SQL value into JSON', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.of(SQL`1 + 2`)}`),
+        'to_jsonb(1 + 2)',
+      );
+    });
+
+    it('appends a value to an array, starting one when it is missing', () => {
+      const { query, params } = formatWithParams(
+        SQL`${SQL.json.append(tags, '"x"')}`,
+      );
+
+      assert.strictEqual(
+        query,
+        "COALESCE(data -> 'tags', '[]'::jsonb) || jsonb_build_array($1::jsonb)",
+      );
+      assert.deepStrictEqual(params, ['"x"']);
     });
   });
 });

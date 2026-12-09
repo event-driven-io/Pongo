@@ -1,6 +1,5 @@
 import type { JSONSerializer } from '@event-driven-io/dumbo';
 import { JSONParam, SQL } from '@event-driven-io/dumbo';
-import { PostgreSQLJSON } from '@event-driven-io/dumbo/postgresql';
 import {
   objectEntries,
   type $inc,
@@ -37,7 +36,7 @@ export const buildSetQuery = <T>(
   currentUpdateQuery: SQL,
   serializer: JSONSerializer,
 ): SQL =>
-  SQL`${currentUpdateQuery} || ${JSONParam.value(set, serializer)}::jsonb`;
+  SQL`${SQL.json.merge(currentUpdateQuery, JSONParam.value(set, serializer))}`;
 
 export const buildUnsetQuery = <T>(
   unset: $unset<T>,
@@ -45,7 +44,7 @@ export const buildUnsetQuery = <T>(
 ): SQL => {
   let query = currentUpdateQuery;
   for (const key of Object.keys(unset)) {
-    query = SQL`${query} - ${key}`;
+    query = SQL`${SQL.json.remove(query, [key])}`;
   }
   return query;
 };
@@ -55,10 +54,12 @@ export const buildIncQuery = <T>(
   currentUpdateQuery: SQL,
 ): SQL => {
   for (const [key, value] of Object.entries(inc)) {
-    currentUpdateQuery =
+    const current = SQL.json.field('data', key);
+    const incremented =
       typeof value === 'bigint'
-        ? SQL`jsonb_set(${currentUpdateQuery}, ${PostgreSQLJSON.path(key)}, to_jsonb((COALESCE((${PostgreSQLJSON.textField(SQL`data`, key)})::BIGINT, 0) + ${value})::TEXT), true)`
-        : SQL`jsonb_set(${currentUpdateQuery}, ${PostgreSQLJSON.path(key)}, to_jsonb(COALESCE((${PostgreSQLJSON.textField(SQL`data`, key)})::NUMERIC, 0) + ${value}), true)`;
+        ? SQL`(COALESCE((${current})::BIGINT, 0) + ${value})::TEXT`
+        : SQL`COALESCE((${current})::NUMERIC, 0) + ${value}`;
+    currentUpdateQuery = SQL`${SQL.json.set(currentUpdateQuery, key, SQL.json.of(incremented))}`;
   }
   return currentUpdateQuery;
 };
@@ -69,8 +70,14 @@ export const buildPushQuery = <T>(
   serializer: JSONSerializer,
 ): SQL => {
   for (const [key, value] of Object.entries(push)) {
-    const serializedValue = JSONParam.arrayContaining(value, serializer);
-    currentUpdateQuery = SQL`jsonb_set(${currentUpdateQuery}, ${PostgreSQLJSON.path(key)}, (coalesce(${PostgreSQLJSON.field(SQL`data`, key)}, '[]'::jsonb) || ${serializedValue}::jsonb), true)`;
+    const current = SQL.json.field('data', key, {
+      type: SQL.column.type.JSONB(),
+    });
+    currentUpdateQuery = SQL`${SQL.json.set(
+      currentUpdateQuery,
+      key,
+      SQL.json.append(current, JSONParam.value(value, serializer)),
+    )}`;
   }
   return currentUpdateQuery;
 };
