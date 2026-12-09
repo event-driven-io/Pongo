@@ -1379,7 +1379,25 @@ export const positionalFilterCases: Omit<FilterCase, 'name'>[] = [
   },
 ];
 
-export const knownDifferenceCases: (FilterCase & { mongoDB: string[] })[] = [
+export type FilterDatabase = 'PostgreSQL' | 'SQLite';
+
+export const knownDifferenceCases: (FilterCase & {
+  mongoDB: string[];
+  database?: FilterDatabase;
+})[] = [
+  {
+    name: 'embedded document equality ignores field order on PostgreSQL',
+    filter: { objects: { $eq: { a: 1, b: 2 } } },
+    documents: [
+      { _id: '1', objects: { a: 1, b: 2 } },
+      { _id: '2', objects: { b: 2, a: 1 } },
+      { _id: '3', objects: [{ b: 2, a: 1 }] },
+      { _id: '4', objects: [{ a: 1, b: 2 }] },
+    ],
+    matches: ['1', '2', '3', '4'],
+    mongoDB: ['1', '4'],
+    database: 'PostgreSQL',
+  },
   {
     name: 'embedded document equality matches documents containing the fields',
     filter: { entries: { name: 'target' } },

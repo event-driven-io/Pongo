@@ -6,6 +6,7 @@ import {
   positionalFilterCases,
   traversalFilterCases,
   type FilterCase,
+  type FilterDatabase,
   type FilterDocument,
 } from './filterCompatibility.cases';
 
@@ -25,9 +26,10 @@ const idsOf = (documents: { _id: string }[]) =>
 export const testFilterCompatibility = (
   factory: FilterCompatibilityFactory,
   options: {
+    database: FilterDatabase;
     positionalPaths?: boolean;
     reference?: FilterReference;
-  } = {},
+  },
 ) => {
   describe('filter matching features', () => {
     let fixture: Awaited<ReturnType<FilterCompatibilityFactory>>;
@@ -65,11 +67,15 @@ export const testFilterCompatibility = (
     describe('known differences from MongoDB', () => {
       it.each(knownDifferenceCases)(
         '$name',
-        async ({ documents, filter, matches, mongoDB }) => {
+        async ({ documents, filter, matches, mongoDB, database }) => {
           if (options.reference)
             expect(await options.reference(documents, filter)).toEqual(mongoDB);
           await given(documents);
-          expect(idsOf(await fixture.collection.find(filter))).toEqual(matches);
+          expect(idsOf(await fixture.collection.find(filter))).toEqual(
+            database === undefined || database === options.database
+              ? matches
+              : mongoDB,
+          );
         },
       );
     });

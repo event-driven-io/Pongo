@@ -102,7 +102,7 @@ The MongoDB shim converts these counts with `Number(...)` to match the MongoDB A
 
 ## Embedded document filters
 
-A filter value that is a plain object without operators matches documents that contain those fields, even when the embedded document has more fields. `{ address: { city: 'Paris' } }` works like `{ 'address.city': 'Paris' }`. MongoDB treats the same filter as an exact match of the whole embedded document. To get an exact match in Pongo, use `$eq`: `{ address: { $eq: { city: 'Paris' } } }`. Pongo does not compare the order of fields, because PostgreSQL `JSONB` does not keep it.
+A filter value that is a plain object without operators matches documents that contain those fields, even when the embedded document has more fields. `{ address: { city: 'Paris' } }` works like `{ 'address.city': 'Paris' }`. MongoDB treats the same filter as an exact match of the whole embedded document. To get an exact match in Pongo, use `$eq`: `{ address: { $eq: { city: 'Paris' } } }`. On PostgreSQL, Pongo does not compare the order of fields, so `{ a: 1, b: 2 }` also matches `{ b: 2, a: 1 }`, because `JSONB` does not keep that order. SQLite compares the order as MongoDB does.
 
 ## Schema migrations
 
