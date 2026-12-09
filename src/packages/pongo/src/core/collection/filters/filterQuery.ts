@@ -6,7 +6,7 @@ import {
   objectEntries,
   QueryOperators,
   type PongoFilter,
-} from '../core';
+} from '../../index';
 
 export const maxExpandedAllValues = 8;
 
