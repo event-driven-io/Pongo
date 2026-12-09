@@ -176,6 +176,34 @@ describe('PostgreSQL SQL Formatter Integration Tests', () => {
     });
   });
 
+  describe('SQL.like helper', () => {
+    it('matches any of several patterns', async () => {
+      const result = await count(
+        pool.execute.query(
+          SQL`SELECT COUNT(*) as count FROM test_users WHERE ${SQL.like(SQL`name`, ['Al%', 'Bo%'])}`,
+        ),
+      );
+
+      assert.strictEqual(result, 2);
+    });
+
+    it('treats an escaped percent sign as text', async () => {
+      const escaped = await count(
+        pool.execute.query(
+          SQL`SELECT COUNT(*) as count FROM test_users WHERE ${SQL.like(SQL`name || '%'`, 'Alice\\%')}`,
+        ),
+      );
+      const unmatched = await count(
+        pool.execute.query(
+          SQL`SELECT COUNT(*) as count FROM test_users WHERE ${SQL.like(SQL`name`, 'Alic\\%')}`,
+        ),
+      );
+
+      assert.strictEqual(escaped, 1);
+      assert.strictEqual(unmatched, 0);
+    });
+  });
+
   describe('SQL.array helper', () => {
     it('handles mode: native (default) with = ANY', async () => {
       const ids = [1, 2];

@@ -99,7 +99,9 @@ const jsonFieldExpression = (
 ): void => {
   context.builder.addSQL('json_extract(');
   addSource();
-  context.builder.addSQL(`, ${SQLiteJSON.path(path).value})`);
+  context.builder.addSQL(', ');
+  SQLiteJSON.addReadPath(path, addSource, context);
+  context.builder.addSQL(')');
   if (collation !== undefined && collation.collation !== 'binary') {
     context.builder.addSQL(' ');
     processSQLToken(collation, context);

@@ -8,7 +8,13 @@ import {
   SQL,
   SQLJSONIsType,
   type SQLJSONAppend,
+  type SQLJSONAsArray,
   type SQLJSONIncrement,
+  type SQLJSONCoalesce,
+  type SQLJSONPadArray,
+  type SQLJSONReplace,
+  type SQLJSONWithout,
+  type TokenizedSQL,
   type SQLJSONArrayLength,
   type SQLJSONMerge,
   type SQLJSONOf,
@@ -30,7 +36,8 @@ import {
 import { PostgreSQLJSON } from '../json';
 
 const addJSONValue = (
-  value: SQLJSONValue | SQLJSONTarget | SQLJSONOf | SQLJSONAppend,
+  value:
+    SQLJSONValue | SQLJSONTarget | SQLJSONOf | SQLJSONAppend | SQLJSONAsArray,
   context: SQLProcessorContext,
 ) =>
   isTokenizedSQL(value)
@@ -251,6 +258,20 @@ const addIsType = (
   context: SQLProcessorContext,
 ) => processSQLToken(SQLJSONIsType.from({ value, types: [type] }), context);
 
+export const PostgreSQLJSONAsArrayProcessor: SQLProcessor<SQLJSONAsArray> =
+  SQLProcessor({
+    canHandle: 'SQL_JSON_AS_ARRAY',
+    handle: ({ value }, context) => {
+      context.builder.addSQL('CASE WHEN ');
+      addIsType(value, 'value_type:json:array', context);
+      context.builder.addSQL(' THEN ');
+      addJSONValue(value, context);
+      context.builder.addSQL(' ELSE jsonb_build_array(');
+      addJSONValue(value, context);
+      context.builder.addSQL(') END');
+    },
+  });
+
 export const PostgreSQLJSONAppendProcessor: SQLProcessor<SQLJSONAppend> =
   SQLProcessor({
     canHandle: 'SQL_JSON_APPEND',
@@ -271,23 +292,97 @@ export const PostgreSQLJSONAppendProcessor: SQLProcessor<SQLJSONAppend> =
     },
   });
 
+const asSQL = (value: SQLJSONValue): SQL => SQL`${value}`;
+
+const addSQL = (sql: SQL, context: SQLProcessorContext) =>
+  processSQL(sql as unknown as TokenizedSQL, context);
+
 export const PostgreSQLJSONIncrementProcessor: SQLProcessor<SQLJSONIncrement> =
   SQLProcessor({
     canHandle: 'SQL_JSON_INCREMENT',
     handle: ({ value, by }, context) => {
+      const { Numeric, BigInteger, Text } = SQL.column.type;
+      const current = asSQL(value);
+
+      if (typeof by === 'bigint') {
+        const text = SQL`${current} #>> '{}'`;
+        addSQL(
+          SQL`CASE WHEN ${current} IS NULL THEN to_jsonb(${SQL.cast(SQL`${by}`, Text)}) WHEN ${text} ~ '^-?[0-9]+$' THEN to_jsonb(${SQL.cast(SQL`${SQL.cast(text, BigInteger)} + ${SQL.cast(SQL`${by}`, BigInteger)}`, Text)}) ELSE ${current} END`,
+          context,
+        );
+        return;
+      }
+
+      addSQL(
+        SQL`CASE WHEN ${current} IS NULL THEN to_jsonb(${SQL.cast(SQL`${by}`, Numeric)}) WHEN ${SQL.json.isType(current, 'value_type:json:number')} THEN to_jsonb(${SQL.cast(current, Numeric)} + ${SQL.cast(SQL`${by}`, Numeric)}) ELSE ${current} END`,
+        context,
+      );
+    },
+  });
+
+export const PostgreSQLJSONCoalesceProcessor: SQLProcessor<SQLJSONCoalesce> =
+  SQLProcessor({
+    canHandle: 'SQL_JSON_COALESCE',
+    handle: ({ value, fallback }, context) => {
+      context.builder.addSQL('COALESCE(');
+      addJSONValue(value, context);
+      context.builder.addSQL(', ');
+      addJSONArgument(fallback, context);
+      context.builder.addSQL(')');
+    },
+  });
+
+const isPosition = (key: string): boolean => /^[0-9]+$/.test(key);
+
+export const PostgreSQLJSONReplaceProcessor: SQLProcessor<SQLJSONReplace> =
+  SQLProcessor({
+    canHandle: 'SQL_JSON_REPLACE',
+    handle: ({ target, path, value }, context) => {
+      context.builder.addSQL('jsonb_set_lax(');
+      addJSONValue(target, context);
+      context.builder.addSQL(`, ${PostgreSQLJSON.path(path).value}, `);
+      addJSONArgument(value, context);
+      context.builder.addSQL(", false, 'return_target')");
+    },
+  });
+
+export const PostgreSQLJSONPadArrayProcessor: SQLProcessor<SQLJSONPadArray> =
+  SQLProcessor({
+    canHandle: 'SQL_JSON_PAD_ARRAY',
+    handle: ({ value, length }, context) => {
       context.builder.addSQL('CASE WHEN ');
+      addIsType(value, 'value_type:json:array', context);
+      context.builder.addSQL(' AND jsonb_array_length(');
       addJSONValue(value, context);
-      context.builder.addSQL(' IS NULL THEN to_jsonb(');
-      context.builder.addParam(by);
-      context.builder.addSQL('::numeric) WHEN ');
-      addIsType(value, 'value_type:json:number', context);
-      context.builder.addSQL(' THEN to_jsonb((');
+      context.builder.addSQL(`) < ${length} THEN `);
       addJSONValue(value, context);
-      context.builder.addSQL(')::numeric + ');
-      context.builder.addParam(by);
-      context.builder.addSQL('::numeric) ELSE ');
+      context.builder.addSQL(
+        ` || (SELECT jsonb_agg('null'::jsonb) FROM generate_series(1, ${length} - jsonb_array_length(`,
+      );
+      addJSONValue(value, context);
+      context.builder.addSQL('))) ELSE ');
       addJSONValue(value, context);
       context.builder.addSQL(' END');
+    },
+  });
+
+export const PostgreSQLJSONWithoutProcessor: SQLProcessor<SQLJSONWithout> =
+  SQLProcessor({
+    canHandle: 'SQL_JSON_WITHOUT',
+    handle: ({ value, key }, context) => {
+      if (!isPosition(key)) {
+        addJSONValue(value, context);
+        context.builder.addSQL(` - ${SQL.literal(key).value}`);
+        return;
+      }
+      const keyPath = PostgreSQLJSON.path([key]).value;
+      context.builder.addSQL('CASE WHEN ');
+      addIsType(value, 'value_type:json:array', context);
+      context.builder.addSQL(' THEN jsonb_set(');
+      addJSONValue(value, context);
+      context.builder.addSQL(`, ${keyPath}, 'null'::jsonb, false) ELSE `);
+      addJSONValue(value, context);
+      context.builder.addSQL(` #- ${keyPath} END`);
     },
   });
 
@@ -306,6 +401,11 @@ export const postgreSQLJSONProcessors = [
   PostgreSQLJSONRemoveProcessor,
   PostgreSQLJSONSetProcessor,
   PostgreSQLJSONOfProcessor,
+  PostgreSQLJSONAsArrayProcessor,
   PostgreSQLJSONAppendProcessor,
   PostgreSQLJSONIncrementProcessor,
+  PostgreSQLJSONCoalesceProcessor,
+  PostgreSQLJSONReplaceProcessor,
+  PostgreSQLJSONPadArrayProcessor,
+  PostgreSQLJSONWithoutProcessor,
 ] as const;

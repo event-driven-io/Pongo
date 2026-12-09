@@ -1,3 +1,4 @@
+import { InvalidOperationError } from '../errors';
 import { JSONSerializer } from '../serializer';
 import { withProps } from '../utils/withProps';
 import type { SQLFormatter } from './formatters';
@@ -27,7 +28,15 @@ import {
   SQLJSONSet,
   SQLJSONOf,
   SQLJSONAppend,
+  SQLJSONAsArray,
   SQLJSONIncrement,
+  SQLJSONCoalesce,
+  SQLJSONReplace,
+  SQLJSONPadArray,
+  SQLJSONWithout,
+  SQLCast,
+  SQLLike,
+  type AnySQLToken,
   SQLPlain,
   SQLToken,
   type AnyColumnTypeToken,
@@ -95,6 +104,18 @@ export type SQLTag = {
 
   /** Creates an array token that formatters can render as native or expanded params. */
   array: (values: unknown[], options?: { mode?: SQLArrayMode }) => SQLArray;
+
+  /** Converts a value to the given column type. */
+  cast: (value: SQL | AnySQLToken, type: AnyColumnTypeToken) => SQLCast;
+
+  /**
+   * Matches text against a LIKE pattern, or against any of several patterns.
+   * A backslash escapes `%`, `_` and itself.
+   */
+  like: (
+    value: SQL | AnySQLToken,
+    patterns: string | readonly string[],
+  ) => SQLLike;
 
   /** Creates a SQL identifier token, quoting it when required by SQL rules. */
   identifier: typeof SQLIdentifier.from;
@@ -172,9 +193,11 @@ export type SQLTag = {
     ) => SQLJSONList;
     /** Counts the elements of a JSON array. */
     arrayLength: (value: JSONValue) => SQLJSONArrayLength;
+    /** Wraps a JSON value that is not an array in a one-element array. */
+    asArray: (value: JSONValue) => SQLJSONAsArray;
     /** Lists the elements of a JSON array as rows. */
     elements: (
-      value: JSONValue,
+      value: JSONValue | SQLJSONAsArray,
       options?: Readonly<{ alias?: string; valueColumn?: string }>,
     ) => SQLJSONElements;
     /** Checks that a JSON document contains the given JSON text. PostgreSQL only. */
@@ -222,7 +245,26 @@ export type SQLTag = {
      * Adds a number to a JSON number, starting from it when the value is
      * missing. Other values are kept as they are.
      */
-    increment: (value: JSONValue, by: number) => SQLJSONIncrement;
+    increment: (value: JSONValue, by: number | bigint) => SQLJSONIncrement;
+    /**
+     * Falls back to a value when a JSON value is missing. Plain values are bound
+     * as JSON; SQL and tokens are used as they are.
+     */
+    coalesce: (value: JSONValue, fallback: unknown) => SQLJSONCoalesce;
+    /**
+     * Replaces the value at a path that already exists. A missing path, or a
+     * missing new value, leaves the document unchanged. Plain values are bound
+     * as JSON; SQL and tokens are used as they are.
+     */
+    replace: (
+      target: string | JSONTarget,
+      path: string | readonly string[],
+      value: unknown,
+    ) => SQLJSONReplace;
+    /** Adds nulls to the end of an array until it has the given length. Other values are kept as they are. */
+    padArray: (value: JSONValue, length: number) => SQLJSONPadArray;
+    /** Drops a field from an object; in an array, the element at that position becomes null. */
+    without: (value: JSONValue, key: string) => SQLJSONWithout;
   };
 
   /** Creates a schema column token for SQL generation. */
@@ -371,6 +413,16 @@ export const SQL: SQLTag = withProps(createSQL, {
     SQLArray.from(
       options?.mode ? { value: values, mode: options.mode } : values,
     ),
+  cast: (value: SQL | AnySQLToken, type: AnyColumnTypeToken): SQLCast =>
+    SQLCast.from({ value: value as TokenizedSQL | AnySQLToken, type }),
+  like: (
+    value: SQL | AnySQLToken,
+    patterns: string | readonly string[],
+  ): SQLLike =>
+    SQLLike.from({
+      value: value as TokenizedSQL | AnySQLToken,
+      patterns: typeof patterns === 'string' ? [patterns] : patterns,
+    }),
   identifier: (value: string): SQLIdentifier => SQLIdentifier.from(value),
   plain: (value: string): SQLPlain => SQLPlain.from(value),
   literal,
@@ -423,12 +475,14 @@ export const SQL: SQLTag = withProps(createSQL, {
     ): SQLJSONList => SQLJSONList.from({ values, ...options }),
     arrayLength: (value: JSONValue): SQLJSONArrayLength =>
       SQLJSONArrayLength.from({ value: jsonValue(value) }),
+    asArray: (value: JSONValue): SQLJSONAsArray =>
+      SQLJSONAsArray.from({ value: jsonValue(value) }),
     elements: (
-      value: JSONValue,
+      value: JSONValue | SQLJSONAsArray,
       options: Readonly<{ alias?: string; valueColumn?: string }> = {},
     ): SQLJSONElements =>
       SQLJSONElements.from({
-        value: jsonValue(value),
+        value: SQLJSONAsArray.check(value) ? value : jsonValue(value),
         alias: options.alias,
         valueColumn: options.valueColumn,
       }),
@@ -476,8 +530,29 @@ export const SQL: SQLTag = withProps(createSQL, {
       SQLJSONOf.from({ value: value as unknown as TokenizedSQL }),
     append: (array: JSONValue, value: unknown): SQLJSONAppend =>
       SQLJSONAppend.from({ array: jsonValue(array), value }),
-    increment: (value: JSONValue, by: number): SQLJSONIncrement =>
+    increment: (value: JSONValue, by: number | bigint): SQLJSONIncrement =>
       SQLJSONIncrement.from({ value: jsonValue(value), by }),
+    coalesce: (value: JSONValue, fallback: unknown): SQLJSONCoalesce =>
+      SQLJSONCoalesce.from({ value: jsonValue(value), fallback }),
+    replace: (
+      target: string | JSONTarget,
+      path: string | readonly string[],
+      value: unknown,
+    ): SQLJSONReplace =>
+      SQLJSONReplace.from({
+        target: jsonTarget(target),
+        path: jsonPath(path),
+        value,
+      }),
+    padArray: (value: JSONValue, length: number): SQLJSONPadArray => {
+      if (!Number.isInteger(length) || length < 0)
+        throw new InvalidOperationError(
+          `Array length must be a non-negative integer, got ${length}`,
+        );
+      return SQLJSONPadArray.from({ value: jsonValue(value), length });
+    },
+    without: (value: JSONValue, key: string): SQLJSONWithout =>
+      SQLJSONWithout.from({ value: jsonValue(value), key }),
   },
   column: columnFactory,
 });

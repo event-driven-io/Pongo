@@ -6,14 +6,17 @@ import type { FilterDocument } from '../../filterCompatibility.cases';
 import { testFilterCompatibility } from '../../filterCompatibility.features';
 
 describe('SQLite filter compatibility', () => {
-  testFilterCompatibility(() => {
-    const client = pongoClient({
-      driver: sqlite3Driver,
-      connectionString: SQLiteConnectionString(':memory:'),
-    });
-    return {
-      collection: client.db().collection<FilterDocument>('filters'),
-      close: () => client.close(),
-    };
-  });
+  testFilterCompatibility(
+    () => {
+      const client = pongoClient({
+        driver: sqlite3Driver,
+        connectionString: SQLiteConnectionString(':memory:'),
+      });
+      return {
+        collection: client.db().collection<FilterDocument>('filters'),
+        close: () => client.close(),
+      };
+    },
+    { positionalPaths: true },
+  );
 });

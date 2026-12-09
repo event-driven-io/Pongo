@@ -5,6 +5,8 @@ import {
   SQLProcessorsRegistry,
 } from '../../../../../core/sql';
 import {
+  SQLiteCastProcessor,
+  SQLiteLikeProcessor,
   sqliteColumnProcessors,
   SQLiteCreateSchemaProcessor,
   SQLiteRenameTableProcessor,
@@ -28,6 +30,8 @@ const sqliteSQLProcessorsRegistry = (): SQLProcessorsRegistry =>
   })
     .register(sqliteColumnProcessors)
     .register(
+      SQLiteCastProcessor,
+      SQLiteLikeProcessor,
       SQLiteTableReferenceProcessor,
       SQLiteCreateSchemaProcessor,
       SQLiteRenameTableProcessor,

@@ -363,3 +363,34 @@ describe('formatting SQLite-specific tokens without calling the formatter method
     );
   });
 });
+
+describe('casts', () => {
+  it('casts a value to an exact number', () => {
+    assert.deepStrictEqual(
+      SQL.format(
+        SQL`${SQL.cast(SQL`price`, SQL.column.type.Numeric)}`,
+        sqliteFormatter,
+      ),
+      { query: 'CAST(price AS NUMERIC)', params: [] },
+    );
+  });
+});
+
+describe('pattern matching', () => {
+  it('matches a value against a pattern', () => {
+    assert.deepStrictEqual(
+      SQL.format(SQL`${SQL.like(SQL`name`, 'a%')}`, sqliteFormatter),
+      { query: "name LIKE ? ESCAPE '\\'", params: ['a%'] },
+    );
+  });
+
+  it('matches a value against any of several patterns', () => {
+    assert.deepStrictEqual(
+      SQL.format(SQL`${SQL.like(SQL`name`, ['[%', '%.%0'])}`, sqliteFormatter),
+      {
+        query: "(name LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\')",
+        params: ['[%', '%.%0'],
+      },
+    );
+  });
+});

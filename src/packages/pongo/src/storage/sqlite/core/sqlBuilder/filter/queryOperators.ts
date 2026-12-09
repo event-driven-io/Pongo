@@ -183,7 +183,7 @@ const fieldQuery = (path: string, match: (value: JSONValue) => SQL): SQL => {
     const isArray = SQL.json.isType(fieldValue, 'value_type:json:array');
     const child = SQL`CASE WHEN ${SQL.json.isType(parent, 'value_type:json:object')} THEN ${parent} ELSE '{}' END`;
     return SQL`EXISTS(SELECT 1 FROM ${SQL.json.elements(
-      SQL`CASE WHEN ${isArray} THEN ${fieldValue} ELSE json_array(${fieldValue}) END`,
+      SQL.json.asArray(fieldValue),
       { alias: parentName },
     )} WHERE ((${isArray}) IS NOT TRUE OR ${SQL.json.isType(parent, 'value_type:json:object')}) AND ${traverse(child, level + 1)})`;
   };
@@ -262,22 +262,10 @@ const handleMetadataOperator = (
     case '$lte':
     case '$ne':
       return SQL`${SQL.plain(fieldName)} ${SQL.plain(OperatorMap[operator])} ${value}`;
-    case '$in': {
-      const values = value as unknown[];
-      const inClause = SQL.merge(
-        values.map((v) => SQL`${v}`),
-        ', ',
-      );
-      return SQL`${SQL.plain(fieldName)} IN (${inClause})`;
-    }
-    case '$nin': {
-      const values = value as unknown[];
-      const inClause = SQL.merge(
-        values.map((v) => SQL`${v}`),
-        ', ',
-      );
-      return SQL`${SQL.plain(fieldName)} NOT IN (${inClause})`;
-    }
+    case '$in':
+      return SQL`${SQL.in(fieldName, value as unknown[])}`;
+    case '$nin':
+      return SQL`NOT ${SQL.in(fieldName, value as unknown[])}`;
     default:
       throw new NotImplementedError(`Unsupported operator: ${operator}`);
   }

@@ -152,6 +152,15 @@ describe('PostgreSQL JSON fields', () => {
       );
     });
 
+    it('lists a value that is not an array as a one-element array', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.elements(SQL.json.asArray(tags), { alias: 'item' })}`,
+        ),
+        "jsonb_array_elements(CASE WHEN jsonb_typeof(data -> 'tags') = 'array' THEN data -> 'tags' ELSE jsonb_build_array(data -> 'tags') END) AS item(value)",
+      );
+    });
+
     it('lists array elements as rows', () => {
       assert.strictEqual(
         format(
@@ -430,9 +439,63 @@ describe('PostgreSQL JSON fields', () => {
 
       assert.strictEqual(
         query,
-        "CASE WHEN data -> 'count' IS NULL THEN to_jsonb($1::numeric) WHEN jsonb_typeof(data -> 'count') = 'number' THEN to_jsonb((data -> 'count')::numeric + $2::numeric) ELSE data -> 'count' END",
+        "CASE WHEN data -> 'count' IS NULL THEN to_jsonb(($1)::NUMERIC) WHEN jsonb_typeof(data -> 'count') = 'number' THEN to_jsonb((data -> 'count')::NUMERIC + ($2)::NUMERIC) ELSE data -> 'count' END",
       );
       assert.deepStrictEqual(params, [1.5, 1.5]);
+    });
+
+    it('adds a bigint to a whole number, keeping the result as text and other values as they are', () => {
+      const big = SQL.json.field('data', 'big', {
+        type: SQL.column.type.JSONB(),
+      });
+      const { query, params } = formatWithParams(
+        SQL`${SQL.json.increment(big, 5n)}`,
+      );
+
+      assert.strictEqual(
+        query,
+        "CASE WHEN data -> 'big' IS NULL THEN to_jsonb(($1)::TEXT) WHEN data -> 'big' #>> '{}' ~ '^-?[0-9]+$' THEN to_jsonb(((data -> 'big' #>> '{}')::BIGINT + ($2)::BIGINT)::TEXT) ELSE data -> 'big' END",
+      );
+      assert.deepStrictEqual(params, ['5', '5']);
+    });
+
+    it('falls back to a value when a JSON value is missing', () => {
+      const { query, params } = formatWithParams(
+        SQL`${SQL.json.coalesce(tags, {})}`,
+      );
+
+      assert.strictEqual(query, "COALESCE(data -> 'tags', $1::jsonb)");
+      assert.deepStrictEqual(params, ['{}']);
+    });
+
+    it('replaces a value only where the path exists', () => {
+      const { query, params } = formatWithParams(
+        SQL`${SQL.json.replace('data', 'tags.0', 'q')}`,
+      );
+
+      assert.strictEqual(
+        query,
+        "jsonb_set_lax(data, '{tags,0}', $1::jsonb, false, 'return_target')",
+      );
+      assert.deepStrictEqual(params, ['"q"']);
+    });
+
+    it('pads an array with nulls up to a length', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.padArray(tags, 3)}`),
+        "CASE WHEN jsonb_typeof(data -> 'tags') = 'array' AND jsonb_array_length(data -> 'tags') < 3 THEN data -> 'tags' || (SELECT jsonb_agg('null'::jsonb) FROM generate_series(1, 3 - jsonb_array_length(data -> 'tags'))) ELSE data -> 'tags' END",
+      );
+    });
+
+    it('drops an object field or turns an array element into null', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.without(tags, '0')}`),
+        "CASE WHEN jsonb_typeof(data -> 'tags') = 'array' THEN jsonb_set(data -> 'tags', '{0}', 'null'::jsonb, false) ELSE data -> 'tags' #- '{0}' END",
+      );
+      assert.strictEqual(
+        format(SQL`${SQL.json.without(tags, 'name')}`),
+        "data -> 'tags' - 'name'",
+      );
     });
   });
 });

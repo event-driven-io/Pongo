@@ -39,6 +39,45 @@ describe('SQLite JSON fields', () => {
     );
   });
 
+  describe('number segments', () => {
+    it('reads a position in an array and a key in an object', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.field('data', 'tags.0')}`),
+        "json_extract(data, CASE WHEN json_type(data, '$.tags') = 'array' THEN '$.tags[0]' ELSE '$.tags.\"0\"' END)",
+      );
+    });
+
+    it('reads fields after a position', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.field('data', 'entries.1.name')}`),
+        "json_extract(data, CASE WHEN json_type(data, '$.entries') = 'array' THEN '$.entries[1].name' ELSE '$.entries.\"1\".name' END)",
+      );
+    });
+
+    it('reads nested positions', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.field('data', 'a.0.1')}`),
+        "json_extract(data, CASE WHEN json_type(data, CASE WHEN json_type(data, '$.a') = 'array' THEN '$.a[0]' ELSE '$.a.\"0\"' END) = 'array' THEN CASE WHEN json_type(data, '$.a') = 'array' THEN '$.a[0]' ELSE '$.a.\"0\"' END || '[1]' ELSE CASE WHEN json_type(data, '$.a') = 'array' THEN '$.a[0]' ELSE '$.a.\"0\"' END || '.\"1\"' END)",
+      );
+    });
+
+    it('sets a position in an array and a key in an object', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.set('data', 'entries.0.n', SQL.json.of(SQL`1`))}`,
+        ),
+        "json_set(data, '$.entries.\"0\".n', json_quote(1), '$.entries[0].n', json_quote(1))",
+      );
+    });
+
+    it('removes a position in an array and a key in an object', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.remove('data', 'tags.0')}`),
+        "json_remove(data, '$.tags.\"0\"', '$.tags[0]')",
+      );
+    });
+  });
+
   describe('reads a field the same way as an index on it', () => {
     const cases: [string, readonly string[], JSONPathIndexTargetOptions][] = [
       ['text', ['profile', 'email'], {}],
@@ -118,6 +157,15 @@ describe('SQLite JSON fields', () => {
       assert.strictEqual(
         format(SQL`${SQL.json.arrayLength(tags)}`),
         "json_array_length(json_extract(data, '$.tags'))",
+      );
+    });
+
+    it('lists a value that is not an array as a one-element array', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.elements(SQL.json.asArray(tags), { alias: 'item' })}`,
+        ),
+        "json_each(CASE WHEN json_type(data, '$.tags') = 'array' THEN json_extract(data, '$.tags') ELSE json_array(json_extract(data, '$.tags')) END) AS item",
       );
     });
 
@@ -251,6 +299,60 @@ describe('SQLite JSON fields', () => {
         "CASE WHEN json_type(data, '$.count') IS NULL THEN ? WHEN json_type(data, '$.count') IN ('integer', 'real') THEN json_extract(data, '$.count') + ? ELSE json_extract(data, '$.count') END",
       );
       assert.deepStrictEqual(params, [1.5, 1.5]);
+    });
+
+    it('adds a bigint to a whole number, keeping the result as text and other values as they are', () => {
+      const { query, params } = formatWithParams(
+        SQL`${SQL.json.increment(SQL.json.field('data', 'big'), 5n)}`,
+      );
+
+      assert.strictEqual(
+        query,
+        "CASE WHEN json_type(data, '$.big') IS NULL THEN CAST(? AS TEXT) WHEN CAST(CAST(json_extract(data, '$.big') AS INTEGER) AS TEXT) = CAST(json_extract(data, '$.big') AS TEXT) THEN CAST(CAST(json_extract(data, '$.big') AS INTEGER) + CAST(? AS INTEGER) AS TEXT) ELSE json_extract(data, '$.big') END",
+      );
+      assert.deepStrictEqual(params, ['5', '5']);
+    });
+
+    it('falls back to a value when a JSON value is missing', () => {
+      const { query, params } = formatWithParams(
+        SQL`${SQL.json.coalesce(tags, {})}`,
+      );
+
+      assert.strictEqual(
+        query,
+        "COALESCE(json_extract(data, '$.tags'), json(?))",
+      );
+      assert.deepStrictEqual(params, ['{}']);
+    });
+
+    it('replaces a value only where the path exists', () => {
+      const { query, params } = formatWithParams(
+        SQL`${SQL.json.replace('data', 'tags.0', 'q')}`,
+      );
+
+      assert.strictEqual(
+        query,
+        "json_replace(data, '$.tags.\"0\"', json(?), '$.tags[0]', json(?))",
+      );
+      assert.deepStrictEqual(params, ['"q"', '"q"']);
+    });
+
+    it('pads an array with nulls up to a length', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.padArray(tags, 2)}`),
+        "CASE WHEN json_type(data, '$.tags') = 'array' THEN json_insert(json_extract(data, '$.tags'), '$[0]', json('null'), '$[1]', json('null')) ELSE json_extract(data, '$.tags') END",
+      );
+    });
+
+    it('drops an object field or turns an array element into null', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.without(tags, '0')}`),
+        "json_remove(json_replace(json_extract(data, '$.tags'), '$[0]', json('null')), '$.\"0\"')",
+      );
+      assert.strictEqual(
+        format(SQL`${SQL.json.without(tags, 'name')}`),
+        "json_remove(json_extract(data, '$.tags'), '$.name')",
+      );
     });
   });
 });

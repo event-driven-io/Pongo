@@ -363,3 +363,31 @@ describe('formatting PostgreSQL-specific tokens without calling the formatter me
     );
   });
 });
+
+describe('casts', () => {
+  it('casts a value to an exact number', () => {
+    assert.deepStrictEqual(
+      SQL.format(
+        SQL`${SQL.cast(SQL`price`, SQL.column.type.Numeric)}`,
+        pgFormatter,
+      ),
+      { query: '(price)::NUMERIC', params: [] },
+    );
+  });
+});
+
+describe('pattern matching', () => {
+  it('matches a value against a pattern', () => {
+    assert.deepStrictEqual(
+      SQL.format(SQL`${SQL.like(SQL`name`, 'a%')}`, pgFormatter),
+      { query: 'name LIKE $1', params: ['a%'] },
+    );
+  });
+
+  it('matches a value against any of several patterns', () => {
+    assert.deepStrictEqual(
+      SQL.format(SQL`${SQL.like(SQL`name`, ['[%', '%.%0'])}`, pgFormatter),
+      { query: 'name LIKE ANY ($1::text[])', params: [['[%', '%.%0']] },
+    );
+  });
+});

@@ -1,6 +1,12 @@
 import {
   InvalidOperationError,
+  isTokenizedSQL,
   mapDefaultSQLColumnProcessors,
+  processSQL,
+  processSQLToken,
+  SQLProcessor,
+  type SQLCast,
+  type SQLLike,
   type DefaultSQLColumnProcessors,
   type DefaultSQLColumnToken,
   type SQLProcessorContext,
@@ -30,6 +36,9 @@ const mapColumnType = (
       break;
     case 'SQL_COLUMN_INTEGER':
       columnSQL = 'INTEGER';
+      break;
+    case 'SQL_COLUMN_NUMERIC':
+      columnSQL = 'NUMERIC';
       break;
     case 'SQL_COLUMN_JSON':
       columnSQL = 'TEXT';
@@ -68,3 +77,31 @@ const mapColumnType = (
 
 export const sqliteColumnProcessors: DefaultSQLColumnProcessors =
   mapDefaultSQLColumnProcessors(mapColumnType);
+
+export const SQLiteCastProcessor: SQLProcessor<SQLCast> = SQLProcessor({
+  canHandle: 'SQL_CAST',
+  handle: ({ value, type }, context) => {
+    context.builder.addSQL('CAST(');
+    if (isTokenizedSQL(value)) processSQL(value, context);
+    else processSQLToken(value, context);
+    context.builder.addSQL(' AS ');
+    processSQLToken(type, context);
+    context.builder.addSQL(')');
+  },
+});
+
+export const SQLiteLikeProcessor: SQLProcessor<SQLLike> = SQLProcessor({
+  canHandle: 'SQL_LIKE',
+  handle: ({ value, patterns }, context) => {
+    if (patterns.length > 1) context.builder.addSQL('(');
+    patterns.forEach((pattern, index) => {
+      if (index > 0) context.builder.addSQL(' OR ');
+      if (isTokenizedSQL(value)) processSQL(value, context);
+      else processSQLToken(value, context);
+      context.builder.addSQL(' LIKE ');
+      context.builder.addParam(pattern);
+      context.builder.addSQL(" ESCAPE '\\'");
+    });
+    if (patterns.length > 1) context.builder.addSQL(')');
+  },
+});

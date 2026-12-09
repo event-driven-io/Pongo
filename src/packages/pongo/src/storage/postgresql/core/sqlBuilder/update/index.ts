@@ -1,5 +1,6 @@
 import { SQL } from '@event-driven-io/dumbo';
 import {
+  arrayParentsChangedByPosition,
   assertUpdatePathsDoNotConflict,
   objectEntries,
   type $inc,
@@ -30,15 +31,28 @@ export const buildUpdateQuery = <T>(update: PongoUpdate<T>): SQL => {
           return currentUpdateQuery;
       }
     },
-    buildMissingParentsQuery(update, SQL`data`),
+    buildParentsQuery(update, SQL`data`),
   );
 };
 
-export const buildMissingParentsQuery = <T>(
+const isPosition = (segment: string) => /^[0-9]+$/.test(segment);
+
+const isPositionUnset = (path: string) => {
+  const segments = path.split('.');
+  return segments.length > 1 && isPosition(segments.at(-1)!);
+};
+
+export const buildParentsQuery = <T>(
   update: PongoUpdate<T>,
   currentUpdateQuery: SQL,
 ): SQL => {
-  const parents = new Set(
+  const arrayChanges = new Map(
+    arrayParentsChangedByPosition(update).map((change) => [
+      change.parent,
+      change,
+    ]),
+  );
+  const ancestors = new Set(
     [update.$set, update.$inc, update.$push]
       .flatMap((fields) => Object.keys(fields ?? {}))
       .flatMap((path) =>
@@ -48,17 +62,23 @@ export const buildMissingParentsQuery = <T>(
           .map((_, index, segments) => segments.slice(0, index + 1).join('.')),
       ),
   );
-  return [...parents]
+
+  return [...new Set([...ancestors, ...arrayChanges.keys()])]
     .sort((a, b) => a.split('.').length - b.split('.').length)
-    .reduce<SQL>(
-      (query, parent) =>
-        SQL`${SQL.json.set(
-          query,
-          parent,
-          SQL`COALESCE(${storedValue(parent)}, ${SQL.json.value(SQL.literal('{}'))})`,
-        )}`,
-      currentUpdateQuery,
-    );
+    .reduce<SQL>((query, parent) => {
+      const { padTo = 0, unset = [] } = arrayChanges.get(parent) ?? {};
+      const padded =
+        padTo > 0
+          ? SQL`${SQL.json.padArray(storedValue(parent), padTo)}`
+          : SQL`${storedValue(parent)}`;
+      const value = unset.reduce<SQL>(
+        (current, key) => SQL`${SQL.json.without(current, key)}`,
+        padded,
+      );
+      return ancestors.has(parent)
+        ? SQL`${SQL.json.set(query, parent, SQL.json.coalesce(value, {}))}`
+        : SQL`${SQL.json.replace(query, parent, value)}`;
+    }, currentUpdateQuery);
 };
 
 export const buildSetQuery = <T>(set: $set<T>, currentUpdateQuery: SQL): SQL =>
@@ -73,10 +93,12 @@ export const buildUnsetQuery = <T>(
   unset: $unset<T>,
   currentUpdateQuery: SQL,
 ): SQL =>
-  Object.keys(unset).reduce<SQL>(
-    (query, key) => SQL`${SQL.json.remove(query, key)}`,
-    currentUpdateQuery,
-  );
+  Object.keys(unset)
+    .filter((key) => !isPositionUnset(key))
+    .reduce<SQL>(
+      (query, key) => SQL`${SQL.json.remove(query, key)}`,
+      currentUpdateQuery,
+    );
 
 export const buildIncQuery = <T>(inc: $inc<T>, currentUpdateQuery: SQL): SQL =>
   Object.entries(inc).reduce(
@@ -84,11 +106,7 @@ export const buildIncQuery = <T>(inc: $inc<T>, currentUpdateQuery: SQL): SQL =>
       SQL`${SQL.json.set(
         query,
         key,
-        typeof value === 'bigint'
-          ? SQL.json.of(
-              SQL`(COALESCE((${SQL.json.field('data', key)})::BIGINT, 0) + ${value})::TEXT`,
-            )
-          : SQL.json.increment(storedValue(key), value as number),
+        SQL.json.increment(storedValue(key), value as number | bigint),
       )}`,
     currentUpdateQuery,
   );

@@ -2,8 +2,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { MaybePromise, PongoCollection, PongoUpdate } from '../core';
 import { PongoError } from '../core';
 import {
+  bigintDocument,
+  bigintUpdateCases,
   conflictingUpdateCases,
+  incrementedNumberDocument,
+  incrementedNumberFilterCases,
   knownDifferenceUpdateCases,
+  positionalUpdateCases,
   updateCases,
   updateDocument,
   type UpdateDocument,
@@ -34,8 +39,10 @@ export const testUpdateCompatibility = (
       await fixture?.close();
     });
 
-    const updated = async (update: PongoUpdate<UpdateDocument>) => {
-      const document = updateDocument();
+    const updated = async (
+      update: PongoUpdate<UpdateDocument>,
+      document: UpdateDocument = updateDocument(),
+    ) => {
       await fixture.collection.deleteMany({});
       await fixture.collection.insertOne(document);
       await fixture.collection.updateOne({ _id: document._id }, update);
@@ -52,13 +59,16 @@ export const testUpdateCompatibility = (
 
     const { _id, ...original } = updateDocument();
 
-    it.each(updateCases)('$name', async ({ update, expected }) => {
-      if (options.reference)
-        expect(await options.reference(updateDocument(), update)).toEqual(
-          expected,
-        );
-      expect(await updated(update)).toEqual(expected);
-    });
+    it.each([...updateCases, ...positionalUpdateCases])(
+      '$name',
+      async ({ update, expected }) => {
+        if (options.reference)
+          expect(await options.reference(updateDocument(), update)).toEqual(
+            expected,
+          );
+        expect(await updated(update)).toEqual(expected);
+      },
+    );
 
     describe('rejected conflicting updates', () => {
       it.each(conflictingUpdateCases)('$name', async ({ update }) => {
@@ -82,6 +92,26 @@ export const testUpdateCompatibility = (
             options.reference(updateDocument(), update),
           ).rejects.toThrow();
         expect(await updated(update)).toEqual(original);
+      });
+    });
+
+    describe('filters find numbers changed by increments', () => {
+      it.each(incrementedNumberFilterCases)(
+        '$name',
+        async ({ filter, found }) => {
+          await updated({ $inc: { count: 1.5 } }, incrementedNumberDocument());
+          const match = await fixture.collection.findOne({
+            _id: incrementedNumberDocument()._id,
+            ...filter,
+          });
+          expect(match !== null).toBe(found);
+        },
+      );
+    });
+
+    describe('bigint increments, stored as text', () => {
+      it.each(bigintUpdateCases)('$name', async ({ update, expected }) => {
+        expect(await updated(update, bigintDocument())).toEqual(expected);
       });
     });
   });
