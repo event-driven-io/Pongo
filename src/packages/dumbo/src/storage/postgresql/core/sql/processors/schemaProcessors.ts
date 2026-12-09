@@ -2,6 +2,7 @@ import {
   DefaultDatabaseSchemaName,
   InvalidOperationError,
   isDefaultDatabaseSchema,
+  processSQL,
   processSQLToken,
   SQLIdentifier,
   SQLProcessor,
@@ -12,6 +13,7 @@ import {
   type SQLImmutableTimestampFunctions,
   type SQLIndexReference,
   type SQLJSONDocumentIndexTarget,
+  type SQLJSONField,
   type SQLJSONPathTarget,
   type SQLProcessorContext,
   type SQLRenameTable,
@@ -138,16 +140,16 @@ const unsupportedPathTypes = [
   'SQL_COLUMN_BIGSERIAL',
 ];
 
-const jsonPathExpression = (
-  { columnName, path, type, collation }: SQLJSONPathTarget,
+const jsonFieldExpression = (
+  addSource: () => void,
+  { path, type, collation }: Omit<SQLJSONField, 'source' | 'sqlTokenType'>,
   context: SQLProcessorContext,
 ): void => {
   const { builder } = context;
-  const jsonPath = PostgreSQLJSON.path(path).value;
   const typeName = type?.sqlTokenType;
   const addTextPath = () => {
-    addIdentifier(columnName, context);
-    builder.addSQL(` #>> ${jsonPath}`);
+    addSource();
+    builder.addSQL(` #>> ${PostgreSQLJSON.path(path).value}`);
   };
 
   if (typeName !== undefined && unsupportedPathTypes.includes(typeName))
@@ -156,18 +158,17 @@ const jsonPathExpression = (
     );
 
   if (typeName === 'SQL_COLUMN_JSON' || typeName === 'SQL_COLUMN_JSONB') {
-    builder.addSQL('(');
-    addIdentifier(columnName, context);
-    builder.addSQL(` ${PostgreSQLJSON.fieldOperator(path)})`);
+    addSource();
+    builder.addSQL(` ${PostgreSQLJSON.fieldOperator(path)}`);
     return;
   }
 
   const immutableFunction =
     typeName !== undefined ? immutableTimestampFunctions[typeName] : undefined;
   if (immutableFunction !== undefined) {
-    builder.addSQL(`(${immutableFunction}(`);
+    builder.addSQL(`${immutableFunction}(`);
     addTextPath();
-    builder.addSQL('))');
+    builder.addSQL(')');
     return;
   }
 
@@ -176,30 +177,42 @@ const jsonPathExpression = (
     typeName === 'SQL_COLUMN_TEXT' ||
     typeName === 'SQL_COLUMN_VARCHAR'
   ) {
-    builder.addSQL('(');
     addTextPath();
     if (collation !== undefined) {
       builder.addSQL(' ');
       processSQLToken(collation, context);
     }
-    builder.addSQL(')');
     return;
   }
 
-  builder.addSQL('((');
+  builder.addSQL('(');
   addTextPath();
   builder.addSQL(')::');
   processSQLToken(type, context);
-  builder.addSQL(')');
 };
+
+export const PostgreSQLJSONFieldProcessor: SQLProcessor<SQLJSONField> =
+  SQLProcessor({
+    canHandle: 'SQL_JSON_FIELD',
+    handle: (token, context) =>
+      jsonFieldExpression(
+        () => processSQL(token.source, context),
+        token,
+        context,
+      ),
+  });
 
 export const PostgreSQLJSONPathTargetProcessor: SQLProcessor<SQLJSONPathTarget> =
   SQLProcessor({
     canHandle: 'SQL_JSON_PATH_TARGET',
     handle: (token, context) => {
-      context.builder.addSQL('(');
-      jsonPathExpression(token, context);
-      context.builder.addSQL(')');
+      context.builder.addSQL('((');
+      jsonFieldExpression(
+        () => addIdentifier(token.columnName, context),
+        token,
+        context,
+      );
+      context.builder.addSQL('))');
     },
   });
 

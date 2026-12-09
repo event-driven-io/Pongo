@@ -5,7 +5,6 @@ import {
   SQL,
   type JSONSerializer,
 } from '@event-driven-io/dumbo';
-import { SQLiteJSON } from '@event-driven-io/dumbo/sqlite';
 import {
   expectedVersionPredicate,
   type DeleteOneOptions,
@@ -296,7 +295,7 @@ export const sqliteSQLBuilder = (
           const isMetadata = field === '_id' || field === '_version';
           const accessor = isMetadata
             ? SQL`${SQL.identifier(field)}`
-            : SQL`json_extract(data, ${SQLiteJSON.path(field)})`;
+            : SQL`${SQL.json.field('data', field)}`;
           return dir === 1 ? SQL`${accessor} ASC` : SQL`${accessor} DESC`;
         });
         query.push(SQL`ORDER BY ${SQL.merge(clauses, ',')}`);

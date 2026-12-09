@@ -1,7 +1,8 @@
-import type { SQLIn } from '../../../../../core';
+import type { SQLIn, SQLJSONElement, SQLJSONField } from '../../../../../core';
 import {
   DataError,
   NotRegisteredError,
+  processSQLToken,
   SQLArray,
   SQLProcessor,
   type SQLProcessorContext,
@@ -28,6 +29,40 @@ export const PostgreSQLArrayProcessor: SQLProcessor<SQLArray> = SQLProcessor({
   },
 });
 
+const isJSONColumn = (column: SQLJSONField | SQLJSONElement): boolean =>
+  column.sqlTokenType === 'SQL_JSON_ELEMENT' ||
+  column.type?.sqlTokenType === 'SQL_COLUMN_JSON' ||
+  column.type?.sqlTokenType === 'SQL_COLUMN_JSONB';
+
+const isTextColumn = (column: SQLJSONField): boolean =>
+  column.type === undefined ||
+  column.type.sqlTokenType === 'SQL_COLUMN_TEXT' ||
+  column.type.sqlTokenType === 'SQL_COLUMN_VARCHAR';
+
+const jsonMembership = (
+  { values }: SQLIn,
+  column: SQLJSONField | SQLJSONElement,
+  context: SQLProcessorContext,
+): void => {
+  const { builder, serializer } = context;
+  processSQLToken(column, context);
+  builder.addSQL(' = ANY (');
+  if (isJSONColumn(column)) {
+    builder.addParam(values.value.map((value) => serializer.serialize(value)));
+    builder.addSQL('::jsonb[])');
+    return;
+  }
+  const field = column as SQLJSONField;
+  builder.addParam(values.value);
+  if (isTextColumn(field)) {
+    builder.addSQL('::text[])');
+    return;
+  }
+  builder.addSQL('::');
+  processSQLToken(field.type!, context);
+  builder.addSQL('[])');
+};
+
 export const PostgreSQLExpandSQLInProcessor: SQLProcessor<SQLIn> = SQLProcessor(
   {
     canHandle: 'SQL_IN',
@@ -37,6 +72,11 @@ export const PostgreSQLExpandSQLInProcessor: SQLProcessor<SQLIn> = SQLProcessor(
 
       if (inValues.value.length === 0) {
         builder.addParam(mapper.mapValue(false, context.serializer));
+        return;
+      }
+
+      if (column.sqlTokenType !== 'SQL_IDENTIFIER') {
+        jsonMembership(token, column, context);
         return;
       }
 

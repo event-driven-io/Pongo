@@ -1,7 +1,11 @@
 import { DataError, NotRegisteredError } from '../../errors';
 import type { SQLIdentifier, SQLIn, SQLLiteral } from '../tokens';
 import { SQLArray } from '../tokens';
-import { SQLProcessor, type SQLProcessorContext } from './sqlProcessor';
+import {
+  processSQLToken,
+  SQLProcessor,
+  type SQLProcessorContext,
+} from './sqlProcessor';
 
 export const ExpandArrayProcessor: SQLProcessor<SQLArray> = SQLProcessor({
   canHandle: 'SQL_ARRAY',
@@ -29,7 +33,9 @@ export const ExpandSQLInProcessor: SQLProcessor<SQLIn> = SQLProcessor({
       return;
     }
 
-    builder.addSQL(mapper.mapValue(column.value, serializer) as string);
+    if (column.sqlTokenType === 'SQL_IDENTIFIER')
+      builder.addSQL(mapper.mapValue(column.value, serializer) as string);
+    else processSQLToken(column, context);
     builder.addSQL(` IN (`);
 
     const arrayProcessor = processorsRegistry.get(SQLArray.type);

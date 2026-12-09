@@ -6,7 +6,6 @@ import {
   type JSONSerializer,
   type SQLTableReference,
 } from '@event-driven-io/dumbo';
-import { PostgreSQLJSON } from '@event-driven-io/dumbo/postgresql';
 import {
   expectedVersionPredicate,
   type DeleteOneOptions,
@@ -354,7 +353,7 @@ export const postgresSQLBuilder = (
           // that numeric fields are sorted numerically, not lexicographically.
           const accessor = isMetadata
             ? SQL`${SQL.plain(field)}`
-            : PostgreSQLJSON.field(SQL`data`, field);
+            : SQL`${SQL.json.field('data', field, { type: SQL.column.type.JSONB() })}`;
           if (isMetadata)
             return dir === 1 ? SQL`${accessor} ASC` : SQL`${accessor} DESC`;
           // Match MongoDB's null ordering: missing/null values sort first on ASC,
