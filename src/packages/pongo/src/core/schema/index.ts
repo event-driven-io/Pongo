@@ -19,6 +19,7 @@ import {
   type IndexComponent,
   type IndexSQLContext,
   type SchemaExtensions,
+  type SQLObjectName,
   type SQL as SQLStatement,
   type TableComponent,
   type TableRelationships,
@@ -241,9 +242,12 @@ export type PongoClientWithSchema<
 
 export type PongoCollation = Readonly<{ locale: 'simple' | (string & {}) }>;
 
-export type PongoIndexOptions = Readonly<{
-  collation?: PongoCollation | undefined;
-}>;
+export type PongoIndexOptions =
+  | Readonly<{
+      type?: 'string' | undefined;
+      collation?: PongoCollation | undefined;
+    }>
+  | Readonly<{ type: 'number' }>;
 
 const collationFor = ({ locale }: PongoCollation) =>
   locale === 'simple' ? SQL.collation.Binary : SQL.collation.Locale(locale);
@@ -263,9 +267,15 @@ const pongoIndex = <
     indexTargetNames: typeof path === 'string' ? [path] : path,
     columnNames: ['data'] as const,
     isUnique: unique,
-    target: jsonPathIndexTarget('data', path, {
-      collation: collationFor(options.collation ?? { locale: 'simple' }),
-    }),
+    target: jsonPathIndexTarget(
+      'data',
+      path,
+      options.type === 'number'
+        ? { type: SQL.column.type.JSONB() }
+        : {
+            collation: collationFor(options.collation ?? { locale: 'simple' }),
+          },
+    ),
   });
   return index;
 };
@@ -274,13 +284,13 @@ const pongoUniqueIndex = <
   const Name extends string,
   const Path extends string | readonly string[],
 >(
-  name: Name,
+  name: SQLObjectName<Name>,
   path: Path,
   options?: PongoIndexOptions,
 ): PongoIndexComponent<Name> => pongoIndex(name, path, true, options);
 
 const pongoDocumentIndex = <const Name extends string>(
-  name: Name,
+  name: SQLObjectName<Name>,
 ): PongoIndexComponent<Name> => {
   const index = indexComponent({
     indexName: name,
@@ -294,7 +304,7 @@ const pongoDocumentIndex = <const Name extends string>(
 };
 
 const pongoCustomSQLIndex = <const Name extends string>(
-  name: Name,
+  name: SQLObjectName<Name>,
   sql: (context: PongoCollectionIndexSQLContext) => SQLStatement,
 ): PongoIndexComponent<Name> => {
   const index = indexComponent({
@@ -313,7 +323,7 @@ const pongoCollection = <
   const Name extends string = string,
   const Indexes extends PongoCollectionIndexes = PongoCollectionIndexes,
 >(
-  name: Name,
+  name: SQLObjectName<Name>,
   options: Readonly<{
     indexes?: Indexes;
   }> = {},
@@ -339,7 +349,7 @@ const pongoDatabaseSchema = <
   const Name extends string,
   const Extensions extends SchemaExtensions = EmptyComponentRecord,
 >(
-  name: Name,
+  name: SQLObjectName<Name>,
   collections: Collections,
   extensions?: Extensions,
 ): PongoSchemaComponent<Collections, Name, Extensions> => {
@@ -467,7 +477,7 @@ const pongoClientSchema = <
 
 const pongoIndexFactory = withProps(
   <const Name extends string, const Path extends string | readonly string[]>(
-    name: Name,
+    name: SQLObjectName<Name>,
     path: Path,
     options?: PongoIndexOptions,
   ) => pongoIndex(name, path, false, options),

@@ -28,16 +28,33 @@ const addIdentifier = (
   );
 };
 
+const maxNameBytes = 63;
+
+const addObjectName = (name: string, context: SQLProcessorContext): void => {
+  const bytes = new TextEncoder().encode(name).length;
+  if (bytes > maxNameBytes)
+    throw new InvalidOperationError(
+      `PostgreSQL name "${name}" is ${bytes} bytes long, but PostgreSQL keeps only the first ${maxNameBytes} bytes. Choose a shorter name`,
+    );
+  addIdentifier(name, context);
+};
+
+const addTable = (
+  { databaseSchemaName, tableName }: SQLTableReference,
+  context: SQLProcessorContext,
+  addName: (name: string, context: SQLProcessorContext) => void,
+): void => {
+  if (!isDefaultDatabaseSchema(databaseSchemaName)) {
+    addName(databaseSchemaName, context);
+    context.builder.addSQL('.');
+  }
+  addName(tableName, context);
+};
+
 export const PostgreSQLTableReferenceProcessor: SQLProcessor<SQLTableReference> =
   SQLProcessor({
     canHandle: 'SQL_TABLE_REFERENCE',
-    handle: ({ databaseSchemaName, tableName }, context) => {
-      if (!isDefaultDatabaseSchema(databaseSchemaName)) {
-        addIdentifier(databaseSchemaName, context);
-        context.builder.addSQL('.');
-      }
-      addIdentifier(tableName, context);
-    },
+    handle: (token, context) => addTable(token, context, addObjectName),
   });
 
 export const PostgreSQLRenameTableProcessor: SQLProcessor<SQLRenameTable> =
@@ -45,16 +62,16 @@ export const PostgreSQLRenameTableProcessor: SQLProcessor<SQLRenameTable> =
     canHandle: 'SQL_RENAME_TABLE',
     handle: (token, context) => {
       context.builder.addSQL('ALTER TABLE ');
-      processSQLToken(token.table, context);
+      addTable(token.table, context, addIdentifier);
       context.builder.addSQL(' RENAME TO ');
-      addIdentifier(token.newTableName, context);
+      addObjectName(token.newTableName, context);
     },
   });
 
 export const PostgreSQLIndexReferenceProcessor: SQLProcessor<SQLIndexReference> =
   SQLProcessor({
     canHandle: 'SQL_INDEX_REFERENCE',
-    handle: (token, context) => addIdentifier(token.indexName, context),
+    handle: (token, context) => addObjectName(token.indexName, context),
   });
 
 const addQualifiedIndex = (
@@ -84,7 +101,7 @@ export const PostgreSQLRenameIndexProcessor: SQLProcessor<SQLRenameIndex> =
       context.builder.addSQL('ALTER INDEX IF EXISTS ');
       addQualifiedIndex(token.index, context);
       context.builder.addSQL(' RENAME TO ');
-      addIdentifier(token.newIndexName, context);
+      addObjectName(token.newIndexName, context);
     },
   });
 
@@ -128,9 +145,9 @@ const jsonPathExpression = (
   const { builder } = context;
   const jsonPath = PostgreSQLJSON.path(path).value;
   const typeName = type?.sqlTokenType;
-  const addPath = (operator: '#>' | '#>>') => {
+  const addTextPath = () => {
     addIdentifier(columnName, context);
-    builder.addSQL(` ${operator} ${jsonPath}`);
+    builder.addSQL(` #>> ${jsonPath}`);
   };
 
   if (typeName !== undefined && unsupportedPathTypes.includes(typeName))
@@ -140,8 +157,8 @@ const jsonPathExpression = (
 
   if (typeName === 'SQL_COLUMN_JSON' || typeName === 'SQL_COLUMN_JSONB') {
     builder.addSQL('(');
-    addPath('#>');
-    builder.addSQL(')');
+    addIdentifier(columnName, context);
+    builder.addSQL(` ${PostgreSQLJSON.fieldOperator(path)})`);
     return;
   }
 
@@ -149,7 +166,7 @@ const jsonPathExpression = (
     typeName !== undefined ? immutableTimestampFunctions[typeName] : undefined;
   if (immutableFunction !== undefined) {
     builder.addSQL(`(${immutableFunction}(`);
-    addPath('#>>');
+    addTextPath();
     builder.addSQL('))');
     return;
   }
@@ -160,7 +177,7 @@ const jsonPathExpression = (
     typeName === 'SQL_COLUMN_VARCHAR'
   ) {
     builder.addSQL('(');
-    addPath('#>>');
+    addTextPath();
     if (collation !== undefined) {
       builder.addSQL(' ');
       processSQLToken(collation, context);
@@ -170,7 +187,7 @@ const jsonPathExpression = (
   }
 
   builder.addSQL('((');
-  addPath('#>>');
+  addTextPath();
   builder.addSQL(')::');
   processSQLToken(type, context);
   builder.addSQL(')');
@@ -193,7 +210,7 @@ export const PostgreSQLCreateSchemaProcessor: SQLProcessor<SQLCreateSchema> =
       if (token.databaseSchemaName === DefaultDatabaseSchemaName) return;
 
       context.builder.addSQL('CREATE SCHEMA IF NOT EXISTS ');
-      addIdentifier(token.databaseSchemaName, context);
+      addObjectName(token.databaseSchemaName, context);
     },
   });
 

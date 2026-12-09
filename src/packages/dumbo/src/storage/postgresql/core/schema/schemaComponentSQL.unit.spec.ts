@@ -11,6 +11,9 @@ import {
   jsonPathIndexTarget,
   JSONSerializer,
   SQL,
+  SQLIndexReference,
+  SQLRenameIndex,
+  SQLRenameTable,
   SQLTableReference,
 } from '../../../../core';
 import { pgFormatter } from '../sql';
@@ -228,7 +231,43 @@ describe('using Dumbo components in PostgreSQL schemas', () => {
       format(
         createIndexSQL(index, { ...identifier, indexName: 'users_age_idx' }),
       ),
-      "CREATE INDEX IF NOT EXISTS users_age_idx ON audit.users ((data #> '{age}'))",
+      "CREATE INDEX IF NOT EXISTS users_age_idx ON audit.users ((data -> 'age'))",
+    );
+  });
+
+  it('creates a JSON path index on nested JSON values', () => {
+    const index = indexComponent({
+      indexName: 'users_age_idx',
+      columnNames: ['data'],
+      isUnique: false,
+      target: jsonPathIndexTarget('data', ['profile', 'age'], {
+        type: SQL.column.type.JSONB(),
+      }),
+    });
+
+    assert.strictEqual(
+      format(
+        createIndexSQL(index, { ...identifier, indexName: 'users_age_idx' }),
+      ),
+      "CREATE INDEX IF NOT EXISTS users_age_idx ON audit.users ((data #> '{profile,age}'))",
+    );
+  });
+
+  it('creates a JSON path index on JSON values of a field with a dot in its name', () => {
+    const index = indexComponent({
+      indexName: 'users_age_idx',
+      columnNames: ['data'],
+      isUnique: false,
+      target: jsonPathIndexTarget('data', ['user.age'], {
+        type: SQL.column.type.JSONB(),
+      }),
+    });
+
+    assert.strictEqual(
+      format(
+        createIndexSQL(index, { ...identifier, indexName: 'users_age_idx' }),
+      ),
+      "CREATE INDEX IF NOT EXISTS users_age_idx ON audit.users ((data -> 'user.age'))",
     );
   });
 
@@ -299,5 +338,121 @@ describe('using Dumbo components in PostgreSQL schemas', () => {
       ),
       'CREATE INDEX users_custom_idx ON audit.users USING GIN (data jsonb_path_ops)',
     );
+  });
+
+  describe('names PostgreSQL would cut to 63 bytes', () => {
+    const longestName = 'n'.repeat(63);
+    const tooLongName = 'n'.repeat(64);
+    const index = indexComponent({
+      indexName: 'users_email_idx',
+      columnNames: ['email'],
+      isUnique: false,
+    });
+
+    it('accepts table, index and schema names of 63 bytes', () => {
+      assert.strictEqual(
+        format(
+          createIndexSQL(index, {
+            databaseSchemaName: longestName,
+            tableName: longestName,
+            indexName: longestName,
+          }),
+        ),
+        `CREATE INDEX IF NOT EXISTS ${longestName} ON ${longestName}.${longestName} (email)`,
+      );
+    });
+
+    it('rejects a table name longer than 63 bytes', () => {
+      assert.throws(
+        () =>
+          format(
+            SQL`${SQLTableReference.from({ ...identifier, tableName: tooLongName })}`,
+          ),
+        new RegExp(`"${tooLongName}" is 64 bytes long`),
+      );
+    });
+
+    it('rejects an index name longer than 63 bytes', () => {
+      assert.throws(
+        () =>
+          format(
+            createIndexSQL(index, { ...identifier, indexName: tooLongName }),
+          ),
+        new RegExp(`"${tooLongName}" is 64 bytes long`),
+      );
+    });
+
+    it('rejects a schema name longer than 63 bytes', () => {
+      assert.throws(
+        () =>
+          databaseSchemaComponent({ schemaName: tooLongName })
+            .migrations()
+            .flatMap((migration) => migration.sqls)
+            .map(format),
+        new RegExp(`"${tooLongName}" is 64 bytes long`),
+      );
+    });
+
+    it('rejects renaming a table or an index to a name longer than 63 bytes', () => {
+      assert.throws(
+        () =>
+          format(
+            SQL`${SQLRenameTable.from({
+              table: SQLTableReference.from(identifier),
+              newTableName: tooLongName,
+            })}`,
+          ),
+        new RegExp(`"${tooLongName}" is 64 bytes long`),
+      );
+      assert.throws(
+        () =>
+          format(
+            SQL`${SQLRenameIndex.from({
+              index: SQLIndexReference.from(identifier),
+              newIndexName: tooLongName,
+            })}`,
+          ),
+        new RegExp(`"${tooLongName}" is 64 bytes long`),
+      );
+    });
+
+    it('renames a table or an index whose name PostgreSQL already cut', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQLRenameTable.from({
+            table: SQLTableReference.from({
+              ...identifier,
+              tableName: tooLongName,
+            }),
+            newTableName: 'users',
+          })}`,
+        ),
+        `ALTER TABLE audit.${tooLongName} RENAME TO users`,
+      );
+      assert.strictEqual(
+        format(
+          SQL`${SQLRenameIndex.from({
+            index: SQLIndexReference.from({
+              ...identifier,
+              indexName: tooLongName,
+            }),
+            newIndexName: 'users_email_idx',
+          })}`,
+        ),
+        `ALTER INDEX IF EXISTS audit.${tooLongName} RENAME TO users_email_idx`,
+      );
+    });
+
+    it('counts bytes, not characters', () => {
+      const name = 'ą'.repeat(32);
+
+      assert.throws(
+        () =>
+          format(
+            SQL`${SQLTableReference.from({ ...identifier, tableName: name })}`,
+          ),
+        new RegExp(`"${name}" is 64 bytes long`),
+      );
+    });
   });
 });

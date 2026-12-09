@@ -186,3 +186,49 @@ describe('typing Pongo declarations and projected databases', () => {
     >();
   });
 });
+
+describe('typing names PostgreSQL would cut to 63 characters', () => {
+  const nameOf63Characters =
+    'nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn';
+  const nameOf64Characters =
+    'nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn';
+  const customIndexSQL = () => SQL`SELECT 1`;
+
+  it('accepts names of up to 63 characters', () => {
+    pongoSchema.index(nameOf63Characters, 'email');
+    pongoSchema.index.unique(nameOf63Characters, 'email');
+    pongoSchema.index.json(nameOf63Characters);
+    pongoSchema.index.custom(nameOf63Characters, customIndexSQL);
+    pongoSchema.collection(nameOf63Characters);
+    pongoSchema.schema(nameOf63Characters, {});
+  });
+
+  it('rejects literal names longer than 63 characters', () => {
+    // @ts-expect-error the index name is longer than 63 characters
+    pongoSchema.index(nameOf64Characters, 'email');
+    // @ts-expect-error the index name is longer than 63 characters
+    pongoSchema.index.unique(nameOf64Characters, 'email');
+    // @ts-expect-error the index name is longer than 63 characters
+    pongoSchema.index.json(nameOf64Characters);
+    // @ts-expect-error the index name is longer than 63 characters
+    pongoSchema.index.custom(nameOf64Characters, customIndexSQL);
+    // @ts-expect-error the collection name is longer than 63 characters
+    pongoSchema.collection(nameOf64Characters);
+    // @ts-expect-error the schema name is longer than 63 characters
+    pongoSchema.schema(nameOf64Characters, {});
+  });
+
+  it('leaves names known only at runtime to the runtime check', () => {
+    const runtimeName: string = nameOf64Characters;
+
+    pongoSchema.index(runtimeName, 'email');
+    pongoSchema.collection(runtimeName);
+    pongoSchema.schema(runtimeName, {});
+  });
+
+  it('keeps the declared name in the index type', () => {
+    expectTypeOf(
+      pongoSchema.index('users_email_idx', 'email').indexName,
+    ).toEqualTypeOf<'users_email_idx'>();
+  });
+});

@@ -2,10 +2,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { MaybePromise, PongoCollection, PongoFilter } from '../core';
 import {
   filterCases,
-  filterDocuments,
   knownDifferenceCases,
   positionalFilterCases,
   traversalFilterCases,
+  type FilterCase,
   type FilterDocument,
 } from './filterCompatibility.cases';
 
@@ -14,11 +14,19 @@ export type FilterCompatibilityFactory = () => MaybePromise<{
   close: () => Promise<void>;
 }>;
 
+export type FilterReference = (
+  documents: FilterDocument[],
+  filter: PongoFilter<FilterDocument>,
+) => Promise<string[]>;
+
+const idsOf = (documents: { _id: string }[]) =>
+  documents.map(({ _id }) => _id).sort();
+
 export const testFilterCompatibility = (
   factory: FilterCompatibilityFactory,
   options: {
     positionalPaths?: boolean;
-    reference?: (filter: PongoFilter<FilterDocument>) => Promise<number[]>;
+    reference?: FilterReference;
   } = {},
 ) => {
   describe('filter matching features', () => {
@@ -26,94 +34,81 @@ export const testFilterCompatibility = (
 
     beforeAll(async () => {
       fixture = await factory();
-      await fixture.collection.insertMany(structuredClone(filterDocuments));
     });
 
     afterAll(async () => {
       await fixture?.close();
     });
 
-    const assertMatches = async (
-      filter: PongoFilter<FilterDocument>,
-      expected: number[],
-    ) => {
-      if (options.reference) {
-        const reference = await options.reference(filter);
-        expect(reference).toEqual(expected);
-        expected = reference;
-      }
-      expect(
-        (await fixture.collection.find(filter))
-          .map(({ k }) => k)
-          .sort((a, b) => a - b),
-      ).toEqual(expected);
+    const given = async (documents: FilterDocument[]) => {
+      await fixture.collection.deleteMany({});
+      if (documents.length)
+        await fixture.collection.insertMany(structuredClone(documents));
+    };
+
+    const assertMatches = async ({
+      documents,
+      filter,
+      matches,
+    }: Omit<FilterCase, 'name'>) => {
+      if (options.reference)
+        expect(await options.reference(documents, filter)).toEqual(matches);
+      await given(documents);
+      expect(idsOf(await fixture.collection.find(filter))).toEqual(matches);
       expect(Number(await fixture.collection.countDocuments(filter))).toBe(
-        expected.length,
+        matches.length,
       );
     };
 
-    it.each(filterCases)('$name', async ({ filter, expected }) => {
-      await assertMatches(filter, expected);
-    });
+    it.each(filterCases)('$name', assertMatches);
 
     describe('known differences from MongoDB', () => {
       it.each(knownDifferenceCases)(
         '$name',
-        async ({ filter, expected, mongoDB }) => {
-          if (options.reference) {
-            expect(await options.reference(filter)).toEqual(mongoDB);
-          }
-          expect(
-            (await fixture.collection.find(filter))
-              .map(({ k }) => k)
-              .sort((a, b) => a - b),
-          ).toEqual(expected);
+        async ({ documents, filter, matches, mongoDB }) => {
+          if (options.reference)
+            expect(await options.reference(documents, filter)).toEqual(mongoDB);
+          await given(documents);
+          expect(idsOf(await fixture.collection.find(filter))).toEqual(matches);
         },
       );
     });
 
-    describe.each(['updateMany', 'deleteMany'] as const)(
-      '%s matching',
-      (operation) => {
-        it.each(traversalFilterCases)('$name', async ({ filter, expected }) => {
-          const { collection } = fixture;
-          const ids = expected.map(String).sort();
-          try {
-            if (operation === 'updateMany') {
-              const result = await collection.updateMany(filter, {
-                $set: { k: 42 },
-              });
-              expect(Number(result.matchedCount)).toBe(expected.length);
-              expect(
-                (await collection.find({ k: 42 })).map(({ _id }) => _id).sort(),
-              ).toEqual(ids);
-            } else {
-              const result = await collection.deleteMany(filter);
-              expect(Number(result.deletedCount)).toBe(expected.length);
-              expect(
-                (await collection.find({})).map(({ _id }) => _id).sort(),
-              ).toEqual(
-                filterDocuments
-                  .map(({ _id }) => _id)
-                  .filter((id) => !ids.includes(id))
-                  .sort(),
-              );
-            }
-          } finally {
-            await collection.deleteMany({});
-            await collection.insertMany(structuredClone(filterDocuments));
-          }
-        });
-      },
-    );
+    describe('updateMany matching', () => {
+      it.each(traversalFilterCases)(
+        '$name',
+        async ({ documents, filter, matches }) => {
+          await given(documents);
+          const result = await fixture.collection.updateMany(filter, {
+            $set: { updated: true },
+          });
+          expect(Number(result.matchedCount)).toBe(matches.length);
+          expect(
+            idsOf(await fixture.collection.find({ updated: true })),
+          ).toEqual(matches);
+        },
+      );
+    });
+
+    describe('deleteMany matching', () => {
+      it.each(traversalFilterCases)(
+        '$name',
+        async ({ documents, filter, matches }) => {
+          await given(documents);
+          const result = await fixture.collection.deleteMany(filter);
+          expect(Number(result.deletedCount)).toBe(matches.length);
+          expect(idsOf(await fixture.collection.find({}))).toEqual(
+            idsOf(documents).filter((id) => !matches.includes(id)),
+          );
+        },
+      );
+    });
 
     if (options.positionalPaths) {
       describe('positional paths', () => {
         it.each(positionalFilterCases)(
           'matches positional filter $filter',
-          async ({ filter, expected }) => {
-            await assertMatches(filter, expected);
-          },
+          assertMatches,
         );
       });
     }
