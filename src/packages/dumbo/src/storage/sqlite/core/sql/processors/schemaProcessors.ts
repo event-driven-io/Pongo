@@ -1,9 +1,14 @@
 import {
+  InvalidOperationError,
   processSQLToken,
   SQLIdentifier,
   SQLProcessor,
   SQLTableReference,
+  type SQLCollation,
   type SQLCreateSchema,
+  type SQLDropIndex,
+  type SQLRenameIndex,
+  type SQLImmutableTimestampFunctions,
   type SQLIndexReference,
   type SQLJSONDocumentIndexTarget,
   type SQLJSONPathTarget,
@@ -56,6 +61,25 @@ export const SQLiteIndexReferenceProcessor: SQLProcessor<SQLIndexReference> =
     handle: (token, context) => addIdentifier(sqliteIndexName(token), context),
   });
 
+export const SQLiteDropIndexProcessor: SQLProcessor<SQLDropIndex> =
+  SQLProcessor({
+    canHandle: 'SQL_DROP_INDEX',
+    handle: (token, context) => {
+      context.builder.addSQL('DROP INDEX IF EXISTS ');
+      processSQLToken(token.index, context);
+    },
+  });
+
+// SQLite has no ALTER INDEX; the index is created again under its new name
+export const SQLiteRenameIndexProcessor: SQLProcessor<SQLRenameIndex> =
+  SQLProcessor({
+    canHandle: 'SQL_RENAME_INDEX',
+    handle: (token, context) => {
+      context.builder.addSQL('DROP INDEX IF EXISTS ');
+      processSQLToken(token.index, context);
+    },
+  });
+
 export const SQLiteJSONDocumentIndexTargetProcessor: SQLProcessor<SQLJSONDocumentIndexTarget> =
   SQLProcessor({
     canHandle: 'SQL_JSON_DOCUMENT_INDEX_TARGET',
@@ -72,7 +96,27 @@ export const SQLiteJSONPathTargetProcessor: SQLProcessor<SQLJSONPathTarget> =
     handle: (token, context) => {
       context.builder.addSQL('(json_extract(');
       addIdentifier(token.columnName, context);
-      context.builder.addSQL(`, ${SQLiteJSON.path(token.path).value}))`);
+      context.builder.addSQL(`, ${SQLiteJSON.path(token.path).value})`);
+      if (
+        token.collation !== undefined &&
+        token.collation.collation !== 'binary'
+      ) {
+        context.builder.addSQL(' ');
+        processSQLToken(token.collation, context);
+      }
+      context.builder.addSQL(')');
+    },
+  });
+
+export const SQLiteCollationProcessor: SQLProcessor<SQLCollation> =
+  SQLProcessor({
+    canHandle: 'SQL_COLLATION',
+    handle: (token, context) => {
+      if (token.collation !== 'binary')
+        throw new InvalidOperationError(
+          `SQLite supports only the binary collation, but "${token.locale}" was requested`,
+        );
+      context.builder.addSQL('COLLATE BINARY');
     },
   });
 
@@ -80,5 +124,11 @@ export const SQLiteJSONPathTargetProcessor: SQLProcessor<SQLJSONPathTarget> =
 export const SQLiteCreateSchemaProcessor: SQLProcessor<SQLCreateSchema> =
   SQLProcessor({
     canHandle: 'SQL_CREATE_SCHEMA',
+    handle: () => {},
+  });
+
+export const SQLiteImmutableTimestampFunctionsProcessor: SQLProcessor<SQLImmutableTimestampFunctions> =
+  SQLProcessor({
+    canHandle: 'SQL_IMMUTABLE_TIMESTAMP_FUNCTIONS',
     handle: () => {},
   });

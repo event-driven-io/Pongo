@@ -22,6 +22,9 @@ const mapColumnType = (
     case 'SQL_COLUMN_BOOLEAN':
       columnSQL = 'BOOLEAN';
       break;
+    case 'SQL_COLUMN_DOUBLE':
+      columnSQL = 'DOUBLE PRECISION';
+      break;
     case 'SQL_COLUMN_SERIAL':
       columnSQL = 'SERIAL';
       break;

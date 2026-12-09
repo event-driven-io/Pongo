@@ -75,4 +75,21 @@ describe('creating a table from a Dumbo declaration in PostgreSQL', () => {
       'CREATE TABLE IF NOT EXISTS accounts (name VARCHAR, code VARCHAR (10))',
     );
   });
+
+  it('creates a double precision column', () => {
+    const table = dumboSchema.table('measurements', {
+      columns: {
+        reading: dumboSchema.column('reading', SQL.column.type.Double),
+      },
+    });
+
+    const result = pgFormatter.format(createTableSQL(table), {
+      serializer: JSONSerializer,
+    });
+
+    assert.strictEqual(
+      result.query,
+      'CREATE TABLE IF NOT EXISTS measurements (reading DOUBLE PRECISION)',
+    );
+  });
 });

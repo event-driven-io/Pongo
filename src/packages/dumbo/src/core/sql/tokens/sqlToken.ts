@@ -1,4 +1,5 @@
 import { withProps } from '../../utils/withProps';
+import type { AnyColumnTypeToken } from './columnTokens';
 import { isSQLToken, sqlToken } from './sqlTokenFactory';
 
 export type SQLToken<
@@ -71,6 +72,18 @@ export const SQLIndexReference = sqlToken<SQLIndexReference>(
   'SQL_INDEX_REFERENCE',
 );
 
+export type SQLDropIndex = SQLToken<
+  'SQL_DROP_INDEX',
+  { index: SQLIndexReference }
+>;
+export const SQLDropIndex = sqlToken<SQLDropIndex>('SQL_DROP_INDEX');
+
+export type SQLRenameIndex = SQLToken<
+  'SQL_RENAME_INDEX',
+  { index: SQLIndexReference; newIndexName: string }
+>;
+export const SQLRenameIndex = sqlToken<SQLRenameIndex>('SQL_RENAME_INDEX');
+
 export type SQLCreateSchema = SQLToken<
   'SQL_CREATE_SCHEMA',
   { databaseSchemaName: string }
@@ -85,13 +98,29 @@ export const SQLJSONDocumentIndexTarget = sqlToken<SQLJSONDocumentIndexTarget>(
   'SQL_JSON_DOCUMENT_INDEX_TARGET',
 );
 
+export type SQLCollation = SQLToken<
+  'SQL_COLLATION',
+  { collation: 'binary' | 'locale'; locale?: string | undefined }
+>;
+export const SQLCollation = sqlToken<SQLCollation>('SQL_COLLATION');
+
 export type SQLJSONPathTarget = SQLToken<
   'SQL_JSON_PATH_TARGET',
-  { columnName: string; path: readonly string[] }
+  {
+    columnName: string;
+    path: readonly string[];
+    type?: AnyColumnTypeToken | undefined;
+    collation?: SQLCollation | undefined;
+  }
 >;
 export const SQLJSONPathTarget = sqlToken<SQLJSONPathTarget>(
   'SQL_JSON_PATH_TARGET',
 );
+
+export type SQLImmutableTimestampFunctions =
+  SQLToken<'SQL_IMMUTABLE_TIMESTAMP_FUNCTIONS'>;
+export const SQLImmutableTimestampFunctions =
+  sqlToken<SQLImmutableTimestampFunctions>('SQL_IMMUTABLE_TIMESTAMP_FUNCTIONS');
 
 export type SQLPlain = SQLToken<'SQL_RAW', { value: string }>;
 export const SQLPlain = sqlToken<SQLPlain, string>('SQL_RAW', (value) => ({

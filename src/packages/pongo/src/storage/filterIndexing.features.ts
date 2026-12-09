@@ -57,7 +57,7 @@ export const testQueryIndexing = (
             filterIndexingQuery(builder, operation, filter),
           );
           if (index) {
-            expect(plan).toContain(index);
+            expect(plan).toMatch(new RegExp([index].flat().join('|')));
             expect(plan).not.toContain(tableScan);
             expect(plan).toMatch(
               profile === 'sqlite'

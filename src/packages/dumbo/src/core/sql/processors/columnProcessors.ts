@@ -100,6 +100,10 @@ export const mapDefaultSQLColumnProcessors = (
     canHandle: 'SQL_COLUMN_BOOLEAN',
     handle: (token, context) => mapColumnType(token, context),
   }),
+  Double: SQLProcessor({
+    canHandle: 'SQL_COLUMN_DOUBLE',
+    handle: (token, context) => mapColumnType(token, context),
+  }),
   Integer: SQLProcessor({
     canHandle: 'SQL_COLUMN_INTEGER',
     handle: (token, context) => mapColumnType(token, context),

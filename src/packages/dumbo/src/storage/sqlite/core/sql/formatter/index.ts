@@ -11,6 +11,10 @@ import {
   SQLiteIndexReferenceProcessor,
   SQLiteJSONDocumentIndexTargetProcessor,
   SQLiteJSONPathTargetProcessor,
+  SQLiteCollationProcessor,
+  SQLiteDropIndexProcessor,
+  SQLiteRenameIndexProcessor,
+  SQLiteImmutableTimestampFunctionsProcessor,
   SQLiteTableReferenceProcessor,
 } from '../processors';
 
@@ -28,6 +32,10 @@ const sqliteSQLProcessorsRegistry = (): SQLProcessorsRegistry =>
       SQLiteIndexReferenceProcessor,
       SQLiteJSONDocumentIndexTargetProcessor,
       SQLiteJSONPathTargetProcessor,
+      SQLiteCollationProcessor,
+      SQLiteDropIndexProcessor,
+      SQLiteRenameIndexProcessor,
+      SQLiteImmutableTimestampFunctionsProcessor,
     ));
 
 const sqliteFormatter: SQLFormatter = SQLFormatter({

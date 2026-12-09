@@ -55,7 +55,8 @@
     "copy:readme": "cpy '../README.md' 'packages/pongo/src'",
     "bench": "run-s bench:sqlite bench:postgresql",
     "bench:postgresql": "node --import tsx packages/dumbo/src/benchmarks/postgresql.bench.ts",
-    "bench:sqlite": "node --import tsx packages/dumbo/src/benchmarks/sqlite.bench.ts"
+    "bench:sqlite": "node --import tsx packages/dumbo/src/benchmarks/sqlite.bench.ts",
+    "bench:pongo:postgresql": "node --import tsx packages/pongo/src/benchmarks/postgresql.bench.ts"
   },
   "repository": {
     "type": "git",

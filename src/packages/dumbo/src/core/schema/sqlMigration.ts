@@ -5,6 +5,7 @@ export type MigrationStyle = 'None' | 'EnsureMigrated' | 'CreateOrUpdate';
 
 export type SQLMigrationOptions = {
   ignoreHashMismatch?: boolean | undefined;
+  revertOnHashMismatch?: SQL[] | undefined;
 };
 
 export type SQLMigration = {

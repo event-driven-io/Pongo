@@ -6,6 +6,7 @@ import type { ParametrizedSQL } from './parametrizedSQL';
 import { isTokenizedSQL, TokenizedSQL } from './tokenizedSQL';
 import {
   SQLArray,
+  SQLCollation,
   SQLColumnToken,
   SQLColumnTypeTokensFactory,
   SQLIdentifier,
@@ -91,6 +92,14 @@ export type SQLTag = {
     isIdentifier: typeof SQLIdentifier.check;
     isPlain: typeof SQLPlain.check;
     isSQLIn: typeof SQLIn.check;
+  };
+
+  /** Collations that decide how text values compare and sort. */
+  collation: {
+    /** Compares text byte by byte, like MongoDB's `simple` collation. */
+    Binary: SQLCollation;
+    /** Compares text with the rules of a language, such as `fr` or `en-US`. */
+    Locale: (locale: string) => SQLCollation;
   };
 
   /** Creates a schema column token for SQL generation. */
@@ -235,6 +244,11 @@ export const SQL: SQLTag = withProps(createSQL, {
       SQLIdentifier.check(value),
     isPlain: (value: unknown): value is SQLPlain => SQLPlain.check(value),
     isSQLIn: (value: unknown): value is SQLIn => SQLIn.check(value),
+  },
+  collation: {
+    Binary: SQLCollation.from({ collation: 'binary' }),
+    Locale: (locale: string): SQLCollation =>
+      SQLCollation.from({ collation: 'locale', locale }),
   },
   column: columnFactory,
 });

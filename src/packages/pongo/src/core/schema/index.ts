@@ -239,13 +239,23 @@ export type PongoClientWithSchema<
 > = DBsMap<Schema['dbs'], DriverType, Database> &
   PongoClient<DriverType, Database>;
 
+export type PongoCollation = Readonly<{ locale: 'simple' | (string & {}) }>;
+
+export type PongoIndexOptions = Readonly<{
+  collation?: PongoCollation | undefined;
+}>;
+
+const collationFor = ({ locale }: PongoCollation) =>
+  locale === 'simple' ? SQL.collation.Binary : SQL.collation.Locale(locale);
+
 const pongoIndex = <
   const Name extends string,
   const Path extends string | readonly string[],
 >(
   name: Name,
   path: Path,
-  unique = false,
+  unique: boolean,
+  options: PongoIndexOptions = {},
 ): PongoIndexComponent<Name> => {
   const index = indexComponent({
     indexName: name,
@@ -253,7 +263,9 @@ const pongoIndex = <
     indexTargetNames: typeof path === 'string' ? [path] : path,
     columnNames: ['data'] as const,
     isUnique: unique,
-    target: jsonPathIndexTarget('data', path),
+    target: jsonPathIndexTarget('data', path, {
+      collation: collationFor(options.collation ?? { locale: 'simple' }),
+    }),
   });
   return index;
 };
@@ -264,7 +276,8 @@ const pongoUniqueIndex = <
 >(
   name: Name,
   path: Path,
-): PongoIndexComponent<Name> => pongoIndex(name, path, true);
+  options?: PongoIndexOptions,
+): PongoIndexComponent<Name> => pongoIndex(name, path, true, options);
 
 const pongoDocumentIndex = <const Name extends string>(
   name: Name,
@@ -456,7 +469,8 @@ const pongoIndexFactory = withProps(
   <const Name extends string, const Path extends string | readonly string[]>(
     name: Name,
     path: Path,
-  ) => pongoIndex(name, path),
+    options?: PongoIndexOptions,
+  ) => pongoIndex(name, path, false, options),
   {
     unique: pongoUniqueIndex,
     json: pongoDocumentIndex,

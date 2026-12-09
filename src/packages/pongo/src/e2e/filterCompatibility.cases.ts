@@ -7,7 +7,7 @@ export type FilterDocument = {
   tags?: string[];
   arr?: number[];
   typed?: unknown;
-  entries?: { name: string; rank: number }[];
+  entries?: { name?: string; rank?: number | number[] }[];
   nestedArrays?: number | number[][];
   groups?: { entries: { rank: number }[] }[];
   timestamp?: Date | Date[];
@@ -17,6 +17,7 @@ export type FilterDocument = {
   allTraversal?: unknown;
   lookalike?: unknown;
   numericKeys?: unknown;
+  objects?: unknown;
 };
 
 export const filterDocuments: FilterDocument[] = [
@@ -44,6 +45,7 @@ export const filterDocuments: FilterDocument[] = [
       { a: Array.from({ length: 10 }, (_, i) => i + 10) },
     ],
     timestamp: new Date('2026-01-01T00:00:00.000Z'),
+    objects: [{ b: { c: 5 } }],
     entries: [
       { name: 'target', rank: 1 },
       { name: 'other', rank: 2 },
@@ -60,6 +62,7 @@ export const filterDocuments: FilterDocument[] = [
     lookalike: [5],
     numericKeys: [5, 10],
     timestamp: [new Date('2026-01-01T00:00:00.000Z')],
+    objects: { b: { c: 5 } },
     entries: [{ name: 'target', rank: 2 }],
   },
   {
@@ -69,6 +72,8 @@ export const filterDocuments: FilterDocument[] = [
     typed: '1',
     scalarParents: [],
     lookalike: { v: 5 },
+    objects: [{ b: [{ c: 5 }] }],
+    entries: [{ name: 'multi', rank: [1, 2] }],
   },
   {
     _id: '4',
@@ -80,6 +85,8 @@ export const filterDocuments: FilterDocument[] = [
     traversal: [{}],
     scalarParents: [{ b: null }],
     lookalike: '[malformed',
+    objects: { b: { c: 6 } },
+    entries: [{}],
   },
   {
     _id: '5',
@@ -111,6 +118,36 @@ type FilterCase = {
 };
 
 export const traversalFilterCases: FilterCase[] = [
+  {
+    name: 'direct date equality',
+    filter: { timestamp: new Date('2026-01-01T00:00:00.000Z') },
+    expected: [1, 2],
+  },
+  {
+    name: 'nested object equality traverses arrays',
+    filter: { 'objects.b': { $eq: { c: 5 } } } as PongoFilter<FilterDocument>,
+    expected: [1, 2, 3],
+  },
+  {
+    name: 'string ranges exclude numbers',
+    filter: { typed: { $gt: '0' } },
+    expected: [3, 6],
+  },
+  {
+    name: 'string ranges compare strings byte by byte',
+    filter: { tags: { $gte: 'B', $lt: 'b' } },
+    expected: [1, 4],
+  },
+  {
+    name: 'element match compares array values like equality',
+    filter: { entries: { $elemMatch: { rank: 1 } } },
+    expected: [1, 3],
+  },
+  {
+    name: 'element match null equality matches missing fields',
+    filter: { entries: { $elemMatch: { rank: null } } },
+    expected: [4],
+  },
   {
     name: 'deeper missing children do not unwrap a nested array twice',
     filter: { 'traversal.b.c': null } as PongoFilter<FilterDocument>,
@@ -229,6 +266,21 @@ export const filterCases: FilterCase[] = [
   },
   { name: 'scalar equality on arrays', filter: { a: 5 }, expected: [1, 6] },
   { name: 'not equal', filter: { a: { $ne: 5 } }, expected: [2, 3, 4, 5] },
+  {
+    name: 'not equal excludes arrays holding the value',
+    filter: { tags: { $ne: 'a' } },
+    expected: [2, 3, 5, 6],
+  },
+  {
+    name: 'not equal traverses arrays of documents',
+    filter: { 'traversal.b': { $ne: 1 } } as PongoFilter<FilterDocument>,
+    expected: [2, 3, 4, 5, 6],
+  },
+  {
+    name: 'not equal traverses nested documents and arrays',
+    filter: { 'objects.b.c': { $ne: 5 } } as PongoFilter<FilterDocument>,
+    expected: [4, 5, 6],
+  },
   { name: 'not in', filter: { a: { $nin: [5] } }, expected: [2, 3, 4, 5] },
   { name: 'nor', filter: { $nor: [{ a: 5 }] }, expected: [2, 3, 4, 5] },
   {
@@ -419,11 +471,6 @@ export const filterCases: FilterCase[] = [
     expected: [1, 2],
   },
   {
-    name: 'element match with numbers',
-    filter: { entries: { $elemMatch: { rank: 1 } } },
-    expected: [1],
-  },
-  {
     name: 'element match requires the same element',
     filter: { entries: { $elemMatch: { name: 'target', rank: 2 } } },
     expected: [2],
@@ -523,5 +570,14 @@ export const positionalFilterCases: {
       'groups.0.entries': { $elemMatch: { rank: 20 } },
     } as PongoFilter<FilterDocument>,
     expected: [6],
+  },
+];
+
+export const knownDifferenceCases: (FilterCase & { mongoDB: number[] })[] = [
+  {
+    name: 'embedded document equality matches documents containing the fields',
+    filter: { entries: { name: 'target' } },
+    expected: [1, 2],
+    mongoDB: [],
   },
 ];

@@ -28,6 +28,7 @@ for (const { variant, profile } of [
   { variant: 'jsonb_path_ops', profile: 'postgresGin' },
   { variant: 'text_paths', profile: 'postgresText' },
   { variant: 'jsonb_values', profile: 'postgresValue' },
+  { variant: 'indexed', profile: 'postgresIndexed' },
 ] as const) {
   describe(`PostgreSQL ${variant} physical index configuration`, () => {
     const tableName = `indexed_filters_${variant}`;
@@ -43,55 +44,80 @@ for (const { variant, profile } of [
           .collection<FilterIndexDocument>(tableName, {
             definition: pongoSchema.collection<FilterIndexDocument>(tableName, {
               indexes:
-                variant === 'jsonb_values'
+                variant === 'indexed'
                   ? {
                       a: pongoSchema.index.custom(
                         `${tableName}_a_idx`,
                         ({ tableReference, indexReference }) =>
-                          SQL`CREATE INDEX ${indexReference} ON ${tableReference} ((data -> 'a') ASC NULLS FIRST)`,
+                          SQL`CREATE INDEX ${indexReference} ON ${tableReference} ((data -> 'a'))`,
                       ),
                       nested: pongoSchema.index.custom(
                         `${tableName}_nested_idx`,
                         ({ tableReference, indexReference }) =>
-                          SQL`CREATE INDEX ${indexReference} ON ${tableReference} ((data #> '{nested,a}') ASC NULLS FIRST)`,
+                          SQL`CREATE INDEX ${indexReference} ON ${tableReference} ((data #> '{nested,a}'))`,
                       ),
-                    }
-                  : {
-                      a: pongoSchema.index.custom(
-                        `${tableName}_a_idx`,
-                        ({ tableReference, indexReference }) =>
-                          SQL`CREATE INDEX ${indexReference} ON ${tableReference} ((data #>> '{a}'))`,
-                      ),
-                      nested: pongoSchema.index.custom(
-                        `${tableName}_nested_idx`,
-                        ({ tableReference, indexReference }) =>
-                          SQL`CREATE INDEX ${indexReference} ON ${tableReference} ((data #>> '{nested,a}'))`,
-                      ),
-                      label: pongoSchema.index.custom(
+                      label: pongoSchema.index(
                         `${tableName}_label_idx`,
-                        ({ tableReference, indexReference }) =>
-                          SQL`CREATE INDEX ${indexReference} ON ${tableReference} ((data #>> '{label,text}'))`,
+                        'label.text',
                       ),
-                      title: pongoSchema.index.custom(
+                      title: pongoSchema.index(
                         `${tableName}_title_idx`,
-                        ({ tableReference, indexReference }) =>
-                          SQL`CREATE INDEX ${indexReference} ON ${tableReference} ((data #>> '{title}'))`,
+                        'title',
                       ),
-                      ...(variant === 'text_paths'
-                        ? {}
-                        : {
-                            document:
-                              variant === 'jsonb_path_ops'
-                                ? pongoSchema.index.custom(
-                                    `${tableName}_data_idx`,
-                                    ({ tableReference, indexReference }) =>
-                                      SQL`CREATE INDEX ${indexReference} ON ${tableReference} USING GIN (data jsonb_path_ops)`,
-                                  )
-                                : pongoSchema.index.json(
-                                    `${tableName}_data_idx`,
-                                  ),
-                          }),
-                    },
+                      tagsSize: pongoSchema.index.custom(
+                        `${tableName}_tags_size_idx`,
+                        ({ tableReference, indexReference }) =>
+                          SQL`CREATE INDEX ${indexReference} ON ${tableReference} ((CASE WHEN jsonb_typeof(data -> 'tags') = 'array' THEN jsonb_array_length(data -> 'tags') END))`,
+                      ),
+                      document: pongoSchema.index.json(`${tableName}_data_idx`),
+                    }
+                  : variant === 'jsonb_values'
+                    ? {
+                        a: pongoSchema.index.custom(
+                          `${tableName}_a_idx`,
+                          ({ tableReference, indexReference }) =>
+                            SQL`CREATE INDEX ${indexReference} ON ${tableReference} ((data -> 'a') ASC NULLS FIRST)`,
+                        ),
+                        nested: pongoSchema.index.custom(
+                          `${tableName}_nested_idx`,
+                          ({ tableReference, indexReference }) =>
+                            SQL`CREATE INDEX ${indexReference} ON ${tableReference} ((data #> '{nested,a}') ASC NULLS FIRST)`,
+                        ),
+                      }
+                    : {
+                        a: pongoSchema.index.custom(
+                          `${tableName}_a_idx`,
+                          ({ tableReference, indexReference }) =>
+                            SQL`CREATE INDEX ${indexReference} ON ${tableReference} ((data #>> '{a}'))`,
+                        ),
+                        nested: pongoSchema.index.custom(
+                          `${tableName}_nested_idx`,
+                          ({ tableReference, indexReference }) =>
+                            SQL`CREATE INDEX ${indexReference} ON ${tableReference} ((data #>> '{nested,a}'))`,
+                        ),
+                        label: pongoSchema.index(
+                          `${tableName}_label_idx`,
+                          'label.text',
+                        ),
+                        title: pongoSchema.index(
+                          `${tableName}_title_idx`,
+                          'title',
+                        ),
+                        ...(variant === 'text_paths'
+                          ? {}
+                          : {
+                              document:
+                                variant === 'jsonb_path_ops'
+                                  ? pongoSchema.index.custom(
+                                      `${tableName}_data_idx`,
+                                      ({ tableReference, indexReference }) =>
+                                        SQL`CREATE INDEX ${indexReference} ON ${tableReference} USING GIN (data jsonb_path_ops)`,
+                                    )
+                                  : pongoSchema.index.json(
+                                      `${tableName}_data_idx`,
+                                    ),
+                            }),
+                      },
             }),
           });
         return {

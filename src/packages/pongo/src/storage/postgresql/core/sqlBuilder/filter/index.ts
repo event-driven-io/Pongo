@@ -1,6 +1,9 @@
 import { createFilterQueryBuilder } from '../../../../filterQuery';
-import { handleOperator } from './queryOperators';
+import { handleOperator, handleOperators } from './queryOperators';
 
 export * from './queryOperators';
 
-export const constructFilterQuery = createFilterQueryBuilder(handleOperator);
+export const constructFilterQuery = createFilterQueryBuilder(
+  handleOperator,
+  handleOperators,
+);

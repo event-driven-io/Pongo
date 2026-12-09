@@ -3,6 +3,7 @@ import type { MaybePromise, PongoCollection, PongoFilter } from '../core';
 import {
   filterCases,
   filterDocuments,
+  knownDifferenceCases,
   positionalFilterCases,
   traversalFilterCases,
   type FilterDocument,
@@ -53,6 +54,22 @@ export const testFilterCompatibility = (
 
     it.each(filterCases)('$name', async ({ filter, expected }) => {
       await assertMatches(filter, expected);
+    });
+
+    describe('known differences from MongoDB', () => {
+      it.each(knownDifferenceCases)(
+        '$name',
+        async ({ filter, expected, mongoDB }) => {
+          if (options.reference) {
+            expect(await options.reference(filter)).toEqual(mongoDB);
+          }
+          expect(
+            (await fixture.collection.find(filter))
+              .map(({ k }) => k)
+              .sort((a, b) => a - b),
+          ).toEqual(expected);
+        },
+      );
     });
 
     describe.each(['updateMany', 'deleteMany'] as const)(
