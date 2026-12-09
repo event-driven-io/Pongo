@@ -17,7 +17,10 @@ import {
   SQLJSONElements,
   SQLJSONField,
   SQLJSONIsType,
+  SQLJSONList,
   SQLJSONMatchesPath,
+  SQLJSONMayBeArray,
+  SQLJSONText,
   SQLJSONPathValues,
   SQLPlain,
   type AnyColumnTypeToken,
@@ -75,7 +78,7 @@ export type SQLTag = {
   /** Creates a SQL `IN`/native-array token for the provided column and values. */
   in: (
     column: string | SQLJSONField | SQLJSONElement,
-    values: unknown[],
+    values: unknown[] | SQLJSONList,
     options?: { mode?: SQLArrayMode },
   ) => SQLIn;
 
@@ -134,8 +137,28 @@ export type SQLTag = {
     ) => SQLJSONField;
     /** Refers to the current element of the rows listed by `elements`. */
     element: (alias?: string) => SQLJSONElement;
-    /** Checks that a JSON value has the given JSON type. */
-    isType: (value: JSONValue, type: JSONValueTypeName) => SQLJSONIsType;
+    /** JSON text, bound as a parameter, or inlined when given as `SQL.literal`. */
+    value: (json: string | SQLPlain) => SQLJSONText;
+    /**
+     * Checks that a JSON value has one of the given JSON types. With
+     * `indexable`, the check compares the value itself, so an index on it can
+     * answer; only type sets the database can select that way are accepted.
+     */
+    isType: (
+      value: JSONValue,
+      types: JSONValueTypeName | readonly JSONValueTypeName[],
+      options?: Readonly<{ indexable?: boolean }>,
+    ) => SQLJSONIsType;
+    /** Keeps values whose text form may be a JSON array, so an index can answer. */
+    mayBeArray: (value: JSONValue) => SQLJSONMayBeArray;
+    /**
+     * Binds JSON values once as a row source, so `SQL.in` checks can refer to
+     * them by name. PostgreSQL only.
+     */
+    list: (
+      values: readonly unknown[],
+      options: Readonly<{ alias: string; column: string }>,
+    ) => SQLJSONList;
     /** Counts the elements of a JSON array. */
     arrayLength: (value: JSONValue) => SQLJSONArrayLength;
     /** Lists the elements of a JSON array as rows. */
@@ -288,7 +311,7 @@ export const SQL: SQLTag = withProps(createSQL, {
     describeSQL(sql, formatter, options?.serializer ?? JSONSerializer, options),
   in: (
     column: string | SQLJSONField | SQLJSONElement,
-    values: unknown[],
+    values: unknown[] | SQLJSONList,
     options?: { mode?: SQLArrayMode },
   ): SQLIn =>
     options?.mode
@@ -331,8 +354,23 @@ export const SQL: SQLTag = withProps(createSQL, {
         collation: options.collation,
       }),
     element: (alias?: string): SQLJSONElement => SQLJSONElement.from({ alias }),
-    isType: (value: JSONValue, type: JSONValueTypeName): SQLJSONIsType =>
-      SQLJSONIsType.from({ value: jsonValue(value), type }),
+    value: (json: string | SQLPlain): SQLJSONText => SQLJSONText.from({ json }),
+    isType: (
+      value: JSONValue,
+      types: JSONValueTypeName | readonly JSONValueTypeName[],
+      options: Readonly<{ indexable?: boolean }> = {},
+    ): SQLJSONIsType =>
+      SQLJSONIsType.from({
+        value: jsonValue(value),
+        types: typeof types === 'string' ? [types] : types,
+        indexable: options.indexable,
+      }),
+    mayBeArray: (value: JSONValue): SQLJSONMayBeArray =>
+      SQLJSONMayBeArray.from({ value: jsonValue(value) }),
+    list: (
+      values: readonly unknown[],
+      options: Readonly<{ alias: string; column: string }>,
+    ): SQLJSONList => SQLJSONList.from({ values, ...options }),
     arrayLength: (value: JSONValue): SQLJSONArrayLength =>
       SQLJSONArrayLength.from({ value: jsonValue(value) }),
     elements: (

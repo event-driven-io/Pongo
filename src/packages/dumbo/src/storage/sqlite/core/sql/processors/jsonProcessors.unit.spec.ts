@@ -143,4 +143,41 @@ describe('SQLite JSON fields', () => {
       /No SQL processor registered for token type: SQL_JSON_CONTAINS/,
     );
   });
+
+  describe('JSON values', () => {
+    it('binds JSON text as a JSON value', () => {
+      const { query, params } = sqliteFormatter.format(
+        SQL`${SQL.json.value('{"a":1}')}`,
+        { serializer: JSONSerializer },
+      );
+
+      assert.strictEqual(query, 'json(?)');
+      assert.deepStrictEqual(params, ['{"a":1}']);
+    });
+
+    it('inlines a constant JSON value', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.value(SQL.literal('[]'))}`),
+        "json('[]')",
+      );
+    });
+  });
+
+  describe('JSON type checks an index can answer', () => {
+    it('checks several types at once', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.isType(tags, ['value_type:json:number', 'value_type:json:string'], { indexable: true })}`,
+        ),
+        "json_type(data, '$.tags') IN ('integer', 'real', 'text')",
+      );
+    });
+
+    it('finds text that may hold an array', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.mayBeArray(tags)}`),
+        "json_extract(data, '$.tags') >= '[' AND json_extract(data, '$.tags') < '\\'",
+      );
+    });
+  });
 });

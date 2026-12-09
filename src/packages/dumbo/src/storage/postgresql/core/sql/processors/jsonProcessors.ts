@@ -1,4 +1,5 @@
 import {
+  InvalidOperationError,
   isTokenizedSQL,
   processSQL,
   processSQLToken,
@@ -7,7 +8,11 @@ import {
   type SQLJSONContains,
   type SQLJSONElement,
   type SQLJSONElements,
+  type JSONValueTypeName,
   type SQLJSONIsType,
+  type SQLJSONList,
+  type SQLJSONMayBeArray,
+  type SQLJSONText,
   type SQLJSONMatchesPath,
   type SQLJSONPathValues,
   type SQLJSONValue,
@@ -32,13 +37,89 @@ export const PostgreSQLJSONElementProcessor: SQLProcessor<SQLJSONElement> =
       builder.addSQL(alias !== undefined ? `${alias}.value` : 'value'),
   });
 
+const typeName = (type: JSONValueTypeName): string =>
+  `'${type.split(':').at(-1)}'`;
+
+const sameTypes = (
+  types: readonly JSONValueTypeName[],
+  expected: readonly JSONValueTypeName[],
+): boolean =>
+  types.length === expected.length &&
+  expected.every((type) => types.includes(type));
+
+const sortOrderChecks: [readonly JSONValueTypeName[], string][] = [
+  [['value_type:json:array', 'value_type:json:object'], "> 'true'::jsonb"],
+  [
+    [
+      'value_type:json:null',
+      'value_type:json:string',
+      'value_type:json:number',
+      'value_type:json:boolean',
+    ],
+    "<= 'true'::jsonb",
+  ],
+  [
+    [
+      'value_type:json:null',
+      'value_type:json:string',
+      'value_type:json:number',
+    ],
+    "< 'false'::jsonb",
+  ],
+];
+
 export const PostgreSQLJSONIsTypeProcessor: SQLProcessor<SQLJSONIsType> =
   SQLProcessor({
     canHandle: 'SQL_JSON_IS_TYPE',
-    handle: ({ value, type }, context) => {
+    handle: ({ value, types, indexable }, context) => {
+      if (indexable) {
+        const check = sortOrderChecks.find(([expected]) =>
+          sameTypes(types, expected),
+        );
+        if (check === undefined)
+          throw new InvalidOperationError(
+            `PostgreSQL cannot select ${types.join(', ')} by sort order`,
+          );
+        addJSONValue(value, context);
+        context.builder.addSQL(` ${check[1]}`);
+        return;
+      }
       context.builder.addSQL('jsonb_typeof(');
       addJSONValue(value, context);
-      context.builder.addSQL(`) = '${type.split(':').at(-1)}'`);
+      context.builder.addSQL(
+        types.length === 1
+          ? `) = ${typeName(types[0]!)}`
+          : `) IN (${types.map(typeName).join(', ')})`,
+      );
+    },
+  });
+
+export const PostgreSQLJSONTextProcessor: SQLProcessor<SQLJSONText> =
+  SQLProcessor({
+    canHandle: 'SQL_JSON_TEXT',
+    handle: ({ json }, { builder }) => {
+      if (typeof json === 'string') builder.addParam(json);
+      else builder.addSQL(json.value);
+      builder.addSQL('::jsonb');
+    },
+  });
+
+export const PostgreSQLJSONMayBeArrayProcessor: SQLProcessor<SQLJSONMayBeArray> =
+  SQLProcessor({
+    canHandle: 'SQL_JSON_MAY_BE_ARRAY',
+    handle: ({ value }, context) => {
+      addJSONValue(value, context);
+      context.builder.addSQL(" LIKE '[%'");
+    },
+  });
+
+export const PostgreSQLJSONListProcessor: SQLProcessor<SQLJSONList> =
+  SQLProcessor({
+    canHandle: 'SQL_JSON_LIST',
+    handle: ({ values, alias, column }, { builder, serializer }) => {
+      builder.addSQL('(VALUES (');
+      builder.addParam(values.map((value) => serializer.serialize(value)));
+      builder.addSQL(`::jsonb[])) AS ${alias}(${column})`);
     },
   });
 
@@ -101,6 +182,9 @@ export const PostgreSQLJSONPathValuesProcessor: SQLProcessor<SQLJSONPathValues> 
 export const postgreSQLJSONProcessors = [
   PostgreSQLJSONElementProcessor,
   PostgreSQLJSONIsTypeProcessor,
+  PostgreSQLJSONTextProcessor,
+  PostgreSQLJSONMayBeArrayProcessor,
+  PostgreSQLJSONListProcessor,
   PostgreSQLJSONArrayLengthProcessor,
   PostgreSQLJSONElementsProcessor,
   PostgreSQLJSONContainsProcessor,

@@ -9,6 +9,8 @@ import {
   type SQLJSONElement,
   type SQLJSONElements,
   type SQLJSONIsType,
+  type SQLJSONMayBeArray,
+  type SQLJSONText,
   type SQLJSONValue,
   type SQLProcessorContext,
 } from '../../../../../core';
@@ -32,13 +34,20 @@ const addDocumentAndPath = (
   context.builder.addSQL(')');
 };
 
-const typeChecks: Record<JSONValueTypeName, string> = {
-  'value_type:json:object': "= 'object'",
-  'value_type:json:array': "= 'array'",
-  'value_type:json:string': "= 'text'",
-  'value_type:json:number': "IN ('integer', 'real')",
-  'value_type:json:boolean': "IN ('true', 'false')",
-  'value_type:json:null': "= 'null'",
+const typeNames: Record<JSONValueTypeName, string[]> = {
+  'value_type:json:object': ['object'],
+  'value_type:json:array': ['array'],
+  'value_type:json:string': ['text'],
+  'value_type:json:number': ['integer', 'real'],
+  'value_type:json:boolean': ['true', 'false'],
+  'value_type:json:null': ['null'],
+};
+
+const typeCheck = (types: readonly JSONValueTypeName[]): string => {
+  const names = types
+    .flatMap((type) => typeNames[type])
+    .map((name) => `'${name}'`);
+  return names.length === 1 ? `= ${names[0]}` : `IN (${names.join(', ')})`;
 };
 
 export const SQLiteJSONElementProcessor: SQLProcessor<SQLJSONElement> =
@@ -51,13 +60,34 @@ export const SQLiteJSONElementProcessor: SQLProcessor<SQLJSONElement> =
 export const SQLiteJSONIsTypeProcessor: SQLProcessor<SQLJSONIsType> =
   SQLProcessor({
     canHandle: 'SQL_JSON_IS_TYPE',
-    handle: ({ value, type }, context) => {
+    handle: ({ value, types }, context) => {
       if (!isTokenizedSQL(value) && value.sqlTokenType === 'SQL_JSON_ELEMENT')
         context.builder.addSQL(
           value.alias !== undefined ? `${value.alias}.type` : 'type',
         );
       else addDocumentAndPath('json_type', value, context);
-      context.builder.addSQL(` ${typeChecks[type]}`);
+      context.builder.addSQL(` ${typeCheck(types)}`);
+    },
+  });
+
+export const SQLiteJSONTextProcessor: SQLProcessor<SQLJSONText> = SQLProcessor({
+  canHandle: 'SQL_JSON_TEXT',
+  handle: ({ json }, { builder }) => {
+    builder.addSQL('json(');
+    if (typeof json === 'string') builder.addParam(json);
+    else builder.addSQL(json.value);
+    builder.addSQL(')');
+  },
+});
+
+export const SQLiteJSONMayBeArrayProcessor: SQLProcessor<SQLJSONMayBeArray> =
+  SQLProcessor({
+    canHandle: 'SQL_JSON_MAY_BE_ARRAY',
+    handle: ({ value }, context) => {
+      addJSONValue(value, context);
+      context.builder.addSQL(" >= '[' AND ");
+      addJSONValue(value, context);
+      context.builder.addSQL(" < '\\'");
     },
   });
 
@@ -87,6 +117,8 @@ export const SQLiteJSONElementsProcessor: SQLProcessor<SQLJSONElements> =
 export const sqliteJSONProcessors = [
   SQLiteJSONElementProcessor,
   SQLiteJSONIsTypeProcessor,
+  SQLiteJSONTextProcessor,
+  SQLiteJSONMayBeArrayProcessor,
   SQLiteJSONArrayLengthProcessor,
   SQLiteJSONElementsProcessor,
 ] as const;

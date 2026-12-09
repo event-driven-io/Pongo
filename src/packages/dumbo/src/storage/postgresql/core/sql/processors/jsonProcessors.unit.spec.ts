@@ -241,4 +241,116 @@ describe('PostgreSQL JSON fields', () => {
       assert.strictEqual(PostgreSQLJSON.jsonPath(['a.b']), '$."a.b"');
     });
   });
+
+  describe('JSON values', () => {
+    it('binds JSON text as a JSON value', () => {
+      const { query, params } = formatWithParams(
+        SQL`${tags} = ${SQL.json.value('{"a":1}')}`,
+      );
+
+      assert.strictEqual(query, "data -> 'tags' = $1::jsonb");
+      assert.deepStrictEqual(params, ['{"a":1}']);
+    });
+
+    it('inlines a constant JSON value', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.value(SQL.literal('[]'))}`),
+        "'[]'::jsonb",
+      );
+    });
+  });
+
+  describe('JSON type checks an index can answer', () => {
+    it('checks several types at once', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.isType(tags, ['value_type:json:array', 'value_type:json:object'])}`,
+        ),
+        "jsonb_typeof(data -> 'tags') IN ('array', 'object')",
+      );
+    });
+
+    it('finds arrays and objects by their sort order', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.isType(tags, ['value_type:json:array', 'value_type:json:object'], { indexable: true })}`,
+        ),
+        "data -> 'tags' > 'true'::jsonb",
+      );
+    });
+
+    it('finds scalars by their sort order', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.isType(
+            tags,
+            [
+              'value_type:json:null',
+              'value_type:json:string',
+              'value_type:json:number',
+              'value_type:json:boolean',
+            ],
+            { indexable: true },
+          )}`,
+        ),
+        "data -> 'tags' <= 'true'::jsonb",
+      );
+    });
+
+    it('finds values sorted below booleans by their sort order', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.isType(
+            tags,
+            [
+              'value_type:json:null',
+              'value_type:json:string',
+              'value_type:json:number',
+            ],
+            { indexable: true },
+          )}`,
+        ),
+        "data -> 'tags' < 'false'::jsonb",
+      );
+    });
+
+    it('refuses type sets that sort order cannot select', () => {
+      assert.throws(
+        () =>
+          format(
+            SQL`${SQL.json.isType(tags, 'value_type:json:string', { indexable: true })}`,
+          ),
+        /cannot select value_type:json:string by sort order/,
+      );
+    });
+
+    it('finds text that may hold an array', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.mayBeArray(
+            SQL.json.field('data', 'name', { collation: SQL.collation.Binary }),
+          )}`,
+        ),
+        "data #>> '{name}' COLLATE \"C\" LIKE '[%'",
+      );
+    });
+  });
+
+  describe('JSON value lists', () => {
+    it('binds a list once and checks membership against it', () => {
+      const list = SQL.json.list([1, 'a'], {
+        alias: 'membership',
+        column: 'candidates',
+      });
+      const { query, params } = formatWithParams(
+        SQL`SELECT 1 FROM ${list} WHERE ${SQL.in(tags, list)} OR ${SQL.in(SQL.json.element('item'), list)}`,
+      );
+
+      assert.strictEqual(
+        query,
+        "SELECT 1 FROM (VALUES ($1::jsonb[])) AS membership(candidates) WHERE data -> 'tags' = ANY (membership.candidates) OR item.value = ANY (membership.candidates)",
+      );
+      assert.deepStrictEqual(params, [['1', '"a"']]);
+    });
+  });
 });

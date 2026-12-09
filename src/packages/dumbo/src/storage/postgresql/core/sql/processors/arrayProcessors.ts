@@ -40,7 +40,7 @@ const isTextColumn = (column: SQLJSONField): boolean =>
   column.type.sqlTokenType === 'SQL_COLUMN_VARCHAR';
 
 const jsonMembership = (
-  { values }: SQLIn,
+  values: SQLArray,
   column: SQLJSONField | SQLJSONElement,
   context: SQLProcessorContext,
 ): void => {
@@ -70,13 +70,23 @@ export const PostgreSQLExpandSQLInProcessor: SQLProcessor<SQLIn> = SQLProcessor(
       const { builder, mapper, processorsRegistry } = context;
       const { values: inValues, column, mode } = token;
 
+      if (inValues.sqlTokenType === 'SQL_JSON_LIST') {
+        if (column.sqlTokenType === 'SQL_IDENTIFIER')
+          builder.addSQL(
+            mapper.mapValue(column.value, context.serializer) as string,
+          );
+        else processSQLToken(column, context);
+        builder.addSQL(` = ANY (${inValues.alias}.${inValues.column})`);
+        return;
+      }
+
       if (inValues.value.length === 0) {
         builder.addParam(mapper.mapValue(false, context.serializer));
         return;
       }
 
       if (column.sqlTokenType !== 'SQL_IDENTIFIER') {
-        jsonMembership(token, column, context);
+        jsonMembership(inValues, column, context);
         return;
       }
 

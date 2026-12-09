@@ -139,9 +139,33 @@ export type SQLJSONValue = SQLJSONField | SQLJSONElement | TokenizedSQL;
 
 export type SQLJSONIsType = SQLToken<
   'SQL_JSON_IS_TYPE',
-  { value: SQLJSONValue; type: JSONValueTypeName }
+  {
+    value: SQLJSONValue;
+    types: readonly JSONValueTypeName[];
+    indexable?: boolean | undefined;
+  }
 >;
 export const SQLJSONIsType = sqlToken<SQLJSONIsType>('SQL_JSON_IS_TYPE');
+
+export type SQLJSONText = SQLToken<
+  'SQL_JSON_TEXT',
+  { json: string | SQLPlain }
+>;
+export const SQLJSONText = sqlToken<SQLJSONText>('SQL_JSON_TEXT');
+
+export type SQLJSONMayBeArray = SQLToken<
+  'SQL_JSON_MAY_BE_ARRAY',
+  { value: SQLJSONValue }
+>;
+export const SQLJSONMayBeArray = sqlToken<SQLJSONMayBeArray>(
+  'SQL_JSON_MAY_BE_ARRAY',
+);
+
+export type SQLJSONList = SQLToken<
+  'SQL_JSON_LIST',
+  { values: readonly unknown[]; alias: string; column: string }
+>;
+export const SQLJSONList = sqlToken<SQLJSONList>('SQL_JSON_LIST');
 
 export type SQLJSONArrayLength = SQLToken<
   'SQL_JSON_ARRAY_LENGTH',
@@ -229,7 +253,7 @@ export type SQLIn = SQLToken<
   'SQL_IN',
   {
     column: SQLIdentifier | SQLJSONField | SQLJSONElement;
-    values: SQLArray;
+    values: SQLArray | SQLJSONList;
     mode?: SQLArrayMode;
   }
 >;
@@ -238,13 +262,13 @@ export const SQLIn = sqlToken<
   SQLIn,
   {
     column: string | SQLJSONField | SQLJSONElement;
-    values: unknown[];
+    values: unknown[] | SQLJSONList;
     mode?: SQLArrayMode;
   }
 >('SQL_IN', ({ column, values, mode }) => {
   const token = {
     column: typeof column === 'string' ? SQLIdentifier.from(column) : column,
-    values: SQLArray.from(values),
+    values: Array.isArray(values) ? SQLArray.from(values) : values,
   };
   return mode !== undefined ? { ...token, mode } : token;
 });
