@@ -63,7 +63,7 @@ describe('filter results match MongoDB', () => {
           },
         };
       },
-      { positionalPaths: true, reference },
+      { database: 'PostgreSQL', positionalPaths: true, reference },
     );
   });
 
@@ -79,7 +79,7 @@ describe('filter results match MongoDB', () => {
           close: () => client.close(),
         };
       },
-      { positionalPaths: true, reference },
+      { database: 'SQLite', positionalPaths: true, reference },
     );
   });
 });

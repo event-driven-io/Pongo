@@ -17,6 +17,6 @@ describe('SQLite filter compatibility', () => {
         close: () => client.close(),
       };
     },
-    { positionalPaths: true },
+    { database: 'SQLite', positionalPaths: true },
   );
 });

@@ -24,6 +24,6 @@ describe('PostgreSQL filter compatibility', () => {
         },
       };
     },
-    { positionalPaths: true },
+    { database: 'PostgreSQL', positionalPaths: true },
   );
 });
