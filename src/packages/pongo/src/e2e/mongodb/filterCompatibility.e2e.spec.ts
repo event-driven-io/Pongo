@@ -6,14 +6,14 @@ import {
 import { sharedPostgreSQLDatabase } from '@event-driven-io/testing/postgresql';
 import { MongoClient } from 'mongodb';
 import { afterAll, beforeAll, describe } from 'vitest';
-import { pongoClient, type PongoFilter } from '../../core';
+import { pongoClient } from '../../core';
 import { pgDriver } from '../../pg';
 import { sqlite3Driver } from '../../sqlite3';
+import type { FilterDocument } from '../filterCompatibility.cases';
 import {
-  filterDocuments,
-  type FilterDocument,
-} from '../filterCompatibility.cases';
-import { testFilterCompatibility } from '../filterCompatibility.features';
+  testFilterCompatibility,
+  type FilterReference,
+} from '../filterCompatibility.features';
 
 describe('filter results match MongoDB', () => {
   let mongo: SharedMongoDBDatabase;
@@ -25,10 +25,6 @@ describe('filter results match MongoDB', () => {
       directConnection: true,
     });
     await mongoClient.connect();
-    await mongoClient
-      .db(mongo.databaseName)
-      .collection<FilterDocument>('filters')
-      .insertMany(structuredClone(filterDocuments));
   });
 
   afterAll(async () => {
@@ -36,16 +32,17 @@ describe('filter results match MongoDB', () => {
     await mongo?.close();
   });
 
-  const reference = async (filter: PongoFilter<FilterDocument>) =>
-    (
-      await mongoClient
-        .db(mongo.databaseName)
-        .collection<FilterDocument>('filters')
-        .find(filter)
-        .toArray()
-    )
-      .map(({ k }) => k)
-      .sort((a, b) => a - b);
+  const reference: FilterReference = async (documents, filter) => {
+    const collection = mongoClient
+      .db(mongo.databaseName)
+      .collection<FilterDocument>('filters');
+    await collection.deleteMany({});
+    if (documents.length)
+      await collection.insertMany(structuredClone(documents));
+    return (await collection.find(filter).toArray())
+      .map(({ _id }) => _id)
+      .sort();
+  };
 
   describe('PostgreSQL', () => {
     testFilterCompatibility(

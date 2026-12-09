@@ -23,7 +23,7 @@ import {
   type WithIdAndVersion,
   type WithoutId,
 } from '../../../../core';
-import { constructFilterQuery } from './filter';
+import { filterQueryBuilder } from './filter';
 import { buildUpdateQuery } from './update';
 
 const versionCheckClause = (
@@ -41,6 +41,11 @@ export const postgresSQLBuilder = (
   serializer: JSONSerializer,
 ): PongoCollectionSQLBuilder => {
   const tableReference = collection.fullName;
+  const constructFilterQuery = filterQueryBuilder({
+    wholeDocument: Object.values(collection.indexes).some(
+      (index) => index.target?.targetType === 'jsonDocument',
+    ),
+  });
 
   return {
     createCollection: (): SQL[] => [createTableSQL(collection)],

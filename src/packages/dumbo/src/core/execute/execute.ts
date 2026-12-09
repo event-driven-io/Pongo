@@ -9,7 +9,8 @@ import {
 } from '../errors';
 import type { QueryResult, QueryResultRow } from '../query';
 import type { JSONDeserializeOptions, JSONSerializer } from '../serializer';
-import { SQL, type SQLFormatter } from '../sql';
+import type { SQL } from '../sql';
+import type { SQLFormatter } from '../sql';
 
 export const mapColumnToJSON = (
   column: string,
@@ -208,19 +209,11 @@ export const sqlExecutor = <
   explain: (sql, queryOptions) =>
     executeInNewDbClient(
       async (client) => {
-        if (sqlExecutor.explain)
-          return sqlExecutor.explain(client, sql, queryOptions);
-        const databaseType = getDatabaseType(sqlExecutor.driverType);
-        if (databaseType !== 'SQLite')
+        if (!sqlExecutor.explain)
           throw new InvalidOperationError(
-            `EXPLAIN is not supported for ${databaseType}`,
+            `EXPLAIN is not supported for ${getDatabaseType(sqlExecutor.driverType)}`,
           );
-        const result = await sqlExecutor.query(
-          client,
-          SQL`EXPLAIN QUERY PLAN ${sql}`,
-          queryOptions,
-        );
-        return result.rows.map((row) => String(row.detail));
+        return sqlExecutor.explain(client, sql, queryOptions);
       },
       { ...options, ...queryOptions },
     ),

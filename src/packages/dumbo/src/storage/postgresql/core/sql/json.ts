@@ -19,13 +19,16 @@ const pathArrayLiteral = (values: string[]): string => {
 const path = (path: string | readonly string[]) =>
   SQL.plain(pathArrayLiteral(pathParts(path)));
 
-const field = (source: SQL, path: string): SQL => {
+const fieldOperator = (path: string | readonly string[]): string => {
   const parts = pathParts(path);
 
   return parts.length === 1
-    ? SQL`${source} -> ${SQL.literal(parts[0]!)}`
-    : SQL`${source} #> ${PostgreSQLJSON.path(path)}`;
+    ? `-> ${SQL.literal(parts[0]!).value}`
+    : `#> ${pathArrayLiteral(parts)}`;
 };
+
+const field = (source: SQL, path: string | readonly string[]): SQL =>
+  SQL`${source} ${SQL.plain(fieldOperator(path))}`;
 
 const textField = (source: SQL, path: string): SQL => {
   const parts = pathParts(path);
@@ -37,6 +40,7 @@ const textField = (source: SQL, path: string): SQL => {
 
 export const PostgreSQLJSON = {
   field,
+  fieldOperator,
   path,
   textField,
 } as const;

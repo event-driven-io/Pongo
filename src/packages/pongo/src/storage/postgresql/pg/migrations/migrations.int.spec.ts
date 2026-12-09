@@ -164,6 +164,29 @@ describe('Migration Integration Tests', () => {
     }
   });
 
+  it('refuses to create an index whose name PostgreSQL would cut', async () => {
+    const definitionClient = pongoClient({
+      driver: pongoDriver,
+      connectionString,
+    });
+    const indexName = `customers_${'email_'.repeat(10)}idx`;
+
+    try {
+      definitionClient.db('database').collection<User>('customers', {
+        definition: pongoSchema.collection<User>('customers', {
+          indexes: { email: pongoSchema.index(indexName, 'email') },
+        }),
+      });
+
+      await assert.rejects(
+        definitionClient.db('database').schema.migrate(),
+        new RegExp(`"${indexName}" is 73 bytes long`),
+      );
+    } finally {
+      await definitionClient.close();
+    }
+  });
+
   it('rolls back database migration with the active session', async () => {
     const db = client.db('database');
     db.collection<User>('users', { databaseSchemaName: 'crm' });

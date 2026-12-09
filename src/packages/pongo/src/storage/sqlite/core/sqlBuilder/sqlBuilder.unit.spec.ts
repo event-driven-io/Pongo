@@ -406,6 +406,23 @@ describe('sqliteSQLBuilder', () => {
       assert.strictEqual(externalId.isUnique, true);
     });
 
+    it('creates a number index on the same field expression as a string index', () => {
+      const { database } = databaseInSchemaWithIndexes(defaultSchema, 'users', {
+        indexes: {
+          age: pongoSchema.index('users_age_idx', 'age', { type: 'number' }),
+        },
+      });
+      const queries = migrationsFor(database).map(
+        (migration) => formatSQL(migration.sqls[0]!, sqliteFormatter).query,
+      );
+
+      assert.ok(
+        queries[1]?.includes(
+          "CREATE INDEX IF NOT EXISTS users_age_idx ON users (json_extract(data, '$.age'))",
+        ),
+      );
+    });
+
     it('keeps declared indexes on prefixed schema tables', () => {
       const indexes = {
         email: pongoSchema.index('users_email_idx', 'email'),

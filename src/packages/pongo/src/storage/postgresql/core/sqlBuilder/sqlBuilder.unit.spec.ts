@@ -371,6 +371,33 @@ describe('postgres collection schema migrations', () => {
     assert.ok(queries[2]?.includes(`data #>> '{email}' COLLATE "C"`));
   });
 
+  it('creates a number index on the same field expression that filters compare', () => {
+    const indexes = {
+      age: pongoSchema.index('users_age_idx', 'age', { type: 'number' }),
+      score: pongoSchema.index.unique('users_score_uq', 'profile.score', {
+        type: 'number',
+      }),
+    };
+    const migrations = migrationsFor(
+      databaseWithCollection(DefaultDatabaseSchemaName, 'users', indexes)
+        .database,
+    );
+    const queries = migrations.flatMap((migration) =>
+      migration.sqls.map((sql) => formatSQL(sql, pgFormatter).query),
+    );
+
+    assert.ok(queries[1]?.endsWith(`ON users ((data -> 'age'))`));
+    assert.ok(queries[2]?.endsWith(`ON users ((data #> '{profile,score}'))`));
+  });
+
+  it('accepts a collation only on string indexes', () => {
+    pongoSchema.index('users_age_idx', 'age', {
+      type: 'number',
+      // @ts-expect-error a number index has no collation
+      collation: { locale: 'de' },
+    });
+  });
+
   const runtimeSQLCases: {
     name: keyof PongoCollectionSQLBuilder;
     sql: (builder: PongoCollectionSQLBuilder) => SQL;
