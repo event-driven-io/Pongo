@@ -4,8 +4,11 @@ import {
   processSQL,
   processSQLToken,
   SQLProcessor,
+  SQLToken,
   SQL,
+  SQLJSONIsType,
   type SQLJSONAppend,
+  type SQLJSONIncrement,
   type SQLJSONArrayLength,
   type SQLJSONMerge,
   type SQLJSONOf,
@@ -15,20 +18,19 @@ import {
   type SQLJSONElement,
   type SQLJSONElements,
   type JSONValueTypeName,
-  type SQLJSONIsType,
   type SQLJSONList,
   type SQLJSONMayBeArray,
   type SQLJSONText,
   type SQLJSONMatchesPath,
   type SQLJSONPathValues,
   type SQLJSONValue,
-  type SQLJSONSetValue,
+  type SQLJSONTarget,
   type SQLProcessorContext,
 } from '../../../../../core';
 import { PostgreSQLJSON } from '../json';
 
 const addJSONValue = (
-  value: SQLJSONValue | SQLJSONSetValue,
+  value: SQLJSONValue | SQLJSONTarget | SQLJSONOf | SQLJSONAppend,
   context: SQLProcessorContext,
 ) =>
   isTokenizedSQL(value)
@@ -40,6 +42,15 @@ const addAlias = (
   valueColumn: string | undefined,
   context: SQLProcessorContext,
 ) => context.builder.addSQL(` AS ${alias}(${valueColumn ?? 'value'})`);
+
+const addJSONArgument = (value: unknown, context: SQLProcessorContext) => {
+  if (isTokenizedSQL(value) || SQLToken.check(value)) {
+    addJSONValue(value as SQLJSONValue, context);
+    return;
+  }
+  context.builder.addParam(context.serializer.serialize(value));
+  context.builder.addSQL('::jsonb');
+};
 
 export const PostgreSQLJSONElementProcessor: SQLProcessor<SQLJSONElement> =
   SQLProcessor({
@@ -193,11 +204,10 @@ export const PostgreSQLJSONPathValuesProcessor: SQLProcessor<SQLJSONPathValues> 
 export const PostgreSQLJSONMergeProcessor: SQLProcessor<SQLJSONMerge> =
   SQLProcessor({
     canHandle: 'SQL_JSON_MERGE',
-    handle: ({ target, json }, context) => {
+    handle: ({ target, value }, context) => {
       addJSONValue(target, context);
       context.builder.addSQL(' || ');
-      context.builder.addParam(json);
-      context.builder.addSQL('::jsonb');
+      addJSONArgument(value, context);
     },
   });
 
@@ -221,7 +231,7 @@ export const PostgreSQLJSONSetProcessor: SQLProcessor<SQLJSONSet> =
       context.builder.addSQL('jsonb_set(');
       addJSONValue(target, context);
       context.builder.addSQL(`, ${PostgreSQLJSON.path(path).value}, `);
-      addJSONValue(value, context);
+      addJSONArgument(value, context);
       context.builder.addSQL(', true)');
     },
   });
@@ -235,15 +245,49 @@ export const PostgreSQLJSONOfProcessor: SQLProcessor<SQLJSONOf> = SQLProcessor({
   },
 });
 
+const addIsType = (
+  value: SQLJSONValue,
+  type: JSONValueTypeName,
+  context: SQLProcessorContext,
+) => processSQLToken(SQLJSONIsType.from({ value, types: [type] }), context);
+
 export const PostgreSQLJSONAppendProcessor: SQLProcessor<SQLJSONAppend> =
   SQLProcessor({
     canHandle: 'SQL_JSON_APPEND',
-    handle: ({ array, json }, context) => {
-      context.builder.addSQL('COALESCE(');
+    handle: ({ array, value }, context) => {
+      context.builder.addSQL('CASE WHEN ');
       addJSONValue(array, context);
-      context.builder.addSQL(", '[]'::jsonb) || jsonb_build_array(");
-      context.builder.addParam(json);
-      context.builder.addSQL('::jsonb)');
+      context.builder.addSQL(' IS NULL THEN jsonb_build_array(');
+      addJSONArgument(value, context);
+      context.builder.addSQL(') WHEN ');
+      addIsType(array, 'value_type:json:array', context);
+      context.builder.addSQL(' THEN ');
+      addJSONValue(array, context);
+      context.builder.addSQL(' || jsonb_build_array(');
+      addJSONArgument(value, context);
+      context.builder.addSQL(') ELSE ');
+      addJSONValue(array, context);
+      context.builder.addSQL(' END');
+    },
+  });
+
+export const PostgreSQLJSONIncrementProcessor: SQLProcessor<SQLJSONIncrement> =
+  SQLProcessor({
+    canHandle: 'SQL_JSON_INCREMENT',
+    handle: ({ value, by }, context) => {
+      context.builder.addSQL('CASE WHEN ');
+      addJSONValue(value, context);
+      context.builder.addSQL(' IS NULL THEN to_jsonb(');
+      context.builder.addParam(by);
+      context.builder.addSQL('::numeric) WHEN ');
+      addIsType(value, 'value_type:json:number', context);
+      context.builder.addSQL(' THEN to_jsonb((');
+      addJSONValue(value, context);
+      context.builder.addSQL(')::numeric + ');
+      context.builder.addParam(by);
+      context.builder.addSQL('::numeric) ELSE ');
+      addJSONValue(value, context);
+      context.builder.addSQL(' END');
     },
   });
 
@@ -263,4 +307,5 @@ export const postgreSQLJSONProcessors = [
   PostgreSQLJSONSetProcessor,
   PostgreSQLJSONOfProcessor,
   PostgreSQLJSONAppendProcessor,
+  PostgreSQLJSONIncrementProcessor,
 ] as const;

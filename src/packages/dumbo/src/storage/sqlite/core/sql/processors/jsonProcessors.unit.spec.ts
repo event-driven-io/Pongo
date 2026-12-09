@@ -187,10 +187,10 @@ describe('SQLite JSON fields', () => {
   describe('JSON document changes', () => {
     it('merges a patch into a document', () => {
       const { query, params } = formatWithParams(
-        SQL`${SQL.json.merge('data', '{"a":1}')}`,
+        SQL`${SQL.json.merge('data', { a: 1 })}`,
       );
 
-      assert.strictEqual(query, 'json_patch(data, ?)');
+      assert.strictEqual(query, 'json_patch(data, json(?))');
       assert.deepStrictEqual(params, ['{"a":1}']);
     });
 
@@ -202,40 +202,55 @@ describe('SQLite JSON fields', () => {
     });
 
     it('sets a value at a path', () => {
-      assert.strictEqual(
-        format(
-          SQL`${SQL.json.set('data', ['profile', 'age'], SQL.json.value(SQL.literal('1')))}`,
-        ),
-        "json_set(data, '$.profile.age', json('1'))",
-      );
-    });
-
-    it('reads a dotted path as nested keys', () => {
-      assert.strictEqual(
-        format(
-          SQL`${SQL.json.set(SQL`${SQL.json.remove('data', 'profile.age')}`, 'profile.age', SQL.json.value(SQL.literal('1')))}`,
-        ),
-        "json_set(json_remove(data, '$.profile.age'), '$.profile.age', json('1'))",
-      );
-    });
-
-    it('turns an SQL value into JSON', () => {
-      assert.strictEqual(
-        format(SQL`${SQL.json.of(SQL`1 + 2`)}`),
-        'json_quote(1 + 2)',
-      );
-    });
-
-    it('appends a value to an array, starting one when it is not an array', () => {
       const { query, params } = formatWithParams(
-        SQL`${SQL.json.append(tags, '"x"')}`,
+        SQL`${SQL.json.set('data', ['profile', 'age'], 1)}`,
+      );
+
+      assert.strictEqual(query, "json_set(data, '$.profile.age', json(?))");
+      assert.deepStrictEqual(params, ['1']);
+    });
+
+    it('applies changes one after another, reading a dotted path as nested keys', () => {
+      const { query, params } = formatWithParams(
+        SQL`${SQL.json.set(SQL.json.remove('data', 'profile.age'), 'profile.name', 'Ann')}`,
       );
 
       assert.strictEqual(
         query,
-        "CASE WHEN json_type(json_extract(data, '$.tags')) = 'array' THEN json_insert(json_extract(data, '$.tags'), '$[#]', json(?)) ELSE json_array(json(?)) END",
+        "json_set(json_remove(data, '$.profile.age'), '$.profile.name', json(?))",
+      );
+      assert.deepStrictEqual(params, ['"Ann"']);
+    });
+
+    it('sets a value computed in SQL', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.set('data', 'total', SQL.json.of(SQL`1 + 2`))}`),
+        "json_set(data, '$.total', json_quote(1 + 2))",
+      );
+    });
+
+    it('appends a value to an array, starting one when it is missing and keeping other values', () => {
+      const { query, params } = formatWithParams(
+        SQL`${SQL.json.append(tags, 'x')}`,
+      );
+
+      assert.strictEqual(
+        query,
+        "CASE WHEN json_type(data, '$.tags') IS NULL THEN json_array(json(?)) WHEN json_type(data, '$.tags') = 'array' THEN json_insert(json_extract(data, '$.tags'), '$[#]', json(?)) ELSE json_extract(data, '$.tags') END",
       );
       assert.deepStrictEqual(params, ['"x"', '"x"']);
+    });
+
+    it('increments a number, starting one when it is missing and keeping other values', () => {
+      const { query, params } = formatWithParams(
+        SQL`${SQL.json.increment(SQL.json.field('data', 'count'), 1.5)}`,
+      );
+
+      assert.strictEqual(
+        query,
+        "CASE WHEN json_type(data, '$.count') IS NULL THEN ? WHEN json_type(data, '$.count') IN ('integer', 'real') THEN json_extract(data, '$.count') + ? ELSE json_extract(data, '$.count') END",
+      );
+      assert.deepStrictEqual(params, [1.5, 1.5]);
     });
   });
 });
