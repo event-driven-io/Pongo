@@ -140,6 +140,27 @@ export const traversalFilterCases: FilterCase[] = [
     matches: ['1', '2', '3'],
   },
   {
+    name: 'embedded document equality matches whole array elements',
+    filter: {
+      entries: { $eq: { name: 'target', rank: 1 } },
+    },
+    documents: [
+      {
+        _id: '1',
+        entries: [
+          { name: 'other', rank: 2 },
+          { name: 'target', rank: 1 },
+        ],
+      },
+      { _id: '2', entries: { name: 'target', rank: 1 } },
+      { _id: '3', entries: [{ name: 'target', rank: 1, extra: true }] },
+      { _id: '4', entries: [[{ name: 'target', rank: 1 }]] },
+      { _id: '5', entries: [{ name: 'target' }] },
+      { _id: '6' },
+    ] as FilterDocument[],
+    matches: ['1', '2'],
+  },
+  {
     name: 'string ranges exclude numbers',
     filter: { typed: { $gt: '0' } },
     documents: [

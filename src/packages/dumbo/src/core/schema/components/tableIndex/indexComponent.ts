@@ -177,7 +177,7 @@ const generatedIndexMigrations = (
   }>,
 ): ReadonlyArray<SQLMigration> => [
   ...(usesTimestampType(index.target)
-    ? [immutableTimestampFunctionsMigration]
+    ? [immutableTimestampFunctionsMigration()]
     : []),
   ...(index.renamedFrom !== undefined
     ? [

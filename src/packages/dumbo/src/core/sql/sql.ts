@@ -437,7 +437,9 @@ export const SQL: SQLTag = withProps(createSQL, {
     isSQLIn: (value: unknown): value is SQLIn => SQLIn.check(value),
   },
   collation: {
-    Binary: SQLCollation.from({ collation: 'binary' }),
+    get Binary() {
+      return SQLCollation.from({ collation: 'binary' });
+    },
     Locale: (locale: string): SQLCollation =>
       SQLCollation.from({ collation: 'locale', locale }),
   },

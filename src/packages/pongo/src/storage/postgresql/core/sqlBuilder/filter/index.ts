@@ -1,4 +1,6 @@
-import { createFilterQueryBuilder } from '../../../../filterQuery';
+import type { JSONSerializer, SQL } from '@event-driven-io/dumbo';
+import { createFilterQueryBuilder } from '../../../../../core/collection/filters/filterQuery';
+import type { PongoFilter } from '../../../../../core';
 import {
   handleOperator,
   handleOperators,
@@ -16,4 +18,7 @@ export const filterQueryBuilder = (indexes: DeclaredIndexes) =>
       handleOperators(path, operators, serializer, indexes),
   );
 
-export const constructFilterQuery = filterQueryBuilder(noDeclaredIndexes);
+export const constructFilterQuery = <T>(
+  filter: PongoFilter<T>,
+  serializer: JSONSerializer,
+): SQL => filterQueryBuilder(noDeclaredIndexes)(filter, serializer);

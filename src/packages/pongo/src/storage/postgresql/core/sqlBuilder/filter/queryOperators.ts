@@ -14,7 +14,7 @@ import {
 import {
   createFilterQueryBuilder,
   maxExpandedAllValues,
-} from '../../../../filterQuery';
+} from '../../../../../core/collection/filters/filterQuery';
 
 const maxExpandedMembershipValues = 64;
 const maxContainmentCandidates = 32;
@@ -143,7 +143,11 @@ const handleDocumentOperator = (
   const field = documentField(path);
   switch (operator) {
     case '$eq':
-      return equalityQuery(field, value, serializer);
+      return isEmbeddedDocument(value) &&
+        !field.isNested &&
+        !mayUseIndex(field, indexes)
+        ? scannedDocumentEquality(field, value, serializer)
+        : equalityQuery(field, value, serializer);
     case '$gt':
     case '$gte':
     case '$lt':
@@ -581,16 +585,32 @@ const equalityMatches = (
   return SQL`(${missing} OR ${equality})`;
 };
 
+const isEmbeddedDocument = (value: unknown): value is object =>
+  value !== null && typeof value === 'object';
+
+const valueOrElementEquals = (field: DocumentField, serializedValue: SQL) =>
+  SQL`(${field.json} = ${serializedValue} OR EXISTS (
+    SELECT 1 FROM ${SQL.json.elements(arrayOrEmpty(field.json), { alias: 'elem' })}
+    WHERE ${SQL.json.element('elem')} = ${serializedValue}
+  ))`;
+
+const scannedDocumentEquality = (
+  field: DocumentField,
+  value: object,
+  serializer: JSONSerializer,
+): SQL => {
+  const serializedValue = jsonValue(value, serializer);
+  const candidates = SQL`${field.json} = ${serializedValue} OR ${SQL.json.contains(field.json, JSONParam.value([value], serializer))}`;
+  return SQL`((${candidates}) AND ${valueOrElementEquals(field, serializedValue)}) IS TRUE`;
+};
+
 const structuredEqualityMatches = (
   field: DocumentField,
   value: object,
   serializer: JSONSerializer,
 ): SQL => {
   const serializedValue = jsonValue(value, serializer);
-  const matches = SQL`(${field.json} = ${serializedValue} OR EXISTS (
-    SELECT 1 FROM ${SQL.json.elements(arrayOrEmpty(field.json), { alias: 'elem' })}
-    WHERE ${SQL.json.element('elem')} = ${serializedValue}
-  ))`;
+  const matches = valueOrElementEquals(field, serializedValue);
   const candidates = containmentCandidates(
     field.path,
     [value, [value]],
@@ -630,7 +650,10 @@ const missingPathQuery = (path: string): SQL => {
   return SQL`(${SQL.merge(missing, ' OR ')})`;
 };
 
-const elementFilterQuery = createFilterQueryBuilder(handleDocumentOperator);
+const elementFilterQuery = <T>(
+  filter: PongoFilter<T>,
+  serializer: JSONSerializer,
+): SQL => createFilterQueryBuilder(handleDocumentOperator)(filter, serializer);
 
 const elementMatchQuery = (
   field: DocumentField,

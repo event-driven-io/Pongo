@@ -15,7 +15,7 @@ import {
 import {
   createFilterQueryBuilder,
   maxExpandedAllValues,
-} from '../../../../filterQuery';
+} from '../../../../../core/collection/filters/filterQuery';
 
 export const handleOperator = (
   path: string,
@@ -193,7 +193,10 @@ const fieldQuery = (path: string, match: (value: JSONValue) => SQL): SQL => {
     AND CASE WHEN ${field} IS NULL THEN ${traverse(SQL`data`, 0)} ELSE ${direct} END)`;
 };
 
-const elementFilterQuery = createFilterQueryBuilder(handleDocumentOperator);
+const elementFilterQuery = <T>(
+  filter: PongoFilter<T>,
+  serializer: JSONSerializer,
+): SQL => createFilterQueryBuilder(handleDocumentOperator)(filter, serializer);
 
 const elementMatchQuery = (
   path: string,
