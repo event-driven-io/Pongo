@@ -27,6 +27,7 @@
     "test:types": "vitest run --config vitest.types.config.ts",
     "test:postgresql": "run-s test:unit:postgresql test:int:postgresql test:e2e:postgresql",
     "test:sqlite": "run-s test:unit:sqlite test:int:sqlite test:e2e:sqlite",
+    "test:duckdb": "vitest run --project \"@event-driven-io/dumbo (unit)\" --project \"@event-driven-io/dumbo (duckdb)\" duckdb",
     "test:unit": "vitest run \".unit.spec\"",
     "test:unit:postgresql": "vitest run --project \"*(unit)\" postgresql",
     "test:unit:sqlite": "vitest run --project \"*(unit)\" sqlite",
