@@ -212,6 +212,36 @@ export const SQLJSONPathValues = sqlToken<SQLJSONPathValues>(
   'SQL_JSON_PATH_VALUES',
 );
 
+export type SQLJSONMerge = SQLToken<
+  'SQL_JSON_MERGE',
+  { target: SQLJSONValue; json: string }
+>;
+export const SQLJSONMerge = sqlToken<SQLJSONMerge>('SQL_JSON_MERGE');
+
+export type SQLJSONRemove = SQLToken<
+  'SQL_JSON_REMOVE',
+  { target: SQLJSONValue; path: readonly string[] }
+>;
+export const SQLJSONRemove = sqlToken<SQLJSONRemove>('SQL_JSON_REMOVE');
+
+export type SQLJSONSet = SQLToken<
+  'SQL_JSON_SET',
+  { target: SQLJSONValue; path: readonly string[]; value: SQLJSONSetValue }
+>;
+export const SQLJSONSet = sqlToken<SQLJSONSet>('SQL_JSON_SET');
+
+export type SQLJSONOf = SQLToken<'SQL_JSON_OF', { value: TokenizedSQL }>;
+export const SQLJSONOf = sqlToken<SQLJSONOf>('SQL_JSON_OF');
+
+export type SQLJSONAppend = SQLToken<
+  'SQL_JSON_APPEND',
+  { array: SQLJSONValue; json: string }
+>;
+export const SQLJSONAppend = sqlToken<SQLJSONAppend>('SQL_JSON_APPEND');
+
+export type SQLJSONSetValue =
+  SQLJSONValue | SQLJSONText | SQLJSONOf | SQLJSONAppend;
+
 export type SQLImmutableTimestampFunctions =
   SQLToken<'SQL_IMMUTABLE_TIMESTAMP_FUNCTIONS'>;
 export const SQLImmutableTimestampFunctions =

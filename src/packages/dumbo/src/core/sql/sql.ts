@@ -22,10 +22,16 @@ import {
   SQLJSONMayBeArray,
   SQLJSONText,
   SQLJSONPathValues,
+  SQLJSONMerge,
+  SQLJSONRemove,
+  SQLJSONSet,
+  SQLJSONOf,
+  SQLJSONAppend,
   SQLPlain,
   type AnyColumnTypeToken,
   type JSONValueTypeName,
   type SQLJSONValue,
+  type SQLJSONSetValue,
   type SQLArrayMode,
 } from './tokens';
 
@@ -179,6 +185,25 @@ export type SQLTag = {
       jsonPath: string,
       options: Readonly<{ alias: string; valueColumn?: string }>,
     ) => SQLJSONPathValues;
+    /** Writes a field path as SQL/JSON path text, such as `$."a"."b"`. */
+    path: (path: string | readonly string[]) => string;
+    /** Merges the fields of the given JSON object into a document. */
+    merge: (target: string | JSONValue, json: string) => SQLJSONMerge;
+    /** Removes the field at a path from a document. */
+    remove: (
+      target: string | JSONValue,
+      path: string | readonly string[],
+    ) => SQLJSONRemove;
+    /** Sets the value at a path of a document, creating a missing field. */
+    set: (
+      target: string | JSONValue,
+      path: string | readonly string[],
+      value: SQLJSONSetValue | SQL,
+    ) => SQLJSONSet;
+    /** Turns an SQL value into a JSON value. */
+    of: (value: SQL) => SQLJSONOf;
+    /** Adds JSON text to the end of an array, starting an array when there is none. */
+    append: (array: JSONValue, json: string) => SQLJSONAppend;
   };
 
   /** Creates a schema column token for SQL generation. */
@@ -287,6 +312,9 @@ const jsonSource = (
     ? (createSQL`${SQLIdentifier.from(source)}` as unknown as TokenizedSQL)
     : jsonValue(source as SQLJSONField | SQLJSONElement | SQL);
 
+const jsonPath = (path: string | readonly string[]): readonly string[] =>
+  typeof path === 'string' ? path.split('.') : path;
+
 const columnFactory = withProps(
   (input: Omit<SQLColumnToken, 'sqlTokenType'>): SQLColumnToken =>
     SQLColumnToken.from(input),
@@ -349,7 +377,7 @@ export const SQL: SQLTag = withProps(createSQL, {
         source: (typeof source === 'string'
           ? createSQL`${SQLIdentifier.from(source)}`
           : source) as unknown as TokenizedSQL,
-        path: typeof path === 'string' ? path.split('.') : path,
+        path: jsonPath(path),
         type: options.type,
         collation: options.collation,
       }),
@@ -400,6 +428,32 @@ export const SQL: SQLTag = withProps(createSQL, {
         alias: options.alias,
         valueColumn: options.valueColumn,
       }),
+    path: (path: string | readonly string[]): string =>
+      '$' +
+      jsonPath(path)
+        .map((part) => `.${JSON.stringify(part)}`)
+        .join(''),
+    merge: (target: string | JSONValue, json: string): SQLJSONMerge =>
+      SQLJSONMerge.from({ target: jsonSource(target), json }),
+    remove: (
+      target: string | JSONValue,
+      path: string | readonly string[],
+    ): SQLJSONRemove =>
+      SQLJSONRemove.from({ target: jsonSource(target), path: jsonPath(path) }),
+    set: (
+      target: string | JSONValue,
+      path: string | readonly string[],
+      value: SQLJSONSetValue | SQL,
+    ): SQLJSONSet =>
+      SQLJSONSet.from({
+        target: jsonSource(target),
+        path: jsonPath(path),
+        value: value as SQLJSONSetValue,
+      }),
+    of: (value: SQL): SQLJSONOf =>
+      SQLJSONOf.from({ value: value as unknown as TokenizedSQL }),
+    append: (array: JSONValue, json: string): SQLJSONAppend =>
+      SQLJSONAppend.from({ array: jsonValue(array), json }),
   },
   column: columnFactory,
 });

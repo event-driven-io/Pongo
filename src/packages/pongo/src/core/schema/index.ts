@@ -1,8 +1,6 @@
 import {
   databaseComponent,
-  databaseSchemaComponent,
   dumboSchema,
-  indexComponent,
   isDefaultDatabaseSchema,
   isTableComponent,
   jsonDocumentIndexTarget,
@@ -256,17 +254,15 @@ const pongoIndex = <
   const Name extends string,
   const Path extends string | readonly string[],
 >(
-  name: Name,
+  name: SQLObjectName<Name>,
   path: Path,
   unique: boolean,
   options: PongoIndexOptions = {},
-): PongoIndexComponent<Name> => {
-  const index = indexComponent({
-    indexName: name,
+): PongoIndexComponent<Name> =>
+  dumboSchema.index(name, ['data'] as const, {
     kind: 'pongo_index',
     indexTargetNames: typeof path === 'string' ? [path] : path,
-    columnNames: ['data'] as const,
-    isUnique: unique,
+    unique,
     target: jsonPathIndexTarget(
       'data',
       path,
@@ -277,8 +273,6 @@ const pongoIndex = <
           },
     ),
   });
-  return index;
-};
 
 const pongoUniqueIndex = <
   const Name extends string,
@@ -291,32 +285,22 @@ const pongoUniqueIndex = <
 
 const pongoDocumentIndex = <const Name extends string>(
   name: SQLObjectName<Name>,
-): PongoIndexComponent<Name> => {
-  const index = indexComponent({
-    indexName: name,
+): PongoIndexComponent<Name> =>
+  dumboSchema.index(name, ['data'] as const, {
     kind: 'pongo_index',
     indexTargetNames: ['data'],
-    columnNames: ['data'] as const,
-    isUnique: false,
     target: jsonDocumentIndexTarget('data'),
   });
-  return index;
-};
 
 const pongoCustomSQLIndex = <const Name extends string>(
   name: SQLObjectName<Name>,
   sql: (context: PongoCollectionIndexSQLContext) => SQLStatement,
-): PongoIndexComponent<Name> => {
-  const index = indexComponent({
-    indexName: name,
+): PongoIndexComponent<Name> =>
+  dumboSchema.index(name, ['data'] as const, {
     kind: 'pongo_index',
     indexTargetNames: ['data'],
-    columnNames: ['data'] as const,
-    isUnique: false,
     sql,
   });
-  return index;
-};
 
 const pongoCollection = <
   Document extends PongoDocument,
@@ -352,13 +336,8 @@ const pongoDatabaseSchema = <
   name: SQLObjectName<Name>,
   collections: Collections,
   extensions?: Extensions,
-): PongoSchemaComponent<Collections, Name, Extensions> => {
-  return databaseSchemaComponent({
-    schemaName: name,
-    tables: collections,
-    extensions,
-  });
-};
+): PongoSchemaComponent<Collections, Name, Extensions> =>
+  dumboSchema.schema(name, collections, extensions);
 
 function pongoDatabase<
   const Collections extends PongoDatabaseCollections = EmptyComponentRecord,

@@ -1,7 +1,7 @@
 import assert from 'assert';
 import { describe, it } from 'vitest';
 import { sqliteFormatter } from '.';
-import { SQLiteJSON } from '..';
+import { SQLiteJSON } from '../json';
 import { JSONSerializer } from '../../../../../core';
 import {
   SQL,

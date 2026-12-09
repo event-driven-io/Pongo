@@ -12,6 +12,9 @@ import { sqliteFormatter } from '../formatter';
 const format = (sql: SQL): string =>
   sqliteFormatter.format(sql, { serializer: JSONSerializer }).query;
 
+const formatWithParams = (sql: SQL) =>
+  sqliteFormatter.format(sql, { serializer: JSONSerializer });
+
 const tags = SQL.json.field('data', 'tags');
 
 describe('SQLite JSON fields', () => {
@@ -178,6 +181,61 @@ describe('SQLite JSON fields', () => {
         format(SQL`${SQL.json.mayBeArray(tags)}`),
         "json_extract(data, '$.tags') >= '[' AND json_extract(data, '$.tags') < '\\'",
       );
+    });
+  });
+
+  describe('JSON document changes', () => {
+    it('merges a patch into a document', () => {
+      const { query, params } = formatWithParams(
+        SQL`${SQL.json.merge('data', '{"a":1}')}`,
+      );
+
+      assert.strictEqual(query, 'json_patch(data, ?)');
+      assert.deepStrictEqual(params, ['{"a":1}']);
+    });
+
+    it('removes a field at a path', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.remove('data', ['profile', 'age'])}`),
+        "json_remove(data, '$.profile.age')",
+      );
+    });
+
+    it('sets a value at a path', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.set('data', ['profile', 'age'], SQL.json.value(SQL.literal('1')))}`,
+        ),
+        "json_set(data, '$.profile.age', json('1'))",
+      );
+    });
+
+    it('reads a dotted path as nested keys', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.set(SQL`${SQL.json.remove('data', 'profile.age')}`, 'profile.age', SQL.json.value(SQL.literal('1')))}`,
+        ),
+        "json_set(json_remove(data, '$.profile.age'), '$.profile.age', json('1'))",
+      );
+    });
+
+    it('turns an SQL value into JSON', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.of(SQL`1 + 2`)}`),
+        'json_quote(1 + 2)',
+      );
+    });
+
+    it('appends a value to an array, starting one when it is not an array', () => {
+      const { query, params } = formatWithParams(
+        SQL`${SQL.json.append(tags, '"x"')}`,
+      );
+
+      assert.strictEqual(
+        query,
+        "CASE WHEN json_type(json_extract(data, '$.tags')) = 'array' THEN json_insert(json_extract(data, '$.tags'), '$[#]', json(?)) ELSE json_array(json(?)) END",
+      );
+      assert.deepStrictEqual(params, ['"x"', '"x"']);
     });
   });
 });

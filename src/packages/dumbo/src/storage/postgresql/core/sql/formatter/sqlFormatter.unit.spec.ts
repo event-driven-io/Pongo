@@ -1,7 +1,7 @@
 import assert from 'assert';
 import { describe, it } from 'vitest';
 import { pgFormatter } from '.';
-import { PostgreSQLJSON } from '..';
+import { PostgreSQLJSON } from '../json';
 import { JSONSerializer } from '../../../../../core';
 import {
   SQL,

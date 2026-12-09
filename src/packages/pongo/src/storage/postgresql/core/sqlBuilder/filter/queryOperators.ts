@@ -5,7 +5,6 @@ import {
   type SQLJSONElement,
   type SQLJSONField,
 } from '@event-driven-io/dumbo';
-import { PostgreSQLJSON } from '@event-driven-io/dumbo/postgresql';
 import {
   NotImplementedError,
   OperatorMap,
@@ -72,7 +71,7 @@ const documentField = (path: string): DocumentField => {
     textField,
     json: SQL`${jsonField}`,
     text: SQL`${textField}`,
-    jsonPath: PostgreSQLJSON.jsonPath(path),
+    jsonPath: SQL.json.path(path),
     isNested,
     hasArrayIndex,
     hasNegativeIndex: parts.some((part) => /^-\d+$/.test(part)),
