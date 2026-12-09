@@ -356,7 +356,7 @@ describe('PostgreSQL JSON fields', () => {
   describe('JSON document changes', () => {
     it('merges top-level fields into a document', () => {
       const { query, params } = formatWithParams(
-        SQL`${SQL.json.merge('data', '{"a":1}')}`,
+        SQL`${SQL.json.merge('data', { a: 1 })}`,
       );
 
       assert.strictEqual(query, 'data || $1::jsonb');
@@ -378,40 +378,61 @@ describe('PostgreSQL JSON fields', () => {
     });
 
     it('sets a value at a path, creating a missing field', () => {
-      assert.strictEqual(
-        format(
-          SQL`${SQL.json.set('data', ['profile', 'age'], SQL.json.value(SQL.literal('1')))}`,
-        ),
-        "jsonb_set(data, '{profile,age}', '1'::jsonb, true)",
-      );
-    });
-
-    it('reads a dotted path as nested keys', () => {
-      assert.strictEqual(
-        format(
-          SQL`${SQL.json.set(SQL`${SQL.json.remove('data', 'profile.age')}`, 'profile.age', SQL.json.value(SQL.literal('1')))}`,
-        ),
-        "jsonb_set(data #- '{profile,age}', '{profile,age}', '1'::jsonb, true)",
-      );
-    });
-
-    it('turns an SQL value into JSON', () => {
-      assert.strictEqual(
-        format(SQL`${SQL.json.of(SQL`1 + 2`)}`),
-        'to_jsonb(1 + 2)',
-      );
-    });
-
-    it('appends a value to an array, starting one when it is missing', () => {
       const { query, params } = formatWithParams(
-        SQL`${SQL.json.append(tags, '"x"')}`,
+        SQL`${SQL.json.set('data', ['profile', 'age'], 1)}`,
       );
 
       assert.strictEqual(
         query,
-        "COALESCE(data -> 'tags', '[]'::jsonb) || jsonb_build_array($1::jsonb)",
+        "jsonb_set(data, '{profile,age}', $1::jsonb, true)",
       );
-      assert.deepStrictEqual(params, ['"x"']);
+      assert.deepStrictEqual(params, ['1']);
+    });
+
+    it('applies changes one after another, reading a dotted path as nested keys', () => {
+      const { query, params } = formatWithParams(
+        SQL`${SQL.json.set(SQL.json.remove('data', 'profile.age'), 'profile.name', 'Ann')}`,
+      );
+
+      assert.strictEqual(
+        query,
+        "jsonb_set(data #- '{profile,age}', '{profile,name}', $1::jsonb, true)",
+      );
+      assert.deepStrictEqual(params, ['"Ann"']);
+    });
+
+    it('sets a value computed in SQL', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.set('data', 'total', SQL.json.of(SQL`1 + 2`))}`),
+        "jsonb_set(data, '{total}', to_jsonb(1 + 2), true)",
+      );
+    });
+
+    it('appends a value to an array, starting one when it is missing and keeping other values', () => {
+      const { query, params } = formatWithParams(
+        SQL`${SQL.json.append(tags, 'x')}`,
+      );
+
+      assert.strictEqual(
+        query,
+        "CASE WHEN data -> 'tags' IS NULL THEN jsonb_build_array($1::jsonb) WHEN jsonb_typeof(data -> 'tags') = 'array' THEN data -> 'tags' || jsonb_build_array($2::jsonb) ELSE data -> 'tags' END",
+      );
+      assert.deepStrictEqual(params, ['"x"', '"x"']);
+    });
+
+    it('increments a number, starting one when it is missing and keeping other values', () => {
+      const count = SQL.json.field('data', 'count', {
+        type: SQL.column.type.JSONB(),
+      });
+      const { query, params } = formatWithParams(
+        SQL`${SQL.json.increment(count, 1.5)}`,
+      );
+
+      assert.strictEqual(
+        query,
+        "CASE WHEN data -> 'count' IS NULL THEN to_jsonb($1::numeric) WHEN jsonb_typeof(data -> 'count') = 'number' THEN to_jsonb((data -> 'count')::numeric + $2::numeric) ELSE data -> 'count' END",
+      );
+      assert.deepStrictEqual(params, [1.5, 1.5]);
     });
   });
 });

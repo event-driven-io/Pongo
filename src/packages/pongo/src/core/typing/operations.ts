@@ -29,7 +29,7 @@ import type {
   DistributiveOmit,
   ExtractPongoDriverOptions,
 } from '../drivers';
-import { ConcurrencyError } from '../errors';
+import { ConcurrencyError, PongoError } from '../errors';
 import type {
   PongoClientSchema,
   PongoCollectionComponent,
@@ -594,6 +594,28 @@ export type PongoUpdate<T> = {
   $unset?: $unset<T>;
   $inc?: $inc<T>;
   $push?: $push<T>;
+};
+
+export const assertUpdatePathsDoNotConflict = <T>(
+  update: PongoUpdate<T>,
+): void => {
+  const paths = [update.$set, update.$unset, update.$inc, update.$push].flatMap(
+    (fields) => Object.keys(fields ?? {}),
+  );
+  paths.forEach((path, index) => {
+    const conflict = paths
+      .slice(0, index)
+      .find(
+        (other) =>
+          other === path ||
+          other.startsWith(`${path}.`) ||
+          path.startsWith(`${other}.`),
+      );
+    if (conflict !== undefined)
+      throw new PongoError(
+        `Updating the path '${path}' would create a conflict at '${conflict.length < path.length ? conflict : path}'`,
+      );
+  });
 };
 
 export type OperationResult = {

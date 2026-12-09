@@ -1,6 +1,6 @@
-import type { JSONSerializer } from '@event-driven-io/dumbo';
-import { JSONParam, SQL } from '@event-driven-io/dumbo';
+import { SQL } from '@event-driven-io/dumbo';
 import {
+  assertUpdatePathsDoNotConflict,
   objectEntries,
   type $inc,
   type $push,
@@ -9,75 +9,96 @@ import {
   type PongoUpdate,
 } from '../../../../../core';
 
-export const buildUpdateQuery = <T>(
-  update: PongoUpdate<T>,
-  serializer: JSONSerializer,
-): SQL =>
-  objectEntries(update).reduce(
+const storedValue = (path: string) =>
+  SQL.json.field('data', path, { type: SQL.column.type.JSONB() });
+
+export const buildUpdateQuery = <T>(update: PongoUpdate<T>): SQL => {
+  assertUpdatePathsDoNotConflict(update);
+
+  return objectEntries(update).reduce(
     (currentUpdateQuery, [op, value]) => {
       switch (op) {
         case '$set':
-          return buildSetQuery(value, currentUpdateQuery, serializer);
+          return buildSetQuery(value, currentUpdateQuery);
         case '$unset':
           return buildUnsetQuery(value, currentUpdateQuery);
         case '$inc':
           return buildIncQuery(value, currentUpdateQuery);
         case '$push':
-          return buildPushQuery(value, currentUpdateQuery, serializer);
+          return buildPushQuery(value, currentUpdateQuery);
         default:
           return currentUpdateQuery;
       }
     },
-    SQL`data`,
+    buildMissingParentsQuery(update, SQL`data`),
   );
+};
 
-export const buildSetQuery = <T>(
-  set: $set<T>,
+export const buildMissingParentsQuery = <T>(
+  update: PongoUpdate<T>,
   currentUpdateQuery: SQL,
-  serializer: JSONSerializer,
-): SQL =>
-  SQL`${SQL.json.merge(currentUpdateQuery, JSONParam.value(set, serializer))}`;
+): SQL => {
+  const parents = new Set(
+    [update.$set, update.$inc, update.$push]
+      .flatMap((fields) => Object.keys(fields ?? {}))
+      .flatMap((path) =>
+        path
+          .split('.')
+          .slice(0, -1)
+          .map((_, index, segments) => segments.slice(0, index + 1).join('.')),
+      ),
+  );
+  return [...parents]
+    .sort((a, b) => a.split('.').length - b.split('.').length)
+    .reduce<SQL>(
+      (query, parent) =>
+        SQL`${SQL.json.set(
+          query,
+          parent,
+          SQL`COALESCE(${storedValue(parent)}, ${SQL.json.value(SQL.literal('{}'))})`,
+        )}`,
+      currentUpdateQuery,
+    );
+};
+
+export const buildSetQuery = <T>(set: $set<T>, currentUpdateQuery: SQL): SQL =>
+  Object.entries(set)
+    .filter(([, value]) => value !== undefined)
+    .reduce(
+      (query, [key, value]) => SQL`${SQL.json.set(query, key, value)}`,
+      currentUpdateQuery,
+    );
 
 export const buildUnsetQuery = <T>(
   unset: $unset<T>,
   currentUpdateQuery: SQL,
-): SQL => {
-  let query = currentUpdateQuery;
-  for (const key of Object.keys(unset)) {
-    query = SQL`${SQL.json.remove(query, [key])}`;
-  }
-  return query;
-};
+): SQL =>
+  Object.keys(unset).reduce<SQL>(
+    (query, key) => SQL`${SQL.json.remove(query, key)}`,
+    currentUpdateQuery,
+  );
 
-export const buildIncQuery = <T>(
-  inc: $inc<T>,
-  currentUpdateQuery: SQL,
-): SQL => {
-  for (const [key, value] of Object.entries(inc)) {
-    const current = SQL.json.field('data', key);
-    const incremented =
-      typeof value === 'bigint'
-        ? SQL`(COALESCE((${current})::BIGINT, 0) + ${value})::TEXT`
-        : SQL`COALESCE((${current})::NUMERIC, 0) + ${value}`;
-    currentUpdateQuery = SQL`${SQL.json.set(currentUpdateQuery, key, SQL.json.of(incremented))}`;
-  }
-  return currentUpdateQuery;
-};
+export const buildIncQuery = <T>(inc: $inc<T>, currentUpdateQuery: SQL): SQL =>
+  Object.entries(inc).reduce(
+    (query, [key, value]) =>
+      SQL`${SQL.json.set(
+        query,
+        key,
+        typeof value === 'bigint'
+          ? SQL.json.of(
+              SQL`(COALESCE((${SQL.json.field('data', key)})::BIGINT, 0) + ${value})::TEXT`,
+            )
+          : SQL.json.increment(storedValue(key), value as number),
+      )}`,
+    currentUpdateQuery,
+  );
 
 export const buildPushQuery = <T>(
   push: $push<T>,
   currentUpdateQuery: SQL,
-  serializer: JSONSerializer,
-): SQL => {
-  for (const [key, value] of Object.entries(push)) {
-    const current = SQL.json.field('data', key, {
-      type: SQL.column.type.JSONB(),
-    });
-    currentUpdateQuery = SQL`${SQL.json.set(
-      currentUpdateQuery,
-      key,
-      SQL.json.append(current, JSONParam.value(value, serializer)),
-    )}`;
-  }
-  return currentUpdateQuery;
-};
+): SQL =>
+  Object.entries(push).reduce(
+    (query, [key, value]) =>
+      SQL`${SQL.json.set(query, key, SQL.json.append(storedValue(key), value))}`,
+    currentUpdateQuery,
+  );

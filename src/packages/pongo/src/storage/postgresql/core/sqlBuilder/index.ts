@@ -105,9 +105,7 @@ export const postgresSQLBuilder = (
       const filterQuery = isSQL(filter)
         ? filter
         : constructFilterQuery(filter, serializer);
-      const updateQuery = isSQL(update)
-        ? update
-        : buildUpdateQuery(update, serializer);
+      const updateQuery = isSQL(update) ? update : buildUpdateQuery(update);
 
       return SQL`
       WITH existing AS (
@@ -178,9 +176,7 @@ export const postgresSQLBuilder = (
       const filterQuery = isSQL(filter)
         ? filter
         : constructFilterQuery(filter, serializer);
-      const updateQuery = isSQL(update)
-        ? update
-        : buildUpdateQuery(update, serializer);
+      const updateQuery = isSQL(update) ? update : buildUpdateQuery(update);
 
       return SQL`
       UPDATE ${tableReference}

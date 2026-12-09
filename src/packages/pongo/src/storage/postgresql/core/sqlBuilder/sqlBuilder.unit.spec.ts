@@ -170,7 +170,8 @@ describe('bound JSON params', () => {
 
     assert.deepStrictEqual(params, [
       specialDocument._id,
-      JSONSerializer.serialize(patch),
+      JSONSerializer.serialize(patch.title),
+      JSONSerializer.serialize(patch.nested),
     ]);
   });
 
@@ -186,7 +187,8 @@ describe('bound JSON params', () => {
     const { params } = formatSQL(result, pgFormatter);
 
     assert.deepStrictEqual(params, [
-      JSONSerializer.serialize(patch),
+      JSONSerializer.serialize(patch.title),
+      JSONSerializer.serialize(patch.nested),
       JSONSerializer.serialize(specialDocument.title),
       specialDocument.title,
       `$."title" ? (@.type() == "string" && @ == ${JSONSerializer.serialize(specialDocument.title)})`,

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'vitest';
+import { PongoError } from '../errors';
 import {
+  assertUpdatePathsDoNotConflict,
   DOCUMENT_DOES_NOT_EXIST,
   DOCUMENT_EXISTS,
   NO_CONCURRENCY_CHECK,
@@ -36,5 +38,46 @@ describe('expectedVersionPredicate', () => {
       operator: '=',
       value: 5n,
     });
+  });
+});
+
+describe('update path conflicts', () => {
+  it('accepts operators changing different fields', () => {
+    assert.doesNotThrow(() =>
+      assertUpdatePathsDoNotConflict<Record<string, unknown>>({
+        $set: { 'a.b': 1, 'a.c': 2 },
+        $unset: { d: '' },
+        $inc: { ab: 1 },
+        $push: { 'a.bc': 1 },
+      }),
+    );
+  });
+
+  it('rejects two operators changing the same field', () => {
+    assert.throws(
+      () =>
+        assertUpdatePathsDoNotConflict<Record<string, unknown>>({
+          $set: { a: 1 },
+          $inc: { a: 1 },
+        }),
+      (error) =>
+        error instanceof PongoError &&
+        error.message ===
+          "Updating the path 'a' would create a conflict at 'a'",
+    );
+  });
+
+  it('rejects changing a field and a field inside it', () => {
+    assert.throws(
+      () =>
+        assertUpdatePathsDoNotConflict<Record<string, unknown>>({
+          $set: { a: {} },
+          $push: { 'a.b': 1 },
+        }),
+      (error) =>
+        error instanceof PongoError &&
+        error.message ===
+          "Updating the path 'a.b' would create a conflict at 'a'",
+    );
   });
 });

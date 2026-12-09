@@ -4,17 +4,19 @@ import {
   processSQL,
   processSQLToken,
   SQLProcessor,
+  SQLToken,
   type JSONValueTypeName,
+  SQLJSONIsType,
   type SQLJSONAppend,
+  type SQLJSONIncrement,
   type SQLJSONArrayLength,
   type SQLJSONMerge,
   type SQLJSONOf,
   type SQLJSONRemove,
   type SQLJSONSet,
-  type SQLJSONSetValue,
+  type SQLJSONTarget,
   type SQLJSONElement,
   type SQLJSONElements,
-  type SQLJSONIsType,
   type SQLJSONMayBeArray,
   type SQLJSONText,
   type SQLJSONValue,
@@ -23,7 +25,7 @@ import {
 import { SQLiteJSON } from '../json';
 
 const addJSONValue = (
-  value: SQLJSONValue | SQLJSONSetValue,
+  value: SQLJSONValue | SQLJSONTarget | SQLJSONOf | SQLJSONAppend,
   context: SQLProcessorContext,
 ) =>
   isTokenizedSQL(value)
@@ -57,6 +59,16 @@ const typeCheck = (types: readonly JSONValueTypeName[]): string => {
     .flatMap((type) => typeNames[type])
     .map((name) => `'${name}'`);
   return names.length === 1 ? `= ${names[0]}` : `IN (${names.join(', ')})`;
+};
+
+const addJSONArgument = (value: unknown, context: SQLProcessorContext) => {
+  if (isTokenizedSQL(value) || SQLToken.check(value)) {
+    addJSONValue(value as SQLJSONValue, context);
+    return;
+  }
+  context.builder.addSQL('json(');
+  context.builder.addParam(context.serializer.serialize(value));
+  context.builder.addSQL(')');
 };
 
 export const SQLiteJSONElementProcessor: SQLProcessor<SQLJSONElement> =
@@ -126,11 +138,11 @@ export const SQLiteJSONElementsProcessor: SQLProcessor<SQLJSONElements> =
 export const SQLiteJSONMergeProcessor: SQLProcessor<SQLJSONMerge> =
   SQLProcessor({
     canHandle: 'SQL_JSON_MERGE',
-    handle: ({ target, json }, context) => {
+    handle: ({ target, value }, context) => {
       context.builder.addSQL('json_patch(');
       addJSONValue(target, context);
       context.builder.addSQL(', ');
-      context.builder.addParam(json);
+      addJSONArgument(value, context);
       context.builder.addSQL(')');
     },
   });
@@ -151,7 +163,7 @@ export const SQLiteJSONSetProcessor: SQLProcessor<SQLJSONSet> = SQLProcessor({
     context.builder.addSQL('json_set(');
     addJSONValue(target, context);
     context.builder.addSQL(`, ${SQLiteJSON.path(path).value}, `);
-    addJSONValue(value, context);
+    addJSONArgument(value, context);
     context.builder.addSQL(')');
   },
 });
@@ -165,19 +177,54 @@ export const SQLiteJSONOfProcessor: SQLProcessor<SQLJSONOf> = SQLProcessor({
   },
 });
 
+const addIsType = (
+  value: SQLJSONValue,
+  type: JSONValueTypeName,
+  context: SQLProcessorContext,
+) => processSQLToken(SQLJSONIsType.from({ value, types: [type] }), context);
+
+const addIsMissing = (value: SQLJSONValue, context: SQLProcessorContext) => {
+  addDocumentAndPath('json_type', value, context);
+  context.builder.addSQL(' IS NULL');
+};
+
 export const SQLiteJSONAppendProcessor: SQLProcessor<SQLJSONAppend> =
   SQLProcessor({
     canHandle: 'SQL_JSON_APPEND',
-    handle: ({ array, json }, context) => {
-      context.builder.addSQL('CASE WHEN json_type(');
+    handle: ({ array, value }, context) => {
+      context.builder.addSQL('CASE WHEN ');
+      addIsMissing(array, context);
+      context.builder.addSQL(' THEN json_array(');
+      addJSONArgument(value, context);
+      context.builder.addSQL(') WHEN ');
+      addIsType(array, 'value_type:json:array', context);
+      context.builder.addSQL(' THEN json_insert(');
       addJSONValue(array, context);
-      context.builder.addSQL(") = 'array' THEN json_insert(");
+      context.builder.addSQL(", '$[#]', ");
+      addJSONArgument(value, context);
+      context.builder.addSQL(') ELSE ');
       addJSONValue(array, context);
-      context.builder.addSQL(", '$[#]', json(");
-      context.builder.addParam(json);
-      context.builder.addSQL(')) ELSE json_array(json(');
-      context.builder.addParam(json);
-      context.builder.addSQL(')) END');
+      context.builder.addSQL(' END');
+    },
+  });
+
+export const SQLiteJSONIncrementProcessor: SQLProcessor<SQLJSONIncrement> =
+  SQLProcessor({
+    canHandle: 'SQL_JSON_INCREMENT',
+    handle: ({ value, by }, context) => {
+      context.builder.addSQL('CASE WHEN ');
+      addIsMissing(value, context);
+      context.builder.addSQL(' THEN ');
+      context.builder.addParam(by);
+      context.builder.addSQL(' WHEN ');
+      addIsType(value, 'value_type:json:number', context);
+      context.builder.addSQL(' THEN ');
+      addJSONValue(value, context);
+      context.builder.addSQL(' + ');
+      context.builder.addParam(by);
+      context.builder.addSQL(' ELSE ');
+      addJSONValue(value, context);
+      context.builder.addSQL(' END');
     },
   });
 
@@ -193,4 +240,5 @@ export const sqliteJSONProcessors = [
   SQLiteJSONSetProcessor,
   SQLiteJSONOfProcessor,
   SQLiteJSONAppendProcessor,
+  SQLiteJSONIncrementProcessor,
 ] as const;

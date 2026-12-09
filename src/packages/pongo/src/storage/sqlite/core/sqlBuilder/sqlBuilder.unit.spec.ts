@@ -571,7 +571,8 @@ describe('sqliteSQLBuilder', () => {
       const { params } = formatSQL(result, sqliteFormatter);
 
       assert.deepStrictEqual(params, [
-        JSONSerializer.serialize(patch),
+        JSONSerializer.serialize(patch.title),
+        JSONSerializer.serialize(patch.nested),
         specialDocument._id,
       ]);
     });
@@ -588,7 +589,8 @@ describe('sqliteSQLBuilder', () => {
       const { params } = formatSQL(result, sqliteFormatter);
 
       assert.deepStrictEqual(params, [
-        JSONSerializer.serialize(patch),
+        JSONSerializer.serialize(patch.title),
+        JSONSerializer.serialize(patch.nested),
         specialDocument.title,
         specialDocument.title,
       ]);

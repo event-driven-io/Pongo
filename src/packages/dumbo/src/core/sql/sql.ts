@@ -27,15 +27,20 @@ import {
   SQLJSONSet,
   SQLJSONOf,
   SQLJSONAppend,
+  SQLJSONIncrement,
   SQLPlain,
+  SQLToken,
   type AnyColumnTypeToken,
   type JSONValueTypeName,
   type SQLJSONValue,
-  type SQLJSONSetValue,
+  type SQLJSONChange,
+  type SQLJSONTarget,
   type SQLArrayMode,
 } from './tokens';
 
 type JSONValue = SQLJSONField | SQLJSONElement | SQL;
+
+type JSONTarget = JSONValue | SQLJSONChange;
 
 export type JSONFieldOptions = Readonly<{
   type?: AnyColumnTypeToken | undefined;
@@ -187,23 +192,37 @@ export type SQLTag = {
     ) => SQLJSONPathValues;
     /** Writes a field path as SQL/JSON path text, such as `$."a"."b"`. */
     path: (path: string | readonly string[]) => string;
-    /** Merges the fields of the given JSON object into a document. */
-    merge: (target: string | JSONValue, json: string) => SQLJSONMerge;
+    /**
+     * Merges the fields of the given object into a document. Plain values are
+     * bound as JSON; SQL and tokens are used as they are.
+     */
+    merge: (target: string | JSONTarget, value: unknown) => SQLJSONMerge;
     /** Removes the field at a path from a document. */
     remove: (
-      target: string | JSONValue,
+      target: string | JSONTarget,
       path: string | readonly string[],
     ) => SQLJSONRemove;
-    /** Sets the value at a path of a document, creating a missing field. */
+    /**
+     * Sets the value at a path of a document, creating a missing field. Plain
+     * values are bound as JSON; SQL and tokens are used as they are.
+     */
     set: (
-      target: string | JSONValue,
+      target: string | JSONTarget,
       path: string | readonly string[],
-      value: SQLJSONSetValue | SQL,
+      value: unknown,
     ) => SQLJSONSet;
     /** Turns an SQL value into a JSON value. */
     of: (value: SQL) => SQLJSONOf;
-    /** Adds JSON text to the end of an array, starting an array when there is none. */
-    append: (array: JSONValue, json: string) => SQLJSONAppend;
+    /**
+     * Adds a value to the end of an array, starting an array when there is
+     * none. Plain values are bound as JSON; SQL and tokens are used as they are.
+     */
+    append: (array: JSONValue, value: unknown) => SQLJSONAppend;
+    /**
+     * Adds a number to a JSON number, starting from it when the value is
+     * missing. Other values are kept as they are.
+     */
+    increment: (value: JSONValue, by: number) => SQLJSONIncrement;
   };
 
   /** Creates a schema column token for SQL generation. */
@@ -311,6 +330,9 @@ const jsonSource = (
   typeof source === 'string' && !isTokenizedSQL(source)
     ? (createSQL`${SQLIdentifier.from(source)}` as unknown as TokenizedSQL)
     : jsonValue(source as SQLJSONField | SQLJSONElement | SQL);
+
+const jsonTarget = (target: string | JSONTarget): SQLJSONTarget =>
+  SQLToken.check(target) ? target : jsonSource(target);
 
 const jsonPath = (path: string | readonly string[]): readonly string[] =>
   typeof path === 'string' ? path.split('.') : path;
@@ -433,27 +455,29 @@ export const SQL: SQLTag = withProps(createSQL, {
       jsonPath(path)
         .map((part) => `.${JSON.stringify(part)}`)
         .join(''),
-    merge: (target: string | JSONValue, json: string): SQLJSONMerge =>
-      SQLJSONMerge.from({ target: jsonSource(target), json }),
+    merge: (target: string | JSONTarget, value: unknown): SQLJSONMerge =>
+      SQLJSONMerge.from({ target: jsonTarget(target), value }),
     remove: (
-      target: string | JSONValue,
+      target: string | JSONTarget,
       path: string | readonly string[],
     ): SQLJSONRemove =>
-      SQLJSONRemove.from({ target: jsonSource(target), path: jsonPath(path) }),
+      SQLJSONRemove.from({ target: jsonTarget(target), path: jsonPath(path) }),
     set: (
-      target: string | JSONValue,
+      target: string | JSONTarget,
       path: string | readonly string[],
-      value: SQLJSONSetValue | SQL,
+      value: unknown,
     ): SQLJSONSet =>
       SQLJSONSet.from({
-        target: jsonSource(target),
+        target: jsonTarget(target),
         path: jsonPath(path),
-        value: value as SQLJSONSetValue,
+        value,
       }),
     of: (value: SQL): SQLJSONOf =>
       SQLJSONOf.from({ value: value as unknown as TokenizedSQL }),
-    append: (array: JSONValue, json: string): SQLJSONAppend =>
-      SQLJSONAppend.from({ array: jsonValue(array), json }),
+    append: (array: JSONValue, value: unknown): SQLJSONAppend =>
+      SQLJSONAppend.from({ array: jsonValue(array), value }),
+    increment: (value: JSONValue, by: number): SQLJSONIncrement =>
+      SQLJSONIncrement.from({ value: jsonValue(value), by }),
   },
   column: columnFactory,
 });
