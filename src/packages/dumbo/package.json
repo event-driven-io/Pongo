@@ -98,6 +98,16 @@
         "types": "./dist/cloudflare.d.cts",
         "default": "./dist/cloudflare.cjs"
       }
+    },
+    "./duckdb": {
+      "import": {
+        "types": "./dist/duckdb.d.ts",
+        "default": "./dist/duckdb.js"
+      },
+      "require": {
+        "types": "./dist/duckdb.d.cts",
+        "default": "./dist/duckdb.cjs"
+      }
     }
   },
   "typesVersions": {
@@ -116,6 +126,9 @@
       ],
       "cloudflare": [
         "./dist/cloudflare.d.ts"
+      ],
+      "duckdb": [
+        "./dist/duckdb.d.ts"
       ]
     }
   },
@@ -131,6 +144,7 @@
   },
   "peerDependencies": {
     "@cloudflare/workers-types": "^5.20261202.1",
+    "@duckdb/node-api": "^2.0.0-r.1",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.1",
     "sqlite3": "^6.0.1"
@@ -147,10 +161,14 @@
     },
     "@cloudflare/workers-types": {
       "optional": true
+    },
+    "@duckdb/node-api": {
+      "optional": true
     }
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261202.1",
+    "@duckdb/node-api": "2.0.0-r.1",
     "@types/node": "^24.19.4",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.1",

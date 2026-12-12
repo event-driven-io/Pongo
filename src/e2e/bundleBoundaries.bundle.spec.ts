@@ -28,7 +28,7 @@ type PackageJson = {
 
 const moduleFormats: ModuleFormat[] = ['cjs', 'js'];
 const bundlers: Bundler[] = ['esbuild', 'rolldown'];
-const nodeOnlyEntries = ['dumbo/sqlite3', 'pongo/cli'];
+const nodeOnlyEntries = ['dumbo/sqlite3', 'dumbo/duckdb', 'pongo/cli'];
 const executableEntries = ['pongo/cli'];
 const bundledTypeDependencies: Record<string, string[]> = {
   'pongo-shims': ['mongodb', 'bson'],
@@ -42,6 +42,7 @@ const driverRegistrations = [
   'useSqlite3DumboDriver',
   'useD1DumboDriver',
   'useCloudflareDurableObjectSQLiteDumboDriver',
+  'useDuckDBDumboDriver',
   'usePgPongoDriver',
   'useSqlite3PongoDriver',
   'useD1PongoDriver',
@@ -363,6 +364,7 @@ function bundleBoundaryScenarios() {
       sqlite3: /^(?:core\/|storage\/sqlite\/(?:core|sqlite3)\/|sqlite3\.ts$)/,
       cloudflare:
         /^(?:core\/|storage\/sqlite\/(?:core|d1|durableObject)\/|cloudflare\.ts$)/,
+      duckdb: /^(?:core\/|storage\/duckdb\/|duckdb\.ts$)/,
     },
     pongo: {
       index: /^(?:core\/|index\.ts$)/,
@@ -376,12 +378,13 @@ function bundleBoundaryScenarios() {
   } as const;
   const forbiddenImports: Record<PackageName, Record<string, string[]>> = {
     dumbo: {
-      index: ['pg', 'sqlite3'],
-      postgresql: ['sqlite3'],
-      pg: ['sqlite3'],
-      sqlite: ['pg', 'sqlite3'],
-      sqlite3: ['pg'],
-      cloudflare: ['pg', 'sqlite3'],
+      index: ['pg', 'sqlite3', '@duckdb/node-api'],
+      postgresql: ['sqlite3', '@duckdb/node-api'],
+      pg: ['sqlite3', '@duckdb/node-api'],
+      sqlite: ['pg', 'sqlite3', '@duckdb/node-api'],
+      sqlite3: ['pg', '@duckdb/node-api'],
+      cloudflare: ['pg', 'sqlite3', '@duckdb/node-api'],
+      duckdb: ['pg', 'sqlite3'],
     },
     pongo: {
       index: ['pg', 'sqlite3', 'ansis', 'cli-table3', 'commander'],
@@ -426,8 +429,9 @@ function driverTypeConsumer(
         import { pgDumboDriver as pg } from '${packageImport}/pg.${format}';
         import { sqlite3DumboDriver as sqlite3 } from '${packageImport}/sqlite3.${format}';
         import { cloudflareDurableObjectSQLiteDumboDriver as durableObject, d1DumboDriver as d1 } from '${packageImport}/cloudflare.${format}';
+        import { duckdbDumboDriver as duckdb } from '${packageImport}/duckdb.${format}';
 
-        const drivers: Driver[] = [pg, sqlite3, d1, durableObject];
+        const drivers: Driver[] = [pg, sqlite3, d1, durableObject, duckdb];
         void drivers;
       `;
 }
