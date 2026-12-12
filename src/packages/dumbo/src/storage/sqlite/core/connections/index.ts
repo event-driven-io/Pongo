@@ -101,8 +101,14 @@ export type SQLiteConnectionTypes<
 export type AnySQLiteConnection = Connection<
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  SQLiteConnectionTypes<SQLiteDriverType, any, AnyDatabaseTransaction, any>
+  SQLiteConnectionTypes<
+    SQLiteDriverType,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    any,
+    AnyDatabaseTransaction<SQLiteExplain>,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    any
+  >
 >;
 
 export type SQLiteConnectionOptions<

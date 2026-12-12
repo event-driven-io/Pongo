@@ -1,6 +1,8 @@
 import { InvalidOperationError } from '../errors';
 import {
   mergeSQLTimeouts,
+  type SQLExecutorCapabilities,
+  type SQLExplain,
   type SQLTimeouts,
   type WithSQLExecutor,
 } from '../execute';
@@ -37,13 +39,17 @@ export interface DatabaseTransaction<
   _transactionOptions: TransactionOptionsType;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export interface AnyDatabaseTransaction extends DatabaseTransaction<any, any> {
-  execute: WithSQLExecutor['execute'];
+export interface AnyDatabaseTransaction<
+  Explain extends SQLExplain = SQLExplain,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+> extends DatabaseTransaction<any, any> {
+  execute: WithSQLExecutor<
+    SQLExecutorCapabilities<SQLTimeouts, Explain>
+  >['execute'];
   withTransaction<Result = never>(
     this: void,
     handle: (
-      transaction: AnyDatabaseTransaction,
+      transaction: AnyDatabaseTransaction<Explain>,
       context: AbortContext,
     ) => Promise<TransactionResult<Result> | Result>,
     options?: AnyDatabaseTransaction['_transactionOptions'],
