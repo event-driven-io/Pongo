@@ -2,6 +2,7 @@
   "extends": "./tsconfig.shared.json",
   "include": [
     "docs/**/*.ts",
+    "scripts/**/*.ts",
     "packages/*/tsdown.config.ts",
     "vitest.config.ts",
     "vitest.types.config.ts",

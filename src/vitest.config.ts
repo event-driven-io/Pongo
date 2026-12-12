@@ -32,6 +32,14 @@ export default defineConfig({
       {
         extends: false,
         test: {
+          name: 'scripts',
+          environment: 'node',
+          include: ['scripts/**/*.spec.ts'],
+        },
+      },
+      {
+        extends: false,
+        test: {
           name: 'agents',
           environment: 'node',
           include: ['../.agents/**/*.spec.ts', '../.opencode/**/*.spec.ts'],
