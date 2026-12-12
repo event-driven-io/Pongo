@@ -184,5 +184,5 @@ export const pgTransaction =
       },
     };
 
-    return transaction as InferTransactionFromConnection<ConnectionType>;
+    return transaction;
   };
