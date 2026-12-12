@@ -43,6 +43,8 @@ const replaceResult = (
   modifiedIds: ids,
   modifiedCount: ids.length,
   matchedCount: ids.length,
+  upsertedIds: [],
+  upsertedCount: 0,
   conflictIds: [],
   nextExpectedVersions: versions ?? new Map(ids.map((id) => [id, 2n])),
 });

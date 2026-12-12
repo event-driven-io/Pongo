@@ -1,5 +1,6 @@
 import assert from 'node:assert';
 import { describe, it } from 'vitest';
+import { emptySQLQueryPlan } from '../execute';
 import {
   assertRejectsDumboError,
   assertThrowsDumboError,
@@ -32,7 +33,7 @@ const makeFakeConnection = (
       return Promise.resolve();
     },
     execute: {
-      explain: () => Promise.resolve([]),
+      explain: () => Promise.resolve(emptySQLQueryPlan()),
       query: () => Promise.resolve({ rowCount: 0, rows: [] }),
       batchQuery: () => Promise.resolve([]),
       command: () => Promise.resolve({ rowCount: 0, rows: [] }),
@@ -350,7 +351,7 @@ describe('createBoundedConnectionPool', () => {
       getConnection: () =>
         makeFakeConnection(1, {
           execute: {
-            explain: () => Promise.resolve([]),
+            explain: () => Promise.resolve(emptySQLQueryPlan()),
             query: () => Promise.resolve({ rowCount: 0, rows: [] }),
             batchQuery: () => Promise.resolve([]),
             command: async () => {
@@ -598,7 +599,7 @@ describe('createSingletonConnectionPool', () => {
     const commandStarted = Promise.withResolvers<void>();
     const conn = makeFakeConnection(1, {
       execute: {
-        explain: () => Promise.resolve([]),
+        explain: () => Promise.resolve(emptySQLQueryPlan()),
         query: () => Promise.resolve({ rowCount: 0, rows: [] }),
         batchQuery: () => Promise.resolve([]),
         command: async () => {

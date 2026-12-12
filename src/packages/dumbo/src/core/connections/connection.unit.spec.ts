@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 import { describe, it } from 'vitest';
-import type { DbSQLExecutor } from '../execute';
+import { emptySQLQueryPlan, type DbSQLExecutor } from '../execute';
 import { jsonSerializer } from '../serializer';
 import { SQLFormatter } from '../sql';
 import type { AbortContext } from '../taskProcessing';
@@ -37,7 +37,7 @@ const initTransaction = (_connection: () => AnyConnection) => () => {
     driverType: fakeDriverType,
     connection: undefined,
     execute: {
-      explain: () => Promise.resolve([]),
+      explain: () => Promise.resolve(emptySQLQueryPlan()),
       query: () => Promise.resolve({ rowCount: 0, rows: [] }),
       batchQuery: () => Promise.resolve([]),
       command: () => Promise.resolve({ rowCount: 0, rows: [] }),

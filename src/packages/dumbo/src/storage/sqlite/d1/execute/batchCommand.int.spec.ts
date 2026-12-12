@@ -36,7 +36,7 @@ describe('D1 batchCommand with assertChanges', () => {
     const plan = await pool.execute.explain(
       SQL`DELETE FROM test_items WHERE id = ${1}`,
     );
-    assert.match(plan.join('\n'), /PRIMARY KEY/);
+    assert.match(plan.lines.join('\n'), /PRIMARY KEY/);
     assert.deepStrictEqual(
       (await pool.execute.query(SQL`SELECT value FROM test_items`)).rows,
       [{ value: 'original' }],

@@ -260,6 +260,17 @@ describe('sqliteSQLBuilder', () => {
         schemaIncludes: 'INSERT INTO "crm.users"',
       },
       {
+        name: 'replaceOrInsertOne',
+        sql: (builder) =>
+          builder.replaceOrInsertOne<{ email: string; name: string }>(
+            { email: 'a@test' },
+            { email: 'b@test', name: 'B' },
+            'new-id',
+          ),
+        defaultIncludes: 'INSERT INTO users',
+        schemaIncludes: 'INSERT INTO "crm.users"',
+      },
+      {
         name: 'updateOne',
         sql: (builder) =>
           builder.updateOne<{ email: string; name: string }>(
@@ -646,10 +657,12 @@ describe('sqliteSQLBuilder', () => {
       assert.ok(query.includes('ON CONFLICT(_id) DO UPDATE SET'));
       assert.ok(query.includes('json_patch(excluded.data'));
       assert.ok(query.includes(`"${collectionName}"._version + 1`));
+      assert.ok(query.includes(`_updated = datetime('now')`));
       assert.ok(
-        query.includes('RETURNING _id, cast(_version as TEXT) as version'),
+        query.includes(
+          'RETURNING _id, cast(_version as TEXT) as version, (_version = 1) as inserted',
+        ),
       );
-      // No writable CTE and no DO NOTHING.
       assert.ok(!query.includes('DO NOTHING'));
     });
 
@@ -659,9 +672,36 @@ describe('sqliteSQLBuilder', () => {
         { _id: 'b', name: 'B' },
       ]);
       const { params } = formatSQL(result, sqliteFormatter);
-      // two ids + two serialized docs
       assert.ok(params.includes('a'));
       assert.ok(params.includes('b'));
+    });
+  });
+
+  describe('replaceOrInsertOne', () => {
+    it('matches by filter and upserts in a single statement', () => {
+      const result = builder.replaceOrInsertOne<{ name: string; age: number }>(
+        { name: 'Alice' },
+        { name: 'Alice', age: 31 },
+        'generated-id',
+      );
+      const { query, params } = formatSQL(result, sqliteFormatter);
+
+      assert.ok(query.includes('WITH target AS MATERIALIZED'), `got: ${query}`);
+      assert.ok(query.includes('LIMIT 1'), `got: ${query}`);
+      assert.ok(query.includes('COALESCE('), `got: ${query}`);
+      assert.ok(query.includes('WHERE 1 = 1'), `got: ${query}`);
+      assert.ok(
+        query.includes('ON CONFLICT(_id) DO UPDATE SET'),
+        `got: ${query}`,
+      );
+      assert.ok(query.includes(`_updated = datetime('now')`), `got: ${query}`);
+      assert.ok(
+        query.includes(
+          'RETURNING _id, cast(_version as TEXT) as version, (_version = 1) as inserted',
+        ),
+        `got: ${query}`,
+      );
+      assert.ok(params.includes('generated-id'));
     });
   });
 

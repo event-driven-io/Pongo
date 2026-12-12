@@ -5,14 +5,23 @@ import type {
   QueryResultRow,
   SQL,
   SQLCommandOptions,
+  SQLExecutorTypes,
   SQLQueryOptions,
 } from '../../../../core';
 import { mapSQLQueryResult, tracer } from '../../../../core';
-import { sqliteFormatter, sqliteQueryPlan } from '../../core';
+import {
+  sqliteFormatter,
+  sqliteQueryPlan,
+  type SQLiteExplain,
+} from '../../core';
 import type { D1Client, D1DriverType } from '../connections';
 import { mapD1Error } from '../errors/errorMapper';
 
-type D1SQLExecutor = DbSQLExecutor<D1DriverType, D1Client, never>;
+type D1SQLExecutor = DbSQLExecutor<
+  D1DriverType,
+  D1Client,
+  SQLExecutorTypes<never, SQLiteExplain>
+>;
 
 export const d1SQLExecutor = (): D1SQLExecutor => {
   const executor: D1SQLExecutor = {

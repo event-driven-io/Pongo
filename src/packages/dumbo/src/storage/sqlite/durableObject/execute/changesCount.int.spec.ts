@@ -40,7 +40,7 @@ describe('Cloudflare Durable Object SQLite executeCommand changes count accuracy
     const plan = await pool.execute.explain(
       SQL`DELETE FROM changes_test WHERE id = ${1}`,
     );
-    assert.match(plan.join('\n'), /PRIMARY KEY/);
+    assert.match(plan.lines.join('\n'), /PRIMARY KEY/);
     assert.deepStrictEqual(
       (await pool.execute.query(SQL`SELECT value FROM changes_test`)).rows,
       [{ value: 'original' }],

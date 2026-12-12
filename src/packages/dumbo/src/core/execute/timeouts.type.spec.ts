@@ -67,9 +67,7 @@ describe('driver-specific timeout options', () => {
     expectTypeOf<
       InferTimeoutsFromConnection<AnyConnection>
     >().toEqualTypeOf<SQLTimeouts>();
-    expectTypeOf<AnyConnection['execute']>().toEqualTypeOf<
-      SQLExecutor<SQLTimeouts>
-    >();
+    expectTypeOf<AnyConnection['execute']>().toEqualTypeOf<SQLExecutor>();
     expectTypeOf<
       InferTimeoutsFromConnection<Connection>
     >().toEqualTypeOf<SQLTimeouts>();

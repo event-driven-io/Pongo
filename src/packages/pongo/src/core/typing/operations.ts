@@ -17,6 +17,7 @@ import type {
   SQL,
   SQLCommandOptions,
   SQLExecutor,
+  SQLExplain,
   SQLQueryOptions,
   WithDatabaseTransactionFactory,
 } from '@event-driven-io/dumbo';
@@ -269,6 +270,13 @@ export type DeleteManyOptions = {
   >;
 } & CollectionOperationOptions;
 
+export type CollectionExplainOptions<ExplainOptions = unknown> =
+  CollectionOperationOptions &
+    ([ExplainOptions] extends [never]
+      ? unknown
+      : [ExplainOptions] extends [object]
+        ? ExplainOptions
+        : unknown);
 export type FindOptions = {
   limit?: number;
   skip?: number;
@@ -362,7 +370,10 @@ export interface PongoCollection<T extends PongoDocument> {
   }>;
   close: () => MaybePromise<void>;
   sql: {
-    explain(sql: SQL, options?: CollectionOperationOptions): Promise<string[]>;
+    explain<Explain extends SQLExplain = SQLExplain>(
+      sql: SQL,
+      options?: CollectionExplainOptions<Explain['options']>,
+    ): Promise<Explain['plan']>;
     query<Result extends QueryResultRow = QueryResultRow>(
       sql: SQL,
       options?: CollectionOperationOptions,
@@ -732,6 +743,8 @@ export interface PongoReplaceManyResult extends OperationResult {
   modifiedCount: number;
   matchedCount: number;
   modifiedIds: string[];
+  upsertedCount: number;
+  upsertedIds: string[];
   conflictIds: string[];
   nextExpectedVersions: Map<string, bigint>;
 }

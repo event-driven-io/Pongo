@@ -10,6 +10,7 @@ import {
   type QueryResult,
   type QueryResultRow,
   type SQLExecutor,
+  type SQLExplain,
   type SQLQueryResultColumnMapping,
 } from '@event-driven-io/dumbo';
 import { v7 as uuid } from 'uuid';
@@ -25,6 +26,7 @@ import {
   NO_CONCURRENCY_CHECK,
   operationResult,
   PongoError,
+  type CollectionExplainOptions,
   type CollectionOperationOptions,
   type DeleteManyOptions,
   type DeleteOneOptions,
@@ -364,16 +366,26 @@ export const pongoCollection = <
     );
   };
 
+  const isInsertedRow = (inserted: boolean | number | bigint | undefined) =>
+    inserted === true || inserted === 1 || inserted === 1n;
+
   const executeUpsert = async (
     storedRows: WithId<Payload>[],
     options?: CollectionOperationOptions,
-  ): Promise<{ writtenIds: string[]; versions: Map<string, bigint> }> => {
+  ): Promise<{
+    writtenIds: string[];
+    upsertedIds: string[];
+    versions: Map<string, bigint>;
+  }> => {
     const result = await command<UpsertSqlResult>(
       SqlFor.insertOrReplace(storedRows),
       options,
     );
 
     const writtenIds = result.rows.map((r) => r._id);
+    const upsertedIds = result.rows
+      .filter((r) => isInsertedRow(r.inserted))
+      .map((r) => r._id);
     const versions = new Map<string, bigint>(
       result.rows.map((r) => [r._id, BigInt(r.version ?? 1n)]),
     );
@@ -386,7 +398,7 @@ export const pongoCollection = <
       if (cacheEntries.length > 0) await cacheSetMany(cacheEntries, options);
     }
 
-    return { writtenIds, versions };
+    return { writtenIds, upsertedIds, versions };
   };
 
   const collection: PongoCollection<T> = {
@@ -576,25 +588,76 @@ export const pongoCollection = <
         options.expectedVersion === NO_CONCURRENCY_CHECK;
 
       if (options?.upsert && noConcurrencyCheck) {
-        const _id = idFromFilter(filter) ?? uuid();
-        const stored = toStored({
-          ...(document as T),
-          _id,
-          _version: 1n,
-        });
+        const filterId = idFromFilter(filter);
 
-        const { writtenIds, versions } = await executeUpsert([stored], options);
+        if (filterId !== undefined) {
+          const stored = toStored({
+            ...(document as T),
+            _id: filterId,
+            _version: 1n,
+          });
 
-        const written = writtenIds.length > 0;
-        const nextExpectedVersion = versions.get(_id) ?? 1n;
-        const inserted = written && nextExpectedVersion === 1n;
+          const { writtenIds, upsertedIds, versions } = await executeUpsert(
+            [stored],
+            options,
+          );
+
+          const written = writtenIds.length > 0;
+          const nextExpectedVersion = versions.get(filterId) ?? 1n;
+          const inserted = upsertedIds.length > 0;
+
+          return operationResult<PongoUpdateResult>(
+            {
+              successful: written,
+              modifiedCount: written && !inserted ? 1 : 0,
+              matchedCount: written && !inserted ? 1 : 0,
+              upsertedId: inserted ? filterId : null,
+              upsertedCount: inserted ? 1 : 0,
+              nextExpectedVersion,
+            },
+            {
+              operationName: 'replaceOne',
+              collectionName: component.tableName,
+              serializer,
+              errors,
+            },
+          );
+        }
+
+        const newId = uuid();
+        const downcasted = downcast(document as T);
+        const result = await command<UpsertSqlResult>(
+          SqlFor.replaceOrInsertOne(
+            filter,
+            downcasted as unknown as WithoutId<T>,
+            newId,
+          ),
+          options,
+        );
+
+        const row = result.rows[0];
+        const written = row !== undefined;
+        const returnedId = row?._id ?? newId;
+        const nextExpectedVersion = BigInt(row?.version ?? 1n);
+        const inserted = written && isInsertedRow(row.inserted);
+
+        if (written && !options?.skipCache) {
+          await cacheSet(
+            toStored({
+              ...document,
+              _id: returnedId,
+              _version: nextExpectedVersion,
+            } as WithIdAndVersion<T>),
+            options,
+          );
+        }
 
         return operationResult<PongoUpdateResult>(
           {
             successful: written,
             modifiedCount: written && !inserted ? 1 : 0,
             matchedCount: written && !inserted ? 1 : 0,
-            upsertedId: inserted ? _id : null,
+            upsertedId: inserted ? returnedId : null,
             upsertedCount: inserted ? 1 : 0,
             nextExpectedVersion,
           },
@@ -821,7 +884,10 @@ export const pongoCollection = <
           );
 
         if (!hasVersions) {
-          const { writtenIds, versions } = await executeUpsert(rows, options);
+          const { writtenIds, upsertedIds, versions } = await executeUpsert(
+            rows,
+            options,
+          );
           const conflictIds = documents
             .map((d) => d._id)
             .filter((id) => !writtenIds.includes(id));
@@ -832,6 +898,8 @@ export const pongoCollection = <
               modifiedCount: writtenIds.length,
               matchedCount: documents.length,
               modifiedIds: [...writtenIds],
+              upsertedCount: upsertedIds.length,
+              upsertedIds: [...upsertedIds],
               conflictIds: [...conflictIds],
               nextExpectedVersions: versions,
             },
@@ -878,6 +946,8 @@ export const pongoCollection = <
           modifiedCount: modifiedIds.length,
           matchedCount: documents.length,
           modifiedIds: [...modifiedIds],
+          upsertedCount: 0,
+          upsertedIds: [],
           conflictIds: [...conflictIds],
           nextExpectedVersions: versions,
         },
@@ -961,16 +1031,24 @@ export const pongoCollection = <
     close: () => cache.close(),
 
     sql: {
-      async explain(
+      async explain<Explain extends SQLExplain = SQLExplain>(
         sql: SQL,
-        options?: CollectionOperationOptions,
-      ): Promise<string[]> {
+        options?: CollectionExplainOptions<Explain['options']>,
+      ): Promise<Explain['plan']> {
         await ensureMigrated(options);
+        const {
+          session: _session,
+          skipCache: _skipCache,
+          timeoutMS: _timeoutMS,
+          abort,
+          ...explainOptions
+        } = options ?? {};
         return (
           await transactionExecutorOrDefault(db, options, sqlExecutor)
         ).explain(sql, {
+          ...explainOptions,
           timeoutMS: timeoutMSOf(options),
-          abort: options?.abort,
+          abort,
         });
       },
       async query<Result extends QueryResultRow = QueryResultRow>(
@@ -1011,6 +1089,7 @@ type UpdateSqlResult = {
 type UpsertSqlResult = {
   _id: string;
   version: bigint | string | number;
+  inserted?: boolean | number | bigint;
 };
 
 type DeleteSqlResult = {

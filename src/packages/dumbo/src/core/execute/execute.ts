@@ -1,5 +1,9 @@
+import type { SQLExecutorTypes, SQLExplainOptions } from './explain';
 import { rejectSQLTimeouts, type SQLTimeouts } from './timeouts';
-import type { Connection, InferTimeoutsFromConnection } from '../connections';
+import type {
+  Connection,
+  InferExecutorTypesFromConnection,
+} from '../connections';
 import { Abort, type AbortContext, type AbortOptions } from '../taskProcessing';
 import { getDatabaseType, type DatabaseDriverType } from '../drivers';
 import {
@@ -128,84 +132,84 @@ export type DbSQLExecutorOptions = {
 export interface DbSQLExecutor<
   DriverType extends DatabaseDriverType = DatabaseDriverType,
   DbClient = unknown,
-  Timeouts extends SQLTimeouts = SQLTimeouts,
+  Types extends SQLExecutorTypes = SQLExecutorTypes,
 > {
   driverType: DriverType;
   explain?(
     client: DbClient,
     sql: SQL,
-    options?: Omit<SQLQueryOptions<Timeouts>, 'mapping'>,
-  ): Promise<string[]>;
+    options?: SQLExplainOptions<Types['timeouts'], Types['explain']['options']>,
+  ): Promise<Types['explain']['plan']>;
   query<Result extends QueryResultRow = QueryResultRow>(
     client: DbClient,
     sql: SQL,
-    options?: SQLQueryOptions<Timeouts>,
+    options?: SQLQueryOptions<Types['timeouts']>,
   ): Promise<QueryResult<Result>>;
   batchQuery<Result extends QueryResultRow = QueryResultRow>(
     client: DbClient,
     sqls: SQL[],
-    options?: SQLQueryOptions<Timeouts>,
+    options?: SQLQueryOptions<Types['timeouts']>,
   ): Promise<QueryResult<Result>[]>;
   command<Result extends QueryResultRow = QueryResultRow>(
     client: DbClient,
     sql: SQL,
-    options?: SQLCommandOptions<Timeouts>,
+    options?: SQLCommandOptions<Types['timeouts']>,
   ): Promise<QueryResult<Result>>;
   batchCommand<Result extends QueryResultRow = QueryResultRow>(
     client: DbClient,
     sqls: SQL[],
-    options?: BatchSQLCommandOptions<Timeouts>,
+    options?: BatchSQLCommandOptions<Types['timeouts']>,
   ): Promise<QueryResult<Result>[]>;
   formatter: SQLFormatter;
 }
 
-export interface SQLExecutor<Timeouts extends SQLTimeouts = SQLTimeouts> {
+export interface SQLExecutor<
+  Types extends SQLExecutorTypes = SQLExecutorTypes,
+> {
   explain(
     sql: SQL,
-    options?: Omit<SQLQueryOptions<Timeouts>, 'mapping'>,
-  ): Promise<string[]>;
+    options?: SQLExplainOptions<Types['timeouts'], Types['explain']['options']>,
+  ): Promise<Types['explain']['plan']>;
   query<Result extends QueryResultRow = QueryResultRow>(
     sql: SQL,
-    options?: SQLQueryOptions<Timeouts>,
+    options?: SQLQueryOptions<Types['timeouts']>,
   ): Promise<QueryResult<Result>>;
   batchQuery<Result extends QueryResultRow = QueryResultRow>(
     sqls: SQL[],
-    options?: SQLQueryOptions<Timeouts>,
+    options?: SQLQueryOptions<Types['timeouts']>,
   ): Promise<QueryResult<Result>[]>;
   command<Result extends QueryResultRow = QueryResultRow>(
     sql: SQL,
-    options?: SQLCommandOptions<Timeouts>,
+    options?: SQLCommandOptions<Types['timeouts']>,
   ): Promise<QueryResult<Result>>;
   batchCommand<Result extends QueryResultRow = QueryResultRow>(
     sqls: SQL[],
-    options?: BatchSQLCommandOptions<Timeouts>,
+    options?: BatchSQLCommandOptions<Types['timeouts']>,
   ): Promise<QueryResult<Result>[]>;
 }
 
-export interface WithSQLExecutor<Timeouts extends SQLTimeouts = SQLTimeouts> {
-  execute: SQLExecutor<Timeouts>;
+export interface WithSQLExecutor<
+  Types extends SQLExecutorTypes = SQLExecutorTypes,
+> {
+  execute: SQLExecutor<Types>;
 }
 
-export type InferDbSQLTimeouts<Executor extends DbSQLExecutor> =
-  NonNullable<Parameters<Executor['query']>[2]> extends SQLQueryOptions<
-    infer Timeouts
-  >
-    ? Timeouts
-    : never;
+export type InferDbSQLExecutorTypes<Executor extends DbSQLExecutor> =
+  Executor extends DbSQLExecutor<DatabaseDriverType, unknown, infer Types>
+    ? Types
+    : SQLExecutorTypes;
 
 export const sqlExecutor = <
   DbClient = unknown,
   DbExecutor extends DbSQLExecutor = DbSQLExecutor,
-  Timeouts extends SQLTimeouts = InferDbSQLTimeouts<DbExecutor>,
+  Types extends SQLExecutorTypes = InferDbSQLExecutorTypes<DbExecutor>,
 >(
-  sqlExecutor: DbExecutor &
-    DbSQLExecutor<DatabaseDriverType, DbClient, Timeouts>,
-  // TODO: In the longer term we should have different options for query and command
+  sqlExecutor: DbExecutor & DbSQLExecutor<DatabaseDriverType, DbClient, Types>,
   options: {
     connect: (context: AbortContext) => Promise<DbClient>;
     close?: (client: DbClient, error?: unknown) => Promise<void>;
   },
-): SQLExecutor<Timeouts> => ({
+): SQLExecutor<Types> => ({
   explain: (sql, queryOptions) =>
     executeInNewDbClient(
       async (client) => {
@@ -244,7 +248,7 @@ export const sqlExecutorInNewConnection = <
 >(options: {
   driverType: ConnectionType['driverType'];
   connection: (context: AbortContext) => Promise<ConnectionType>;
-}): SQLExecutor<InferTimeoutsFromConnection<ConnectionType>> => ({
+}): SQLExecutor<InferExecutorTypesFromConnection<ConnectionType>> => ({
   explain: (sql, queryOptions) =>
     executeInNewConnection(
       (connection) => connection.execute.explain(sql, queryOptions),
@@ -277,7 +281,7 @@ export const sqlExecutorInAmbientConnection = <
 >(options: {
   driverType: ConnectionType['driverType'];
   connection: (context: AbortContext) => Promise<ConnectionType>;
-}): SQLExecutor<InferTimeoutsFromConnection<ConnectionType>> => ({
+}): SQLExecutor<InferExecutorTypesFromConnection<ConnectionType>> => ({
   explain: (sql, queryOptions) =>
     executeInAmbientConnection(
       (connection) => connection.execute.explain(sql, queryOptions),

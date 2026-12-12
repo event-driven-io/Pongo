@@ -1,7 +1,6 @@
 import pg from 'pg';
-import type { JSONSerializer } from '../../../../core';
+import type { JSONSerializer, SQL } from '../../../../core';
 import {
-  SQL,
   BatchCommandNoChangesError,
   mapSQLQueryResult,
   tracer,
@@ -9,9 +8,15 @@ import {
   type DbSQLExecutor,
   type QueryResult,
   type QueryResultRow,
+  type SQLExecutorTypes,
   type SQLQueryOptions,
 } from '../../../../core';
-import { pgFormatter } from '../../core';
+import {
+  buildPostgreSQLExplainSQL,
+  parsePostgreSQLQueryPlan,
+  pgFormatter,
+  type PostgreSQLExplain,
+} from '../../core';
 import { mapPostgresError } from '../../core/errors/errorMapper';
 import {
   PgDriverType,
@@ -59,7 +64,7 @@ export const pgExecute = async <Result = void>(
 export type PgSQLExecutor = DbSQLExecutor<
   PgDriverType,
   PgClientOrPoolClient,
-  PgTimeouts
+  SQLExecutorTypes<PgTimeouts, PostgreSQLExplain>
 >;
 
 export const pgSQLExecutor = ({
@@ -154,13 +159,14 @@ export const pgSQLExecutor = ({
   return {
     driverType: PgDriverType,
     explain: async (client, sql, options) => {
+      const explainSQL = buildPostgreSQLExplainSQL(sql, options);
       const [result] = await executeBatch(
         client,
-        [SQL`EXPLAIN (ANALYZE FALSE) ${sql}`],
+        [explainSQL],
         'explain',
         options,
       );
-      return result!.rows.map((row) => String(row['QUERY PLAN']));
+      return parsePostgreSQLQueryPlan(result!.rows);
     },
     query: async <Result extends QueryResultRow = QueryResultRow>(
       client: PgClientOrPoolClient,

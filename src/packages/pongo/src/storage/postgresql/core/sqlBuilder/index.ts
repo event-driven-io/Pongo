@@ -96,7 +96,39 @@ export const postgresSQLBuilder = (
           || jsonb_build_object('_id', ${col}._id)
           || jsonb_build_object('_version', (${col}._version + 1)::text),
         _version = ${col}._version + 1
-      RETURNING _id, _version AS version;`;
+      RETURNING _id, _version AS version, (xmax = 0) AS inserted;`;
+    },
+    replaceOrInsertOne: <T>(
+      filter: PongoFilter<T> | SQL,
+      document: WithoutId<T>,
+      newId: string,
+    ): SQL => {
+      const col = tableReference;
+      const filterQuery = isSQL(filter)
+        ? filter
+        : constructFilterQuery(filter, serializer);
+
+      return SQL`
+      WITH target AS MATERIALIZED (
+        SELECT COALESCE(
+          (SELECT _id FROM ${col} ${where(filterQuery)} LIMIT 1),
+          ${newId}::text
+        ) AS _id
+      )
+      INSERT INTO ${col} (_id, data, _version)
+      SELECT
+        target._id,
+        ${JSONParam.document(document, serializer)}::jsonb
+          || jsonb_build_object('_id', target._id)
+          || jsonb_build_object('_version', '1'::text),
+        1::bigint
+      FROM target
+      ON CONFLICT(_id) DO UPDATE SET
+        data = EXCLUDED.data
+          || jsonb_build_object('_id', ${col}._id)
+          || jsonb_build_object('_version', (${col}._version + 1)::text),
+        _version = ${col}._version + 1
+      RETURNING _id, _version AS version, (xmax = 0) AS inserted;`;
     },
     updateOne: <T>(
       filter: PongoFilter<T> | SQL,

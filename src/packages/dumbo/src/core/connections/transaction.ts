@@ -8,6 +8,7 @@ import { Abort, type AbortContext, type AbortOptions } from '../taskProcessing';
 import type {
   AnyConnection,
   InferDbClientFromConnection,
+  InferExecutorTypesFromConnection,
   InferTimeoutsFromConnection,
   InferTransactionFromConnection,
   InferTransactionOptionsFromConnection,
@@ -17,7 +18,7 @@ export interface DatabaseTransaction<
   ConnectionType extends AnyConnection = AnyConnection,
   TransactionOptionsType extends DatabaseTransactionOptions<SQLTimeouts> =
     DatabaseTransactionOptions<InferTimeoutsFromConnection<ConnectionType>>,
-> extends WithSQLExecutor<InferTimeoutsFromConnection<ConnectionType>> {
+> extends WithSQLExecutor<InferExecutorTypesFromConnection<ConnectionType>> {
   driverType: ConnectionType['driverType'];
   connection: ConnectionType;
   begin: () => Promise<void>;

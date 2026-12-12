@@ -10,12 +10,18 @@ import {
   type QueryResult,
   type QueryResultRow,
   type SQLCommandOptions,
+  type SQLExecutorTypes,
   type SQLQueryOptions,
 } from '../../../../core';
 import type { DumboError } from '../../../../core/errors';
 import type { SQLiteClient } from '../connections';
 import { mapSqliteError } from '../errors/errorMapper';
 import { sqliteFormatter } from '../sql/formatter';
+import {
+  parseSQLiteQueryPlan,
+  type SQLiteExplain,
+  type SQLiteQueryPlan,
+} from './explain';
 
 export type SQLiteErrorMapper = (error: unknown) => DumboError;
 
@@ -33,15 +39,19 @@ export const sqliteExecute = async <Result = void>(
 export const sqliteQueryPlan = async (
   query: (sql: SQL) => Promise<QueryResult>,
   sql: SQL,
-): Promise<string[]> =>
-  (await query(SQL`EXPLAIN QUERY PLAN ${sql}`)).rows.map((row) =>
-    String(row.detail),
-  );
+): Promise<SQLiteQueryPlan> => {
+  const result = await query(SQL`EXPLAIN QUERY PLAN ${sql}`);
+  return parseSQLiteQueryPlan(result.rows);
+};
 
 export type SQLiteSQLExecutor<
   DriverType extends SQLiteDriverType = SQLiteDriverType,
   Timeouts extends SQLTimeouts = SQLTimeouts,
-> = DbSQLExecutor<DriverType, SQLiteClient<Timeouts>, Timeouts>;
+> = DbSQLExecutor<
+  DriverType,
+  SQLiteClient<Timeouts>,
+  SQLExecutorTypes<Timeouts, SQLiteExplain>
+>;
 
 export const sqliteSQLExecutor = <
   DriverType extends SQLiteDriverType = SQLiteDriverType,

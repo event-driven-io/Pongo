@@ -1,5 +1,6 @@
 import assert from 'node:assert';
 import { describe, it } from 'vitest';
+import { emptySQLQueryPlan } from '../execute';
 import type { AnyConnection, Connection } from './connection';
 import { InvalidOperationError } from '../errors';
 import {
@@ -43,7 +44,7 @@ const makeTransaction = (): DatabaseTransaction<
     driverType: fakeDriverType,
     connection: undefined as unknown as TestConnection,
     execute: {
-      explain: () => Promise.resolve([]),
+      explain: () => Promise.resolve(emptySQLQueryPlan()),
       query: () => Promise.resolve({ rowCount: 0, rows: [] }),
       batchQuery: () => Promise.resolve([]),
       command: () => Promise.resolve({ rowCount: 0, rows: [] }),
@@ -83,7 +84,7 @@ const makeConnection = (): TestConnection =>
     open: () => Promise.resolve(undefined),
     close: () => Promise.resolve(),
     execute: {
-      explain: () => Promise.resolve([]),
+      explain: () => Promise.resolve(emptySQLQueryPlan()),
       query: () => Promise.resolve({ rowCount: 0, rows: [] }),
       batchQuery: () => Promise.resolve([]),
       command: () => Promise.resolve({ rowCount: 0, rows: [] }),
