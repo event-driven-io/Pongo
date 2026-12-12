@@ -2,16 +2,18 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { setVersion, versionedFiles } from './setVersion.ts';
+import { versionConfig } from './setVersion.ts';
+import { setVersions } from './versioning.ts';
 
 const repositoryRoot = resolve(import.meta.dirname, '..');
-const files = versionedFiles();
+const { lines } = versionConfig;
+const shellFile = 'packages/pongo/src/commandLine/shell.ts';
 const testingManifest = 'packages/testing/package.json';
 const allFiles = [
-  ...files.pongo.manifests,
-  ...files.dumbo.manifests,
+  ...lines.pongo.manifests,
+  ...lines.dumbo.manifests,
   testingManifest,
-  files.shell,
+  shellFile,
 ];
 const copies: string[] = [];
 
@@ -52,18 +54,18 @@ describe('set version on a copy of the repository', () => {
   it('sets the pongo and dumbo versions, their pins and the shell version', () => {
     const copyRoot = copyRepository();
 
-    setVersion(copyRoot, { pongo, dumbo });
+    setVersions(copyRoot, versionConfig, { pongo, dumbo });
 
-    for (const file of files.pongo.manifests)
+    for (const file of lines.pongo.manifests)
       expect(readManifest(copyRoot, file).version).toBe(pongo);
-    for (const file of files.dumbo.manifests)
+    for (const file of lines.dumbo.manifests)
       expect(readManifest(copyRoot, file).version).toBe(dumbo);
     expect(pongoDependencies(copyRoot)).toEqual({
       ...pongoDependencies(repositoryRoot),
       '@event-driven-io/dumbo': dumbo,
       '@event-driven-io/pongo-shims': pongo,
     });
-    expect(read(copyRoot, files.shell)).toContain(
+    expect(read(copyRoot, shellFile)).toContain(
       `Starting Pongo Shell (version: ${pongo})`,
     );
     expect(read(copyRoot, testingManifest)).toBe(
@@ -74,15 +76,15 @@ describe('set version on a copy of the repository', () => {
   it('changes only dumbo when only the dumbo version is given', () => {
     const copyRoot = copyRepository();
 
-    setVersion(copyRoot, { dumbo });
+    setVersions(copyRoot, versionConfig, { dumbo });
 
-    for (const file of files.dumbo.manifests)
+    for (const file of lines.dumbo.manifests)
       expect(readManifest(copyRoot, file).version).toBe(dumbo);
     expect(pongoDependencies(copyRoot)).toEqual({
       ...pongoDependencies(repositoryRoot),
       '@event-driven-io/dumbo': dumbo,
     });
-    for (const file of [...files.pongo.manifests, files.shell])
+    for (const file of [...lines.pongo.manifests, shellFile])
       if (file !== 'packages/pongo/package.json')
         expect(read(copyRoot, file)).toBe(read(repositoryRoot, file));
   });
@@ -90,7 +92,7 @@ describe('set version on a copy of the repository', () => {
   it.each(allFiles)('changes only version strings in %s', (file) => {
     const copyRoot = copyRepository();
 
-    setVersion(copyRoot, { pongo, dumbo });
+    setVersions(copyRoot, versionConfig, { pongo, dumbo });
 
     const linesBefore = read(repositoryRoot, file).split('\n');
     const linesAfter = read(copyRoot, file).split('\n');
