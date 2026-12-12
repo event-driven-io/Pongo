@@ -13,7 +13,10 @@ import type {
   PongoLookup,
   PongoSort,
 } from '../typing';
-import type { PongoLookupTargets } from './pongoCollectionSchema';
+import type {
+  PongoLookupTarget,
+  PongoLookupTargets,
+} from './pongoCollectionSchema';
 import { hasOperators } from './query';
 
 export type AggregationDialect = {
@@ -22,11 +25,15 @@ export type AggregationDialect = {
   paging: (paging: Pick<FindOptions, 'limit' | 'skip'>) => SQL;
   separateSubquery: SQL;
   lookup: (
+    documents: SQL,
     alias: string,
     lookup: PongoLookup,
-    target: SQLTableReference | undefined,
+    target: PongoLookupTarget | undefined,
+    order: LookupOrder,
   ) => SQL;
 };
+
+export type LookupOrder = { ordered: boolean; carried: boolean };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -253,23 +260,34 @@ export const aggregateSQL = (
         : level.order
           ? dialect.orderBy(level.order)
           : undefined;
-    const data = level.lookup
-      ? dialect.lookup(alias, level.lookup, targets.get(level.lookup.from))
-      : SQL`data`;
-    const order =
-      carryOrder && orderBy
-        ? SQL`, ROW_NUMBER() OVER (ORDER BY ${orderBy}) AS _order`
-        : SQL.EMPTY;
-
-    return SQL.merge(
+    const numbered = orderBy !== undefined && (carryOrder || !!level.lookup);
+    const order = numbered
+      ? SQL`, ROW_NUMBER() OVER (ORDER BY ${orderBy}) AS _order`
+      : SQL.EMPTY;
+    const documents = SQL.merge(
       [
-        SQL`SELECT _id, ${data} AS data, _version${order} FROM ${level.source} AS ${SQL.plain(alias)}`,
+        SQL`SELECT _id, data, _version${order} FROM ${level.source} AS ${SQL.plain(alias)}`,
         dialect.where({ $and: level.where }),
         orderBy ? SQL`ORDER BY ${orderBy}` : SQL.EMPTY,
         dialect.paging({
           ...(level.limit !== undefined ? { limit: level.limit } : {}),
           ...(level.skip !== undefined ? { skip: level.skip } : {}),
         }),
+      ],
+      ' ',
+    );
+
+    return SQL.merge(
+      [
+        level.lookup
+          ? dialect.lookup(
+              documents,
+              alias,
+              level.lookup,
+              targets.get(level.lookup.from),
+              { ordered: numbered, carried: numbered && carryOrder },
+            )
+          : documents,
         separate ? dialect.separateSubquery : SQL.EMPTY,
       ],
       ' ',

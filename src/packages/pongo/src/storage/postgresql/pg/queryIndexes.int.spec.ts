@@ -854,7 +854,15 @@ describe('PostgreSQL queries with the index they need', () => {
     let customers: PongoCollection<Document>;
 
     const ordersTarget = () =>
-      new Map([[ordersName, orders.schema.component.fullName]]);
+      new Map([
+        [
+          ordersName,
+          {
+            tableReference: orders.schema.component.fullName,
+            collection: orders.schema.component,
+          },
+        ],
+      ]);
 
     beforeAll(async () => {
       orders = collectionFor(ordersName, {
@@ -942,6 +950,92 @@ describe('PostgreSQL queries with the index they need', () => {
       ).toEqual([
         ['c1', ['10']],
         ['c2', ['array']],
+      ]);
+    });
+
+    it('reads the other collection a fixed number of times, not once per document, when the foreign field has no index', async () => {
+      const unindexedCustomers = client
+        .db()
+        .collection<Document>('query_aggregation_unindexed_customers');
+      await unindexedCustomers.insertMany(
+        Array.from({ length: 50 }, (_, i) => ({
+          _id: `c${i}`,
+          ref: `value-${i * 10}`,
+        })),
+      );
+      await unindexedCustomers.sql.command(
+        SQL`ANALYZE ${unindexedCustomers.schema.component.fullName}`,
+      );
+      const [ordersSize] = await orders.sql.query<{ pages: number }>(
+        SQL`SELECT (pg_relation_size(oid) / current_setting('block_size')::int)::int AS pages FROM pg_class WHERE relname = ${ordersName}`,
+      );
+      const pipeline = [
+        {
+          $lookup: {
+            from: ordersName,
+            localField: 'ref',
+            foreignField: 'label.text',
+            as: 'orders',
+          },
+        },
+      ];
+
+      const plan = await explain(
+        unindexedCustomers,
+        builderOf(unindexedCustomers).aggregate(pipeline, ordersTarget()),
+        { analyze: true },
+      );
+
+      expect(plan.pagesRead).toBeLessThanOrEqual(3 * ordersSize!.pages);
+      expect(
+        (
+          await unindexedCustomers.aggregate<{ orders: { _id: string }[] }>(
+            pipeline,
+          )
+        )
+          .filter(({ _id }) => _id === 'c0' || _id === 'c1')
+          .map(({ _id, orders }) => [_id, orders.map(({ _id }) => _id)])
+          .sort(),
+      ).toEqual([
+        ['c0', ['0']],
+        ['c1', ['10']],
+      ]);
+    });
+
+    it('reads the other collection in one pass when the foreign field has no index and fewer documents than expected reach the lookup', async () => {
+      const ranked = collectionFor('query_aggregation_ranked', {
+        a: numberIndex('query_aggregation_ranked_a_idx', 'a'),
+      });
+      await seed(ranked);
+      const pipeline = [
+        { $match: { a: { $gte: 100, $lt: 150 } } },
+        {
+          $lookup: {
+            from: ordersName,
+            localField: 'title',
+            foreignField: 'label.text',
+            as: 'orders',
+          },
+        },
+      ];
+
+      const plan = await explain(
+        ranked,
+        builderOf(ranked).aggregate(pipeline, ordersTarget()),
+        { analyze: true },
+      );
+
+      expect(
+        ordersScans(plan).map((node) => node['Actual Loops']),
+      ).toEqual([1]);
+      expect(
+        (await ranked.aggregate<{ orders: { _id: string }[] }>(pipeline))
+          .filter(({ _id }) => _id === '100' || _id === '149')
+          .map(({ _id, orders }) => [_id, orders.map(({ _id }) => _id)])
+          .sort(),
+      ).toEqual([
+        ['100', ['100']],
+        ['149', ['149']],
       ]);
     });
 

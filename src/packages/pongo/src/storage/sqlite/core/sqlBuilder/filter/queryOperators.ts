@@ -18,6 +18,7 @@ import {
   createFilterQueryBuilder,
   maxExpandedAllValues,
 } from '../../../../../core/collection/filters/filterQuery';
+import type { LookupOrder } from '../../../../../core/collection/aggregate';
 
 const isMetadataPath = (path: string): path is '_id' | '_version' =>
   path === '_id' || path === '_version';
@@ -288,22 +289,53 @@ const objectOrEmpty = (value: SQLJSONElement | SQLJSONField): SQL =>
   SQL`(CASE WHEN ${SQL.json.isType(value, 'value_type:json:object')} THEN ${value} ELSE ${jsonArray('{}')} END)`;
 
 export const lookupDocuments = (
+  documents: SQL,
   alias: string,
   { localField, foreignField, as }: PongoLookup,
   target: SQLTableReference | undefined,
-): SQL =>
-  withValueAt(
-    SQL`${SQL.plain(alias)}.data`,
-    as.split('.'),
-    target
-      ? joinedDocuments(
-          localValues(alias, localField),
-          foreignField,
-          target,
-          SQL`${SQL.plain(`${alias}_from`)}`,
-        )
-      : jsonArray('[]'),
-  );
+  { ordered, carried }: LookupOrder,
+): SQL => {
+  const named = (name: string): SQL => SQL`${SQL.plain(name)}`;
+  const row = `${alias}_row`;
+  const source = named(row);
+  const documentsOf = named(`${alias}_documents`);
+  const local = named(`${alias}_local`);
+  const keys = named(`${alias}_keys`);
+  const pairs = named(`${alias}_pairs`);
+  const joined = named(`${alias}_joined`);
+  const foreign = named(`${alias}_from`);
+  const withJoined = (value: SQL, from: SQL) =>
+    SQL`SELECT ${source}._id, ${withValueAt(SQL`${source}.data`, as.split('.'), value)} AS data, ${source}._version${carried ? SQL`, ${source}._order` : SQL.EMPTY}
+    FROM ${from}${ordered ? SQL` ORDER BY ${source}._order` : SQL.EMPTY}`;
+
+  if (!target)
+    return SQL`${withJoined(jsonArray('[]'), SQL`(${documents}) AS ${source}`)}`;
+
+  const keyType = isMetadataPath(foreignField)
+    ? SQL`${SQL.json.isType(localKey, foreignField === '_id' ? 'value_type:json:string' : 'value_type:json:number')}`
+    : SQL`NOT ${SQL.json.isType(localKey, 'value_type:json:null')}`;
+
+  return SQL`WITH ${documentsOf} AS MATERIALIZED (${documents}),
+    ${local} AS MATERIALIZED (SELECT _id AS local_id, ${localValues(row, localField)} AS local_values FROM ${documentsOf} AS ${source}),
+    ${keys} AS MATERIALIZED (SELECT ${local}.local_id, ${local}.local_values, ${localKey} AS key
+      FROM ${local}, ${SQL.json.elements(SQL`${local}.local_values`, { alias: 'local_key' })}
+      WHERE ${keyType}),
+    ${pairs} AS (${
+      isMetadataPath(foreignField)
+        ? SQL`SELECT ${keys}.local_id, ${joinedDocument(foreign)} AS document
+          FROM ${keys} JOIN ${target} AS ${foreign} ON ${foreign}.${SQL.plain(foreignField)} = ${keys}.key
+          WHERE ${fewKeys(keys)}`
+        : documentPairs(foreignField, local, keys, target, foreign)
+    })
+    ${withJoined(
+      SQL`json(COALESCE(${joined}.documents, ${jsonArray('[]')}))`,
+      SQL`${documentsOf} AS ${source} LEFT JOIN (
+        SELECT ${pairs}.local_id, json_group_array(DISTINCT json(${pairs}.document)) AS documents
+        FROM ${pairs}
+        GROUP BY ${pairs}.local_id
+      ) AS ${joined} ON ${joined}.local_id = ${source}._id`,
+    )}`;
+};
 
 const withValueAt = (
   document: SQL,
@@ -355,64 +387,47 @@ const localKey = SQL.json.element('local_key');
 const localKeys = (values: SQL, condition: SQL): SQL =>
   SQL`SELECT ${localKey} FROM ${SQL.json.elements(values, { alias: 'local_key' })} WHERE ${condition}`;
 
-const metadataMatches = (
-  path: '_id' | '_version',
-  values: SQL,
-  foreign: SQL,
-): SQL =>
-  SQL`${foreign}.${SQL.plain(path)} IN (${localKeys(
-    values,
-    SQL`${SQL.json.isType(
-      localKey,
-      path === '_id' ? 'value_type:json:string' : 'value_type:json:number',
-    )}`,
-  )})`;
-
-const joinedDocuments = (
-  values: SQL,
-  foreignField: string,
-  tableReference: SQLTableReference,
-  foreign: SQL,
-): SQL => {
-  const matches = isMetadataPath(foreignField)
-    ? metadataMatches(foreignField, values, foreign)
-    : foreignValueMatches(
-        values,
-        foreignField,
-        SQL.json.field(SQL`${foreign}.data`, foreignField),
-      );
-  const joined = SQL.json.merge(
+const joinedDocument = (foreign: SQL): SQL =>
+  SQL`${SQL.json.merge(
     SQL`${foreign}.data`,
     SQL`json_object('_id', ${foreign}._id, '_version', ${foreign}._version)`,
-  );
-  return SQL`json((SELECT json_group_array(${joined})
-    FROM ${tableReference} AS ${foreign}
-    WHERE ${matches}))`;
-};
+  )}`;
 
-const foreignValueMatches = (
-  values: SQL,
+const fewKeys = (keys: SQL): SQL =>
+  SQL`likelihood(${keys}.local_id IS NOT NULL, 0.0001)`;
+
+const documentPairs = (
   path: string,
-  foreignField: SQLJSONField,
+  local: SQL,
+  keys: SQL,
+  target: SQLTableReference,
+  foreign: SQL,
 ): SQL => {
-  const exact = fieldQuery(path, (value) => {
-    const sameType = SQL.merge(
-      jsonTypes.map(
-        (type) =>
-          SQL`(${SQL.json.isType(value, type)} AND ${SQL.json.isType(localKey, type)})`,
-      ),
-      ' OR ',
-    );
-    return SQL`EXISTS (SELECT 1 FROM ${SQL.json.elements(values, { alias: 'local_key' })}
-      WHERE (${SQL.json.isType(localKey, 'value_type:json:null')} AND ${value} IS NULL)
-        OR (${value} = ${localKey} AND (${sameType})))`;
-  });
-  const isNull = SQL`${SQL.json.isType(localKey, 'value_type:json:null')}`;
+  const foreignField = SQL.json.field(SQL`${foreign}.data`, path);
+  const exact = (values: SQL) =>
+    fieldQuery(path, (value) => {
+      const sameType = SQL.merge(
+        jsonTypes.map(
+          (type) =>
+            SQL`(${SQL.json.isType(value, type)} AND ${SQL.json.isType(localKey, type)})`,
+        ),
+        ' OR ',
+      );
+      return SQL`EXISTS (SELECT 1 FROM ${SQL.json.elements(values, { alias: 'local_key' })}
+        WHERE (${SQL.json.isType(localKey, 'value_type:json:null')} AND ${value} IS NULL)
+          OR (${value} = ${localKey} AND (${sameType})))`;
+    });
+  const localValues = SQL`${local}.local_values`;
   const mayBeMissing = path.includes('.')
     ? SQL`TRUE`
-    : SQL`EXISTS (${localKeys(values, isNull)})`;
-  return SQL`(${foreignField} IN (${localKeys(values, SQL`NOT ${isNull}`)})
-    OR ${SQL.json.mayBeArray(foreignField)}
-    OR (${foreignField} IS NULL AND ${mayBeMissing}))
-    AND ${exact}`;
+    : SQL`EXISTS (${localKeys(localValues, SQL`${SQL.json.isType(localKey, 'value_type:json:null')}`)})`;
+  return SQL`SELECT ${keys}.local_id, ${joinedDocument(foreign)} AS document
+    FROM ${keys} JOIN ${target} AS ${foreign} ON ${foreignField} = ${keys}.key
+    WHERE ${fewKeys(keys)} AND ${exact(SQL`${keys}.local_values`)}
+    UNION ALL
+    SELECT ${local}.local_id, ${joinedDocument(foreign)}
+    FROM ${target} AS ${foreign} CROSS JOIN ${local}
+    WHERE (${SQL.json.mayBeArray(foreignField)} OR ${foreignField} IS NULL)
+      AND (${SQL.json.mayBeArray(foreignField)} OR ${mayBeMissing})
+      AND ${exact(localValues)}`;
 };

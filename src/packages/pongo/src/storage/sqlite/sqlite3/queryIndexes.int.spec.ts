@@ -1,4 +1,9 @@
-import { JSONSerializer, SQL } from '@event-driven-io/dumbo';
+import {
+  JSONSerializer,
+  SQL,
+  flattenQueryPlanNodes,
+  type SQLQueryPlanNode,
+} from '@event-driven-io/dumbo';
 import { SQLiteConnectionString } from '@event-driven-io/dumbo/sqlite3';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -504,7 +509,15 @@ describe('SQLite queries with the index they need', () => {
     let customers: PongoCollection<Document>;
 
     const ordersTarget = () =>
-      new Map([[ordersName, orders.schema.component.fullName]]);
+      new Map([
+        [
+          ordersName,
+          {
+            tableReference: orders.schema.component.fullName,
+            collection: orders.schema.component,
+          },
+        ],
+      ]);
 
     beforeAll(async () => {
       orders = collectionFor(ordersName, {
@@ -587,6 +600,60 @@ describe('SQLite queries with the index they need', () => {
       ).toEqual([
         ['c1', ['10']],
         ['c2', ['array']],
+      ]);
+    });
+
+    it('reads the other collection a fixed number of times, not once per document, when the foreign field has no index', async () => {
+      const unindexedCustomers = client
+        .db()
+        .collection<Document>('query_aggregation_unindexed_customers');
+      await unindexedCustomers.insertMany(
+        Array.from({ length: 50 }, (_, i) => ({
+          _id: `c${i}`,
+          ref: `value-${i * 10}`,
+        })),
+      );
+      const pipeline = [
+        {
+          $lookup: {
+            from: ordersName,
+            localField: 'ref',
+            foreignField: 'label.text',
+            as: 'orders',
+          },
+        },
+      ];
+      const scansPerDocument = (nodes: SQLQueryPlanNode[]) =>
+        flattenQueryPlanNodes(
+          nodes
+            .filter(({ operation }) => operation.startsWith('CORRELATED'))
+            .flatMap(({ plans }) => plans ?? []),
+        ).filter(
+          ({ operation, relation }) =>
+            operation === 'SCAN' && /^stage_\d+_from$/.test(relation ?? ''),
+        );
+
+      const plan = await unindexedCustomers.sql.explain(
+        builderOf(unindexedCustomers).aggregate(pipeline, ordersTarget()),
+      );
+
+      expect(
+        scansPerDocument(flattenQueryPlanNodes(plan.nodes)).map(
+          ({ detail }) => detail,
+        ),
+      ).toEqual([]);
+      expect(
+        (
+          await unindexedCustomers.aggregate<{ orders: { _id: string }[] }>(
+            pipeline,
+          )
+        )
+          .filter(({ _id }) => _id === 'c0' || _id === 'c1')
+          .map(({ _id, orders }) => [_id, orders.map(({ _id }) => _id)])
+          .sort(),
+      ).toEqual([
+        ['c0', ['0']],
+        ['c1', ['10']],
       ]);
     });
 

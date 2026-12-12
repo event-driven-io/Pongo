@@ -12,8 +12,14 @@ import type {
   WithIdAndVersion,
   WithoutId,
 } from '../typing';
+import type { PongoCollectionComponent } from '../schema';
 
-export type PongoLookupTargets = ReadonlyMap<string, SQLTableReference>;
+export type PongoLookupTarget = Readonly<{
+  tableReference: SQLTableReference;
+  collection: PongoCollectionComponent | undefined;
+}>;
+
+export type PongoLookupTargets = ReadonlyMap<string, PongoLookupTarget>;
 
 export type PongoCollectionSQLBuilder = {
   createCollection: () => SQL[];
