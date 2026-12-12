@@ -5,6 +5,7 @@
     "./vitest.otel.ts",
     "./packages/**/*.ts",
     "./docs/**/*.ts",
+    "./scripts/**/*.ts",
     "./docs/**/*.mts",
     "./docs/.vitepress/**/*.mts"
   ],
