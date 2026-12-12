@@ -5,7 +5,7 @@ import type {
   ConnectionPool,
   Dumbo,
   DumboDatabaseDriver,
-  ExtractConnectionFromDumboDriver,
+  ExtractConnectionFromDriver,
   ExtractDumboDatabaseDriverOptions,
 } from '../../core';
 import type {
@@ -267,26 +267,26 @@ describe('typing Dumbo pools', () => {
 
   it('extracts connection types from drivers and keeps Dumbo and SQLitePool aliases aligned', () => {
     expectTypeOf<
-      ExtractConnectionFromDumboDriver<typeof pgDumboDriver>
+      ExtractConnectionFromDriver<typeof pgDumboDriver>
     >().toEqualTypeOf<PgConnection>();
     expectTypeOf<
-      ExtractConnectionFromDumboDriver<typeof sqlite3DumboDriver>
+      ExtractConnectionFromDriver<typeof sqlite3DumboDriver>
     >().toEqualTypeOf<SQLite3Connection>();
     expectTypeOf<
-      ExtractConnectionFromDumboDriver<typeof d1DumboDriver>
+      ExtractConnectionFromDriver<typeof d1DumboDriver>
     >().toEqualTypeOf<D1Connection>();
     expectTypeOf<
-      ExtractConnectionFromDumboDriver<
+      ExtractConnectionFromDriver<
         typeof cloudflareDurableObjectSQLiteDumboDriver
       >
     >().toEqualTypeOf<CloudflareDurableObjectSQLiteConnection>();
     expectTypeOf<
-      ExtractConnectionFromDumboDriver<
+      ExtractConnectionFromDriver<
         DumboDatabaseDriver<AnyPostgreSQLConnection, object>
       >
     >().toEqualTypeOf<AnyPostgreSQLConnection>();
     expectTypeOf<
-      ExtractConnectionFromDumboDriver<
+      ExtractConnectionFromDriver<
         DumboDatabaseDriver<AnySQLiteConnection, object>
       >
     >().toEqualTypeOf<AnySQLiteConnection>();

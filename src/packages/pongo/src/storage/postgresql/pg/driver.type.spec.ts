@@ -1,17 +1,22 @@
 import type { Dumbo, SQL } from '@event-driven-io/dumbo';
 import type {
   PgConnection,
+  PgDriverType,
   PgPool,
   PgTransactionOptions,
+  PostgreSQLExplain,
   PostgreSQLQueryPlan,
 } from '@event-driven-io/dumbo/pg';
 import type pg from 'pg';
 import { describe, expectTypeOf, it } from 'vitest';
 import {
   pongoClient,
+  pongoCollection,
   pongoSchema,
   type ExtractPongoDriverOptions,
   type PongoClient,
+  type PongoCollectionOptions,
+  type PongoDocument,
 } from '../../../core';
 import type { AnyPostgreSQLPongoClient, AnyPostgreSQLPongoDb } from '../core';
 import { pgDriver } from './index';
@@ -85,6 +90,12 @@ describe('typing the PostgreSQL Pongo driver options', () => {
 
   it('rejects a pool that is not a PostgreSQL one', () => {
     expectTypeOf<{ pool: Dumbo }>().not.toExtend<PgPongoDriverOptions>();
+    expectTypeOf<PgPool>().toExtend<
+      PongoCollectionOptions<PongoDocument, PgDriverType>['pool']
+    >();
+    expectTypeOf<Dumbo>().not.toExtend<
+      PongoCollectionOptions<PongoDocument, PgDriverType>['pool']
+    >();
   });
 
   it('infers PostgreSQL explain options and plan across db, collection, and typed schema', () => {
@@ -111,24 +122,45 @@ describe('typing the PostgreSQL Pongo driver options', () => {
         analyze: true,
         buffers: true,
       });
-      const collectionPlan = await client
+      const collection = client
         .db()
-        .collection<{ _id: string; name: string }>('users')
-        .sql.explain(sql, { analyze: true, buffers: true });
+        .collection<{ _id: string; name: string }>('users');
+      const collectionPlan = await collection.sql.explain(sql, {
+        analyze: true,
+        buffers: true,
+      });
+      const renamedPlan = await (
+        await collection.rename('users_v2')
+      ).sql.explain(sql, { analyze: true, buffers: true });
       const schemaPlan = await client.app.users.sql.explain(sql, {
         analyze: true,
         buffers: true,
       });
 
-      return { dbPlan, collectionPlan, schemaPlan };
+      return { dbPlan, collectionPlan, renamedPlan, schemaPlan };
     };
 
     expectTypeOf(explainQueries).returns.toEqualTypeOf<
       Promise<{
         dbPlan: PostgreSQLQueryPlan;
         collectionPlan: PostgreSQLQueryPlan;
+        renamedPlan: PostgreSQLQueryPlan;
         schemaPlan: PostgreSQLQueryPlan;
       }>
+    >();
+
+    const directCollectionPlan = async (
+      options: PongoCollectionOptions<
+        { _id: string; name: string },
+        PgDriverType,
+        { _id: string; name: string },
+        PostgreSQLExplain
+      >,
+      sql: SQL,
+    ) => pongoCollection(options).sql.explain(sql, { analyze: true });
+
+    expectTypeOf(directCollectionPlan).returns.toEqualTypeOf<
+      Promise<PostgreSQLQueryPlan>
     >();
   });
 });

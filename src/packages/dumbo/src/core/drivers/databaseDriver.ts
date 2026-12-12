@@ -32,7 +32,7 @@ export type ExtractDumboDatabaseDriverOptions<DatabaseDriver> =
       : O
     : never;
 
-export type ExtractConnectionFromDumboDriver<DatabaseDriver> =
+export type ExtractConnectionFromDriver<DatabaseDriver> =
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   DatabaseDriver extends DumboDatabaseDriver<infer C, any, any> ? C : never;
 

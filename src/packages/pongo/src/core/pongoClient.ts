@@ -30,19 +30,12 @@ export const pongoClient = <
   DatabaseDriver extends AnyPongoDriver,
   SchemaDefinition extends PongoClientSchema | PongoDbSchema =
     PongoClientSchema,
-  TypedClientSchema extends PongoClientSchema =
-    PongoClientSchemaFromDefinition<SchemaDefinition>,
 >(
   options: PongoClientOptions<DatabaseDriver, SchemaDefinition>,
-): PongoClient<
-  DatabaseDriver['driverType'],
+): PongoClientWithSchema<
+  PongoClientSchemaFromDefinition<SchemaDefinition>,
   ExtractPongoDatabaseTypeFromDriver<DatabaseDriver>
-> &
-  PongoClientWithSchema<
-    TypedClientSchema,
-    DatabaseDriver['driverType'],
-    ExtractPongoDatabaseTypeFromDriver<DatabaseDriver>
-  > => {
+> => {
   const {
     driver,
     schema,
@@ -56,7 +49,7 @@ export const pongoClient = <
   } = options;
 
   const providedSchema = schema?.definition;
-  const clientSchema = (
+  const clientSchema: PongoClientSchema | undefined =
     providedSchema === undefined
       ? undefined
       : isPongoClientSchema(providedSchema)
@@ -65,10 +58,9 @@ export const pongoClient = <
             [providedSchema.databaseName ??
             driver.dumboDriver.databaseMetadata.defaultDatabaseName]:
               providedSchema,
-          })
-  ) as TypedClientSchema | undefined;
+          });
 
-  const dbClients = PongoDatabaseCache<PongoDb, TypedClientSchema>({
+  const dbClients = PongoDatabaseCache<PongoDb, PongoClientSchema>({
     driver,
     typedSchema: clientSchema,
     schemaDefinition: isPongoClientSchema(providedSchema)
@@ -166,8 +158,7 @@ export const pongoClient = <
   });
 
   return pongoClient as PongoClientWithSchema<
-    TypedClientSchema,
-    DatabaseDriver['driverType'],
+    PongoClientSchemaFromDefinition<SchemaDefinition>,
     ExtractPongoDatabaseTypeFromDriver<DatabaseDriver>
   >;
 };

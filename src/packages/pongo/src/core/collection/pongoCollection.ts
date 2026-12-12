@@ -36,6 +36,7 @@ import {
   type OptionalUnlessRequiredIdAndVersion,
   type PongoCollection,
   type PongoDb,
+  type PongoDbCapabilities,
   type PongoDeleteManyResult,
   type PongoDeleteResult,
   type PongoDocument,
@@ -62,10 +63,11 @@ export type PongoCollectionOptions<
   T extends PongoDocument = PongoDocument,
   DriverType extends DatabaseDriverType = DatabaseDriverType,
   Payload extends PongoDocument = T,
+  Explain extends SQLExplain = SQLExplain,
 > = {
-  db: PongoDb<DriverType>;
+  db: PongoDb<DriverType, PongoDbCapabilities<Explain>>;
   ensureSchema: (options?: CollectionOperationOptions) => Promise<void>;
-  pool: Dumbo;
+  pool: Dumbo & { driverType: DriverType };
   component: PongoCollectionComponent;
   sqlBuilderFor: (
     collection: PongoCollectionComponent,
@@ -118,6 +120,7 @@ export const pongoCollection = <
   T extends PongoDocument,
   DriverType extends DatabaseDriverType = DatabaseDriverType,
   Payload extends PongoDocument = T,
+  Explain extends SQLExplain = SQLExplain,
 >({
   db,
   ensureSchema: ensureMigrated,
@@ -128,7 +131,10 @@ export const pongoCollection = <
   errors,
   serializer,
   cache: cacheOptions,
-}: PongoCollectionOptions<T, DriverType, Payload>): PongoCollection<T> => {
+}: PongoCollectionOptions<T, DriverType, Payload, Explain>): PongoCollection<
+  T,
+  Explain
+> => {
   let component = initialComponent;
   let SqlFor = sqlBuilderFor(component);
   const sqlExecutor = pool.execute;
@@ -401,7 +407,7 @@ export const pongoCollection = <
     return { writtenIds, upsertedIds, versions };
   };
 
-  const collection: PongoCollection<T> = {
+  const collection: PongoCollection<T, Explain> = {
     dbName: db.databaseName,
     get collectionName() {
       return component.tableName;
@@ -1016,7 +1022,7 @@ export const pongoCollection = <
     rename: async (
       newName: string,
       options?: CollectionOperationOptions,
-    ): Promise<PongoCollection<T>> => {
+    ): Promise<PongoCollection<T, Explain>> => {
       component = db.schema.renameCollection(component, newName);
       SqlFor = sqlBuilderFor(component);
 
@@ -1031,10 +1037,10 @@ export const pongoCollection = <
     close: () => cache.close(),
 
     sql: {
-      async explain<Explain extends SQLExplain = SQLExplain>(
+      async explain<ExplainOverride extends SQLExplain = Explain>(
         sql: SQL,
-        options?: CollectionExplainOptions<Explain['options']>,
-      ): Promise<Explain['plan']> {
+        options?: CollectionExplainOptions<ExplainOverride['options']>,
+      ): Promise<ExplainOverride['plan']> {
         await ensureMigrated(options);
         const {
           session: _session,
