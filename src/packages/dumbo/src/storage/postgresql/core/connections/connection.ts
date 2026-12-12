@@ -15,7 +15,7 @@ export type AnyPostgreSQLConnection = Connection<
     PostgreSQLDriverType,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     any,
-    AnyDatabaseTransaction,
+    AnyDatabaseTransaction<PostgreSQLExplain>,
     DatabaseConnectionOptions<PostgreSQLDriverType>,
     PostgreSQLExplain
   >
