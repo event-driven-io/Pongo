@@ -1,6 +1,7 @@
 import type { AnyConnection, ConnectionPool } from './connections';
 import type {
   AnyDumboDatabaseDriver,
+  DatabaseDriverType,
   ExtractDumboDatabaseDriverOptions,
 } from './drivers';
 
@@ -19,6 +20,10 @@ export * from './tracing';
 
 export type Dumbo<ConnectionType extends AnyConnection = AnyConnection> =
   ConnectionPool<ConnectionType>;
+
+export type AnyDumbo<
+  DriverType extends DatabaseDriverType = DatabaseDriverType,
+> = Dumbo<AnyConnection<DriverType>>;
 
 export type DumboConnectionOptions<
   DatabaseDriver extends AnyDumboDatabaseDriver = AnyDumboDatabaseDriver,
