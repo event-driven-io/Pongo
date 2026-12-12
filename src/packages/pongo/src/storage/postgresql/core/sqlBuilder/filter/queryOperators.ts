@@ -1,5 +1,7 @@
 import type { JSONSerializer } from '@event-driven-io/dumbo';
 import {
+  jsonDocumentIndexOf,
+  jsonPathIndexOf,
   JSONParam,
   SQL,
   type JSONFieldOptions,
@@ -11,14 +13,17 @@ import {
 import {
   NotImplementedError,
   OperatorMap,
+  type PongoCollectionComponent,
   type PongoDocument,
   type PongoFilter,
   type PongoLookup,
+  type PongoLookupTarget,
 } from '../../../../../core';
 import {
   createFilterQueryBuilder,
   maxExpandedAllValues,
 } from '../../../../../core/collection/filters/filterQuery';
+import type { LookupOrder } from '../../../../../core/collection/aggregate';
 
 const maxExpandedMembershipValues = 64;
 const maxContainmentCandidates = 32;
@@ -91,6 +96,19 @@ export type DeclaredIndexes = Readonly<{
 export const noDeclaredIndexes: DeclaredIndexes = {
   wholeDocument: false,
   indexedPath: () => false,
+};
+
+export const declaredIndexesOf = (
+  collection: PongoCollectionComponent,
+): DeclaredIndexes => {
+  const hasCustomIndex = Object.values(collection.indexes).some(
+    (index) => index.sql !== undefined,
+  );
+  return {
+    wholeDocument: jsonDocumentIndexOf(collection, 'data') !== undefined,
+    indexedPath: (path) =>
+      hasCustomIndex || jsonPathIndexOf(collection, 'data', path) !== undefined,
+  };
 };
 
 const mayUseIndex = (field: DocumentField, indexes: DeclaredIndexes) =>
@@ -773,24 +791,64 @@ const jsonArray = (json: string): SQL =>
   SQL`${SQL.json.value(SQL.literal(json))}`;
 
 export const lookupDocuments = (
+  documents: SQL,
   alias: string,
   { localField, foreignField, as }: PongoLookup,
-  target: SQLTableReference | undefined,
+  target: PongoLookupTarget | undefined,
+  { ordered, carried }: LookupOrder,
   serializer: JSONSerializer,
-): SQL =>
-  withValueAt(
-    SQL`${SQL.plain(alias)}.data`,
-    as.split('.'),
-    target
-      ? joinedDocuments(
-          localValues(alias, localField),
-          foreignField,
-          target,
-          SQL`${SQL.plain(`${alias}_from`)}`,
-          serializer,
-        )
-      : jsonArray('[]'),
-  );
+): SQL => {
+  const named = (name: string): SQL => SQL`${SQL.plain(name)}`;
+  const row = `${alias}_row`;
+  const source = named(row);
+  const documentsOf = named(`${alias}_documents`);
+  const local = named(`${alias}_local`);
+  const candidates = named(`${alias}_candidates`);
+  const pairs = named(`${alias}_pairs`);
+  const joined = named(`${alias}_joined`);
+  const foreign = named(`${alias}_from`);
+  const withJoined = (value: SQL, from: SQL) =>
+    SQL`SELECT ${source}._id, ${withValueAt(SQL`${source}.data`, as.split('.'), value)} AS data, ${source}._version${carried ? SQL`, ${source}._order` : SQL.EMPTY}
+    FROM ${from}${ordered ? SQL` ORDER BY ${source}._order` : SQL.EMPTY}`;
+
+  if (!target)
+    return SQL`${withJoined(jsonArray('[]'), SQL`(${documents}) AS ${source}`)}`;
+
+  const { tableReference } = target;
+  const scansOnce =
+    !isMetadataPath(foreignField) &&
+    !(target.collection
+      ? declaredIndexesOf(target.collection)
+      : noDeclaredIndexes
+    ).indexedPath(foreignField);
+
+  return SQL`WITH ${documentsOf} AS (${documents}),
+    ${local} AS (SELECT _id AS local_id, ${localValues(row, localField)} AS local_values FROM ${documentsOf} AS ${source}),${
+      scansOnce
+        ? SQL`
+    ${candidates} AS (${candidateDocuments(foreignField, local, tableReference, foreign)}),`
+        : SQL.EMPTY
+    }
+    ${pairs} AS (${
+      isMetadataPath(foreignField)
+        ? metadataPairs(foreignField, local, tableReference, foreign)
+        : documentPairs(
+            foreignField,
+            local,
+            scansOnce ? candidates : SQL`${tableReference}`,
+            foreign,
+            serializer,
+          )
+    })
+    ${withJoined(
+      SQL`COALESCE(${joined}.documents, ${jsonArray('[]')})`,
+      SQL`${documentsOf} AS ${source} LEFT JOIN (
+        SELECT ${pairs}.local_id, jsonb_agg(DISTINCT ${pairs}.document) AS documents
+        FROM ${pairs}
+        GROUP BY ${pairs}.local_id
+      ) AS ${joined} ON ${joined}.local_id = ${source}._id`,
+    )}`;
+};
 
 const withValueAt = (
   document: SQL,
@@ -820,48 +878,71 @@ const localValues = (alias: string, path: string): SQL =>
 
 const localKey = SQL.json.element('local_key');
 
-const localKeys = (
-  values: SQL,
-  condition: SQL,
-  options: JSONFieldOptions = {},
-): SQL =>
-  SQL`ARRAY(SELECT ${SQL.json.field(SQL`${localKey}`, [], options)} FROM ${SQL.json.elements(values, { alias: 'local_key' })} WHERE ${condition})`;
+const joinedDocument = (foreign: SQL): SQL =>
+  SQL`${SQL.json.merge(
+    SQL`${foreign}.data`,
+    SQL`jsonb_build_object('_id', ${foreign}._id, '_version', ${foreign}._version)`,
+  )}`;
 
-const metadataMatches = (
+const metadataPairs = (
   path: '_id' | '_version',
-  values: SQL,
+  local: SQL,
+  target: SQLTableReference,
   foreign: SQL,
-): SQL =>
-  path === '_id'
-    ? SQL`${foreign}._id = ANY(${localKeys(values, SQL`${SQL.json.isType(localKey, 'value_type:json:string')}`)})`
-    : SQL`${foreign}._version = ANY(${localKeys(
-        values,
-        SQL`${SQL.json.isType(localKey, 'value_type:json:number')}`,
-        { type: SQL.column.type.Numeric },
-      )})`;
+): SQL => {
+  const matches =
+    path === '_id'
+      ? SQL`${SQL.json.isType(localKey, 'value_type:json:string')} AND ${foreign}._id = ${SQL.json.field(SQL`${localKey}`, [])}`
+      : SQL`${foreign}._version = CASE WHEN ${SQL.json.isType(localKey, 'value_type:json:number')} THEN ${SQL.json.field(SQL`${localKey}`, [], { type: SQL.column.type.Numeric })} END`;
+  return SQL`SELECT ${local}.local_id, ${joinedDocument(foreign)} AS document
+    FROM ${local} CROSS JOIN ${SQL.json.elements(SQL`${local}.local_values`, { alias: 'local_key' })}
+    JOIN ${target} AS ${foreign} ON ${matches}`;
+};
 
-const joinedDocuments = (
-  values: SQL,
-  foreignField: string,
-  tableReference: SQLTableReference,
+const candidateDocuments = (
+  path: string,
+  local: SQL,
+  target: SQLTableReference,
+  foreign: SQL,
+): SQL => {
+  const key = SQL`${foreign}.lookup_key`;
+  return SQL`SELECT ${foreign}._id, ${foreign}.data, ${foreign}._version
+    FROM (SELECT _id, data, _version, ${documentField(path).text} AS lookup_key FROM ${target} OFFSET 0) AS ${foreign}
+    WHERE (
+      SELECT jsonb_object_agg(${SQL.json.field(SQL`${localKey}`, [])}, TRUE)
+      FROM ${local} CROSS JOIN ${SQL.json.elements(SQL`${local}.local_values`, { alias: 'local_key' })}
+      WHERE NOT ${SQL.json.isType(localKey, 'value_type:json:null')}) ? ${key}
+    OR ${SQL.json.mayBeArray(SQL`COALESCE(${key}, '[')`)}`;
+};
+
+const documentPairs = (
+  path: string,
+  local: SQL,
+  target: SQL,
   foreign: SQL,
   serializer: JSONSerializer,
 ): SQL => {
-  const matches = isMetadataPath(foreignField)
-    ? metadataMatches(foreignField, values, foreign)
-    : foreignValueMatches(values, documentField(foreignField), serializer);
-  const joined = SQL.json.merge(
-    SQL`${foreign}.data`,
-    SQL`jsonb_build_object('_id', ${foreign}._id, '_version', ${foreign}._version)`,
-  );
-  return SQL`(SELECT COALESCE(jsonb_agg(${joined}), ${jsonArray('[]')})
-    FROM ${tableReference} AS ${foreign}
-    WHERE ${matches})`;
+  const field = documentField(path);
+  const values = SQL`${local}.local_values`;
+  const exact = exactMatches(values, field, serializer);
+  const mayBeMissing = field.traversesArrays
+    ? SQL`TRUE`
+    : SQL`${SQL.json.contains(values, '[null]')}`;
+  return SQL`SELECT ${local}.local_id, ${joinedDocument(foreign)} AS document
+    FROM ${local} CROSS JOIN ${SQL.json.elements(values, { alias: 'local_key' })}
+    JOIN ${target} AS ${foreign} ON ${field.text} = ${SQL.json.field(SQL`${localKey}`, [])}
+    WHERE NOT ${SQL.json.isType(localKey, 'value_type:json:null')} AND ${exact}
+    UNION ALL
+    SELECT ${local}.local_id, ${joinedDocument(foreign)}
+    FROM ${target} AS ${foreign} JOIN ${local}
+      ON (${SQL.json.mayBeArray(field.textField)} OR ${field.text} IS NULL)
+      AND (${SQL.json.mayBeArray(field.textField)} OR ${mayBeMissing})
+    WHERE ${exact}`;
 };
 
 const scalarItem = '@.type() != "array" && @.type() != "object"';
 
-const foreignValueMatches = (
+const exactMatches = (
   values: SQL,
   field: DocumentField,
   serializer: JSONSerializer,
@@ -871,18 +952,11 @@ const foreignValueMatches = (
     'value_type:json:object',
     'value_type:json:array',
   ];
-  const exact = SQL`(jsonb_path_exists(data, ${`${field.jsonPath} ? (${scalarItem} && @ == $keys[*])`}::jsonpath, jsonb_build_object('keys', jsonb_path_query_array(${values}, ${`$ ? (${scalarItem})`}::jsonpath)))
+  return SQL`(jsonb_path_exists(data, ${`${field.jsonPath} ? (${scalarItem} && @ == $keys[*])`}::jsonpath, jsonb_build_object('keys', jsonb_path_query_array(${values}, ${`$ ? (${scalarItem})`}::jsonpath)))
     OR (${SQL.json.contains(values, '[null]')} AND ${equalityMatches(field, null, serializer)})
     OR (${SQL.json.matchesPath(values, '$ ? (@.type() == "object" || @.type() == "array")')} AND EXISTS (
       SELECT 1 FROM ${SQL.json.elements(SQL`jsonb_path_query_array(data, ${field.jsonPath}::jsonpath) || jsonb_path_query_array(data, ${`${field.jsonPath}[*]`}::jsonpath)`, { alias: 'foreign_value' })}
       WHERE ${SQL.json.isType(foreignValue, structured)} AND EXISTS (
         SELECT 1 FROM ${SQL.json.elements(values, { alias: 'local_key' })}
         WHERE ${localKey} = ${foreignValue}))))`;
-  const mayBeMissing = field.traversesArrays
-    ? SQL`TRUE`
-    : SQL`${SQL.json.contains(values, '[null]')}`;
-  return SQL`(${field.text} = ANY(${localKeys(values, SQL`NOT ${SQL.json.isType(localKey, 'value_type:json:null')}`)})
-    OR ${SQL.json.mayBeArray(field.textField)}
-    OR (${field.text} IS NULL AND ${mayBeMissing}))
-    AND ${exact}`;
 };

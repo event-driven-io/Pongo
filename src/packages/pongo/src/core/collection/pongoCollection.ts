@@ -48,6 +48,7 @@ import {
   type PongoFilter,
   type PongoInsertManyResult,
   type PongoInsertOneResult,
+  type PongoLookupTarget,
   type PongoMigrationOptions,
   type PongoReplaceManyResult,
   type PongoSession,
@@ -344,14 +345,14 @@ export const pongoCollection = <
     return cache.deleteMany(keys);
   };
 
-  const foundLookupTables = new Map<string, SQLTableReference>();
+  const foundLookupTables = new Map<string, PongoLookupTarget>();
 
   const lookupTargets = async (
     stages: PongoAggregationStage[],
     options: CollectionOperationOptions | undefined,
-  ): Promise<Map<string, SQLTableReference>> => {
+  ): Promise<Map<string, PongoLookupTarget>> => {
     const { databaseSchemaName } = component.fullName;
-    const targets = new Map<string, SQLTableReference>();
+    const targets = new Map<string, PongoLookupTarget>();
 
     for (const { from } of lookupsOf(stages)) {
       if (targets.has(from)) continue;
@@ -361,7 +362,9 @@ export const pongoCollection = <
         from,
         databaseSchemaName,
       );
-      const known = declared?.fullName ?? foundLookupTables.get(from);
+      const known: PongoLookupTarget | undefined = declared
+        ? { tableReference: declared.fullName, collection: declared }
+        : foundLookupTables.get(from);
       if (known !== undefined) {
         targets.set(from, known);
         continue;
@@ -380,10 +383,13 @@ export const pongoCollection = <
       );
       if (!exists) continue;
 
-      const found = SQLTableReference.from({
-        databaseSchemaName,
-        tableName: from,
-      });
+      const found: PongoLookupTarget = {
+        tableReference: SQLTableReference.from({
+          databaseSchemaName,
+          tableName: from,
+        }),
+        collection: undefined,
+      };
       foundLookupTables.set(from, found);
       targets.set(from, found);
     }

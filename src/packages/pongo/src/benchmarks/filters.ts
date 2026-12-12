@@ -213,7 +213,15 @@ const aggregationsFor = (
 };
 
 const lookupTargetsOf = (collection: PongoCollection<BenchmarkDocument>) =>
-  new Map([[collection.collectionName, collection.schema.component.fullName]]);
+  new Map([
+    [
+      collection.collectionName,
+      {
+        tableReference: collection.schema.component.fullName,
+        collection: collection.schema.component,
+      },
+    ],
+  ]);
 
 export const runFilterBenchmarks = async (
   drivers: readonly BenchmarkDriver[],

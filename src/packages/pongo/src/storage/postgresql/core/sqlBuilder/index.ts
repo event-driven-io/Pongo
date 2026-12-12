@@ -1,8 +1,6 @@
 import {
   createTableSQL,
   isSQL,
-  jsonDocumentIndexOf,
-  jsonPathIndexOf,
   JSONParam,
   SQL,
   type JSONSerializer,
@@ -28,7 +26,11 @@ import {
   type PongoSort,
 } from '../../../../core';
 import { aggregateSQL } from '../../../../core/collection/aggregate';
-import { filterQueryBuilder, lookupDocuments } from './filter';
+import {
+  declaredIndexesOf,
+  filterQueryBuilder,
+  lookupDocuments,
+} from './filter';
 import { buildUpdateQuery } from './update';
 
 const versionCheckClause = (
@@ -46,14 +48,9 @@ export const postgresSQLBuilder = (
   serializer: JSONSerializer,
 ): PongoCollectionSQLBuilder => {
   const tableReference = collection.fullName;
-  const hasCustomIndex = Object.values(collection.indexes).some(
-    (index) => index.sql !== undefined,
+  const constructFilterQuery = filterQueryBuilder(
+    declaredIndexesOf(collection),
   );
-  const constructFilterQuery = filterQueryBuilder({
-    wholeDocument: jsonDocumentIndexOf(collection, 'data') !== undefined,
-    indexedPath: (path) =>
-      hasCustomIndex || jsonPathIndexOf(collection, 'data', path) !== undefined,
-  });
 
   return {
     createCollection: (): SQL[] => [createTableSQL(collection)],
@@ -405,8 +402,8 @@ export const postgresSQLBuilder = (
         orderBy,
         paging,
         separateSubquery: SQL`OFFSET 0`,
-        lookup: (alias, lookup, target) =>
-          lookupDocuments(alias, lookup, target, serializer),
+        lookup: (documents, alias, lookup, target, order) =>
+          lookupDocuments(documents, alias, lookup, target, order, serializer),
       }),
     drop: (): SQL => SQL`DROP TABLE IF EXISTS ${tableReference}`,
   };

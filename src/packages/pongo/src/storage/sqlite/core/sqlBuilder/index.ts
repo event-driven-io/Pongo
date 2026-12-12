@@ -343,7 +343,14 @@ export const sqliteSQLBuilder = (
         orderBy,
         paging,
         separateSubquery: SQL`LIMIT -1`,
-        lookup: lookupDocuments,
+        lookup: (documents, alias, lookup, target, order) =>
+          lookupDocuments(
+            documents,
+            alias,
+            lookup,
+            target?.tableReference,
+            order,
+          ),
       }),
     drop: (): SQL => SQL`DROP TABLE IF EXISTS ${tableReference}`,
   };
