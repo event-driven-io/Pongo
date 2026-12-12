@@ -1,6 +1,5 @@
 import {
   databaseComponent,
-  isDefaultDatabaseSchema,
   type AnyDatabaseComponent,
   type SchemaComponentMigrator,
 } from '@event-driven-io/dumbo';
@@ -9,6 +8,10 @@ import {
   pongoSchema,
   type PongoCollectionComponent,
 } from '../schema';
+import {
+  databaseSchemaLabel,
+  declaredPongoCollection,
+} from '../schema/declaredPongoCollection';
 import { PongoError } from '../errors';
 import type {
   AnyPongoDb,
@@ -31,11 +34,6 @@ type PongoDatabaseComponentOptions = Readonly<{
     options?: PongoDBCollectionOptions<Document, Payload>,
   ) => PongoCollection<Document>;
 }>;
-
-const databaseSchemaLabel = (databaseSchemaName: string): string =>
-  isDefaultDatabaseSchema(databaseSchemaName)
-    ? 'the default database schema'
-    : `database schema "${databaseSchemaName}"`;
 
 export const PongoDatabaseComponent = ({
   component: initialComponent,
@@ -75,19 +73,13 @@ export const PongoDatabaseComponent = ({
     definition?: PongoCollectionComponent<Document>,
   ) => {
     const databaseSchemaName = requestedSchemaName ?? defaultSchemaName;
-    const declared = migrator.component.findTable({
-      tableName: collectionName,
+    const declared = declaredPongoCollection(
+      migrator.component,
+      collectionName,
       databaseSchemaName,
-    });
-
-    if (declared !== undefined) {
-      if (!isPongoCollectionComponent(declared)) {
-        throw new PongoError(
-          `Table "${collectionName}" in ${databaseSchemaLabel(databaseSchemaName)} is not a Pongo collection`,
-        );
-      }
+    );
+    if (declared !== undefined)
       return declared as PongoCollectionComponent<Document>;
-    }
 
     const aliased =
       migrator.component.findSchema(databaseSchemaName)?.tables[collectionName];

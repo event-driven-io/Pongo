@@ -91,4 +91,15 @@ describe('executing SQLite collection SQL rendered with SQL.format', () => {
     const found = await db.collection<User>('users').findOne({ _id: 'marcin' });
     assert.strictEqual(found?.name, 'Marcin');
   });
+
+  it('skips documents without a limit', async () => {
+    const found = await db
+      .collection<User>('users')
+      .find({}, { sort: { name: 1 }, skip: 1 });
+
+    assert.deepStrictEqual(
+      found.map(({ _id }) => _id),
+      ['oskar'],
+    );
+  });
 });

@@ -259,7 +259,10 @@ export const SQLJSONWithout = sqlToken<SQLJSONWithout>('SQL_JSON_WITHOUT');
 
 export type SQLJSONTarget = SQLJSONValue | SQLJSONChange;
 
-export type SQLJSONOf = SQLToken<'SQL_JSON_OF', { value: TokenizedSQL }>;
+export type SQLJSONOf = SQLToken<
+  'SQL_JSON_OF',
+  { value: TokenizedSQL | SQLJSONElement }
+>;
 export const SQLJSONOf = sqlToken<SQLJSONOf>('SQL_JSON_OF');
 
 export type SQLJSONAppend = SQLToken<

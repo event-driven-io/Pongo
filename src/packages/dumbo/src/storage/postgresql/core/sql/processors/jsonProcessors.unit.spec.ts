@@ -410,6 +410,15 @@ describe('PostgreSQL JSON fields', () => {
       assert.deepStrictEqual(params, ['"Ann"']);
     });
 
+    it('turns a listed element into its JSON value', () => {
+      assert.strictEqual(
+        format(
+          SQL`SELECT jsonb_agg(${SQL.json.of(SQL.json.element('item'))}) FROM ${SQL.json.elements(tags, { alias: 'item' })}`,
+        ),
+        "SELECT jsonb_agg(item.value) FROM jsonb_array_elements(data -> 'tags') AS item(value)",
+      );
+    });
+
     it('sets a value computed in SQL', () => {
       assert.strictEqual(
         format(SQL`${SQL.json.set('data', 'total', SQL.json.of(SQL`1 + 2`))}`),

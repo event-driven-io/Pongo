@@ -1,8 +1,11 @@
 import type { JSONSerializer, SQL } from '@event-driven-io/dumbo';
 import {
+  isDefaultDatabaseSchema,
+  getDatabaseMetadata,
   mapColumnToBigint,
   mapColumnToJSON,
   single,
+  SQLTableReference,
   type AnyDumbo,
   type DatabaseDriverType,
   type DatabaseTransaction,
@@ -26,6 +29,7 @@ import {
   NO_CONCURRENCY_CHECK,
   operationResult,
   PongoError,
+  type AggregateOptions,
   type CollectionExplainOptions,
   type CollectionOperationOptions,
   type DeleteManyOptions,
@@ -34,6 +38,7 @@ import {
   type InsertManyOptions,
   type InsertOneOptions,
   type OptionalUnlessRequiredIdAndVersion,
+  type PongoAggregationStage,
   type PongoCollection,
   type PongoDb,
   type PongoDbCapabilities,
@@ -57,6 +62,8 @@ import {
   type WithoutId,
 } from '..';
 import { pongoCache, type CacheConfig, type PongoCache } from '../cache';
+import { declaredPongoCollection } from '../schema/declaredPongoCollection';
+import { aggregationStages, lookupsOf, withJoinedVersions } from './aggregate';
 import { DocumentCommandHandler } from './handle';
 
 export type PongoCollectionOptions<
@@ -335,6 +342,53 @@ export const pongoCollection = <
 
     if (txCache) return txCache.deleteMany(keys, { mainCache: cache });
     return cache.deleteMany(keys);
+  };
+
+  const foundLookupTables = new Map<string, SQLTableReference>();
+
+  const lookupTargets = async (
+    stages: PongoAggregationStage[],
+    options: CollectionOperationOptions | undefined,
+  ): Promise<Map<string, SQLTableReference>> => {
+    const { databaseSchemaName } = component.fullName;
+    const targets = new Map<string, SQLTableReference>();
+
+    for (const { from } of lookupsOf(stages)) {
+      if (targets.has(from)) continue;
+
+      const declared = declaredPongoCollection(
+        db.schema.component,
+        from,
+        databaseSchemaName,
+      );
+      const known = declared?.fullName ?? foundLookupTables.get(from);
+      if (known !== undefined) {
+        targets.set(from, known);
+        continue;
+      }
+
+      const exists = await getDatabaseMetadata(db.driverType)?.tableExists(
+        await transactionExecutorOrDefault(db, options, sqlExecutor),
+        from,
+        {
+          databaseSchemaName: isDefaultDatabaseSchema(databaseSchemaName)
+            ? undefined
+            : databaseSchemaName,
+          timeoutMS: timeoutMSOf(options),
+          abort: options?.abort,
+        },
+      );
+      if (!exists) continue;
+
+      const found = SQLTableReference.from({
+        databaseSchemaName,
+        tableName: from,
+      });
+      foundLookupTables.set(from, found);
+      targets.set(from, found);
+    }
+
+    return targets;
   };
 
   const deleteManyByIds = async (
@@ -1013,6 +1067,28 @@ export const pongoCollection = <
         ),
       );
       return count;
+    },
+    aggregate: async <Result extends PongoDocument = PongoDocument>(
+      pipeline: PongoAggregationStage[],
+      options?: AggregateOptions,
+    ): Promise<WithIdAndVersion<Result>[]> => {
+      const stages = aggregationStages(pipeline);
+      await ensureMigrated(options);
+
+      const result = await query<{
+        data: Result;
+        _id: string;
+        _version: bigint;
+      }>(
+        SqlFor.aggregate(stages, await lookupTargets(stages, options)),
+        options,
+      );
+      return result.rows.map((row) =>
+        withJoinedVersions(
+          { ...row.data, _id: row._id, _version: row._version },
+          stages,
+        ),
+      );
     },
     drop: async (options?: CollectionOperationOptions): Promise<boolean> => {
       await ensureMigrated(options);

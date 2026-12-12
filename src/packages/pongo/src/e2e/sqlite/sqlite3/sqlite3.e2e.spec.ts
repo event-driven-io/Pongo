@@ -33,6 +33,8 @@ type Address = {
   history?: History[];
 };
 
+type Order = { _id: string; customerId: string; total: number };
+
 type User = {
   _id?: string;
   name: string;
@@ -771,6 +773,54 @@ describe('SQLite MongoDB Compatibility Tests', () => {
           age: mongoDoc.age,
           tags: mongoDoc.tags,
         },
+      );
+    });
+  });
+
+  describe('Aggregate Operations', () => {
+    it('should join documents with $lookup', async () => {
+      const pongoCustomers = pongoDb.collection<User>('aggregateCustomers');
+      const pongoOrders = pongoDb.collection<Order>('aggregateOrders');
+      const mongoCustomers = mongoDb.collection<User>('shimaggregateCustomers');
+      const mongoOrders = mongoDb.collection<Order>('shimaggregateOrders');
+      const customers = [
+        { _id: 'c1', name: 'Anita', age: 25 },
+        { _id: 'c2', name: 'Roger', age: 30 },
+      ];
+      const orders = [
+        { _id: 'o1', customerId: 'c1', total: 10 },
+        { _id: 'o2', customerId: 'c1', total: 5 },
+      ];
+      await pongoCustomers.insertMany(customers);
+      await pongoOrders.insertMany(orders);
+      await mongoCustomers.insertMany(customers);
+      await mongoOrders.insertMany(orders);
+
+      const pipeline = (from: string) => [
+        { $match: { age: { $lt: 30 } } },
+        {
+          $lookup: {
+            from,
+            localField: '_id',
+            foreignField: 'customerId',
+            as: 'orders',
+          },
+        },
+      ];
+      const pongoResults = await pongoCustomers.aggregate(
+        pipeline('aggregateOrders'),
+      );
+      const mongoResults = await mongoCustomers
+        .aggregate(pipeline('shimaggregateOrders'))
+        .toArray();
+
+      assert.deepStrictEqual(mongoResults, pongoResults);
+      assert.deepStrictEqual(
+        pongoResults.map(({ _id, orders }) => [
+          _id,
+          (orders as Order[]).map(({ _id }) => _id).sort(),
+        ]),
+        [['c1', ['o1', 'o2']]],
       );
     });
   });

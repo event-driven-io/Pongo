@@ -1,7 +1,8 @@
-import { SQL } from '@event-driven-io/dumbo';
+import { JSONSerializer, SQL } from '@event-driven-io/dumbo';
 import { bench, group, summary } from 'mitata';
 import {
   pongoSchema,
+  type PongoAggregationStage,
   type PongoCollection,
   type PongoCollectionIndex,
   type PongoFilter,
@@ -166,6 +167,54 @@ const queriesFor = (
   ];
 };
 
+const aggregationsFor = (
+  middle: number,
+): ReadonlyArray<{
+  name: string;
+  pipeline: (from: string) => PongoAggregationStage[];
+}> => {
+  const range = { $match: { a: { $gte: middle, $lt: middle + 100 } } };
+  const byTitle = (from: string): PongoAggregationStage => ({
+    $lookup: { from, localField: 'title', foreignField: 'title', as: 'same' },
+  });
+
+  return [
+    {
+      name: '$lookup by a field after $match',
+      pipeline: (from) => [range, byTitle(from)],
+    },
+    {
+      name: '$lookup by _id after $sort and $limit',
+      pipeline: (from) => [
+        { $sort: { _id: 1 } },
+        { $limit: 10 },
+        {
+          $lookup: { from, localField: '_id', foreignField: '_id', as: 'same' },
+        },
+      ],
+    },
+    {
+      name: '$match by joined documents',
+      pipeline: (from) => [
+        range,
+        byTitle(from),
+        { $match: { 'same.status': 'archived' } },
+      ],
+    },
+    {
+      name: '$match by joined _version',
+      pipeline: (from) => [
+        range,
+        byTitle(from),
+        { $match: { 'same._version': 1n } },
+      ],
+    },
+  ];
+};
+
+const lookupTargetsOf = (collection: PongoCollection<BenchmarkDocument>) =>
+  new Map([[collection.collectionName, collection.schema.component.fullName]]);
+
 export const runFilterBenchmarks = async (
   drivers: readonly BenchmarkDriver[],
 ) => {
@@ -202,7 +251,7 @@ export const runFilterBenchmarks = async (
       for (const { name, filter } of queries) {
         const matched = (await indexed.find(filter)).length;
         printQueryPlanTable(
-          `${db.label} ${name}: ${JSON.stringify(filter)} (${matched} documents)`,
+          `${db.label} ${name}: ${JSONSerializer.serialize(filter)} (${matched} documents)`,
           [
             {
               name: 'no index',
@@ -223,6 +272,53 @@ export const runFilterBenchmarks = async (
           summary(() => {
             bench(`${db.label} ${name} (no index)`, () => plain.find(filter));
             bench(`${db.label} ${name} (indexed)`, () => indexed.find(filter));
+          });
+        });
+
+      const aggregations = aggregationsFor(middle);
+
+      for (const { name, pipeline } of aggregations) {
+        const matched = (
+          await indexed.aggregate(pipeline(indexed.collectionName))
+        ).length;
+        printQueryPlanTable(
+          `${db.label} ${name}: ${JSONSerializer.serialize(pipeline('<self>'))} (${matched} documents)`,
+          [
+            {
+              name: 'no index',
+              plan: await db.explainQuery(
+                db
+                  .sqlBuilderFor(plain)
+                  .aggregate(
+                    pipeline(plain.collectionName),
+                    lookupTargetsOf(plain),
+                  ),
+              ),
+            },
+            {
+              name: 'indexed',
+              plan: await db.explainQuery(
+                db
+                  .sqlBuilderFor(indexed)
+                  .aggregate(
+                    pipeline(indexed.collectionName),
+                    lookupTargetsOf(indexed),
+                  ),
+              ),
+            },
+          ],
+        );
+      }
+
+      for (const { name, pipeline } of aggregations)
+        group(`${db.label} ${name}`, () => {
+          summary(() => {
+            bench(`${db.label} ${name} (no index)`, () =>
+              plain.aggregate(pipeline(plain.collectionName)),
+            );
+            bench(`${db.label} ${name} (indexed)`, () =>
+              indexed.aggregate(pipeline(indexed.collectionName)),
+            );
           });
         });
     }

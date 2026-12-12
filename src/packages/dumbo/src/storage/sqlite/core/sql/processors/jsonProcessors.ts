@@ -59,6 +59,17 @@ const addDocumentAndPath = (
   context.builder.addSQL(')');
 };
 
+const addJSONText = (value: SQLJSONValue, context: SQLProcessorContext) => {
+  if (isTokenizedSQL(value) || value.sqlTokenType !== 'SQL_JSON_FIELD') {
+    addJSONValue(value, context);
+    return;
+  }
+  const { source, path } = value;
+  processSQL(source, context);
+  context.builder.addSQL(' -> ');
+  SQLiteJSON.addReadPath(path, () => processSQL(source, context), context);
+};
+
 const typeNames: Record<JSONValueTypeName, string[]> = {
   'value_type:json:object': ['object'],
   'value_type:json:array': ['array'],
@@ -187,6 +198,11 @@ export const SQLiteJSONSetProcessor: SQLProcessor<SQLJSONSet> = SQLProcessor({
 export const SQLiteJSONOfProcessor: SQLProcessor<SQLJSONOf> = SQLProcessor({
   canHandle: 'SQL_JSON_OF',
   handle: ({ value }, context) => {
+    if (!isTokenizedSQL(value)) {
+      const element = value.alias !== undefined ? `${value.alias}.` : '';
+      context.builder.addSQL(`${element}json -> ${element}fullkey`);
+      return;
+    }
     context.builder.addSQL('json_quote(');
     processSQL(value, context);
     context.builder.addSQL(')');
@@ -213,7 +229,7 @@ export const SQLiteJSONAsArrayProcessor: SQLProcessor<SQLJSONAsArray> =
       context.builder.addSQL(' THEN ');
       addJSONValue(value, context);
       context.builder.addSQL(' ELSE json_array(');
-      addJSONValue(value, context);
+      addJSONText(value, context);
       context.builder.addSQL(') END');
     },
   });

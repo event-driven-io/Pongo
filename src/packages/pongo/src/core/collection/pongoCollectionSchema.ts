@@ -1,6 +1,7 @@
-import type { SQL } from '@event-driven-io/dumbo';
+import type { SQL, SQLTableReference } from '@event-driven-io/dumbo';
 import type {
   DeleteOneOptions,
+  PongoAggregationStage,
   FindOptions,
   OptionalUnlessRequiredIdAndVersion,
   PongoFilter,
@@ -11,6 +12,8 @@ import type {
   WithIdAndVersion,
   WithoutId,
 } from '../typing';
+
+export type PongoLookupTargets = ReadonlyMap<string, SQLTableReference>;
 
 export type PongoCollectionSQLBuilder = {
   createCollection: () => SQL[];
@@ -48,5 +51,9 @@ export type PongoCollectionSQLBuilder = {
   findOne: <T>(filter: PongoFilter<T> | SQL) => SQL;
   find: <T>(filter: PongoFilter<T> | SQL, options?: FindOptions) => SQL;
   countDocuments: <T>(filter: PongoFilter<T> | SQL) => SQL;
+  aggregate: (
+    stages: PongoAggregationStage[],
+    targets: PongoLookupTargets,
+  ) => SQL;
   drop: () => SQL;
 };

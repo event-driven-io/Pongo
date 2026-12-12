@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   pongoClient,
   pongoSchema,
+  type PongoAggregationStage,
   type PongoClient,
   type PongoCollection,
   type PongoCollectionIndex,
@@ -15,6 +16,8 @@ import { sqlite3Driver } from '.';
 
 type Document = {
   _id: string;
+  ref?: string;
+  orderId?: string;
   title?: string;
   label?: { text: string | string[] };
   a?: number | number[] | null;
@@ -449,6 +452,29 @@ describe('SQLite queries with the index they need', () => {
         ).toEqual(ids);
       },
     );
+
+    it.each([
+      { direction: 1 as const, skip: 2, ids: ['0', '1'] },
+      { direction: -1 as const, skip: 1, ids: ['19999', '19998'] },
+    ])(
+      'pages $sort direction $direction through the index without sorting',
+      async ({ direction, skip, ids }) => {
+        const pipeline = [
+          { $sort: { a: direction } },
+          { $skip: skip },
+          { $limit: 2 },
+        ];
+        const plan = await planOf(
+          withIndex,
+          builderOf(withIndex).aggregate(pipeline, new Map()),
+        );
+        expect(plan).toContain('query_index_sorting_a_idx');
+        expect(plan).not.toContain('USE TEMP B-TREE');
+        expect(
+          (await withIndex.aggregate(pipeline)).map(({ _id }) => _id),
+        ).toEqual(ids);
+      },
+    );
   });
 
   it('builds large membership lists without scanning the list for each result', async () => {
@@ -468,5 +494,194 @@ describe('SQLite queries with the index they need', () => {
     expect(
       (plan.lines.join('\n').match(/CORRELATED SCALAR SUBQUERY/g) ?? []).length,
     ).toBeLessThanOrEqual(1);
+  });
+
+  describe('aggregation', () => {
+    const ordersName = 'query_aggregation_orders';
+    const titleIndex = 'query_aggregation_orders_title_idx';
+    const ordersPrimaryKey = 'sqlite_autoindex_query_aggregation_orders_1';
+    let orders: PongoCollection<Document>;
+    let customers: PongoCollection<Document>;
+
+    const ordersTarget = () =>
+      new Map([[ordersName, orders.schema.component.fullName]]);
+
+    beforeAll(async () => {
+      orders = collectionFor(ordersName, {
+        title: pongoSchema.index(titleIndex, 'title'),
+      });
+      await seed(orders);
+      customers = client
+        .db()
+        .collection<Document>('query_aggregation_customers');
+      await customers.insertMany([
+        { _id: 'c1', ref: 'value-10', orderId: '10' },
+        { _id: 'c2', ref: 'value-20000', orderId: 'array' },
+      ]);
+    });
+
+    const scansSource = /SCAN stage_0\b/;
+    const scansJoined = /SCAN stage_\d+_from\b/;
+
+    it('filters a leading $match through the index', async () => {
+      const plan = await planOf(
+        orders,
+        builderOf(orders).aggregate(
+          [{ $match: { title: 'value-10' } }],
+          new Map(),
+        ),
+      );
+      expect(plan).toMatch(
+        new RegExp(`SEARCH .* USING (?:COVERING )?INDEX ${titleIndex}`),
+      );
+      expect(plan).not.toMatch(scansSource);
+    });
+
+    it('filters $match after $lookup through the index when it does not use the joined field', async () => {
+      const plan = await planOf(
+        orders,
+        builderOf(orders).aggregate(
+          [
+            {
+              $lookup: {
+                from: ordersName,
+                localField: '_id',
+                foreignField: '_id',
+                as: 'same',
+              },
+            },
+            { $match: { title: 'value-10' } },
+          ],
+          ordersTarget(),
+        ),
+      );
+      expect(plan).toMatch(
+        new RegExp(`SEARCH .* USING (?:COVERING )?INDEX ${titleIndex}`),
+      );
+      expect(plan).not.toMatch(scansSource);
+    });
+
+    it('joins the other collection through the index on the foreign field', async () => {
+      const pipeline = [
+        {
+          $lookup: {
+            from: ordersName,
+            localField: 'ref',
+            foreignField: 'title',
+            as: 'orders',
+          },
+        },
+      ];
+      const plan = await planOf(
+        customers,
+        builderOf(customers).aggregate(pipeline, ordersTarget()),
+      );
+      expect(plan).toMatch(
+        new RegExp(`SEARCH .* USING (?:COVERING )?INDEX ${titleIndex}`),
+      );
+      expect(plan).not.toMatch(scansJoined);
+      expect(
+        (await customers.aggregate<{ orders: { _id: string }[] }>(pipeline))
+          .map(({ _id, orders }) => [_id, orders.map(({ _id }) => _id)])
+          .sort(),
+      ).toEqual([
+        ['c1', ['10']],
+        ['c2', ['array']],
+      ]);
+    });
+
+    it('joins the other collection once per document for $match on joined documents', async () => {
+      const lookup = {
+        $lookup: {
+          from: ordersName,
+          localField: 'ref',
+          foreignField: 'title',
+          as: 'orders',
+        },
+      };
+      const joinedReads = async (pipeline: PongoAggregationStage[]) =>
+        (
+          (
+            await planOf(
+              customers,
+              builderOf(customers).aggregate(pipeline, ordersTarget()),
+            )
+          ).match(/(?:SEARCH|SCAN) stage_\d+_from\b/g) ?? []
+        ).length;
+
+      expect(
+        await joinedReads([lookup, { $match: { 'orders.tags': 'common' } }]),
+      ).toBe(await joinedReads([lookup]));
+    });
+
+    it('joins the other collection by _id through the primary key', async () => {
+      const plan = await planOf(
+        customers,
+        builderOf(customers).aggregate(
+          [
+            {
+              $lookup: {
+                from: ordersName,
+                localField: 'orderId',
+                foreignField: '_id',
+                as: 'orders',
+              },
+            },
+          ],
+          ordersTarget(),
+        ),
+      );
+      expect(plan).toContain(ordersPrimaryKey);
+      expect(plan).not.toMatch(scansJoined);
+    });
+
+    it.each([
+      {
+        name: 'before',
+        pipeline: [
+          { $sort: { _id: 1 as const } },
+          { $skip: 2 },
+          { $limit: 2 },
+          {
+            $lookup: {
+              from: ordersName,
+              localField: '_id',
+              foreignField: '_id',
+              as: 'same',
+            },
+          },
+        ],
+      },
+      {
+        name: 'after',
+        pipeline: [
+          {
+            $lookup: {
+              from: ordersName,
+              localField: '_id',
+              foreignField: '_id',
+              as: 'same',
+            },
+          },
+          { $sort: { _id: 1 as const } },
+          { $skip: 2 },
+          { $limit: 2 },
+        ],
+      },
+    ])(
+      'pages through the primary key without sorting $name $lookup',
+      async ({ pipeline }) => {
+        const plan = await planOf(
+          orders,
+          builderOf(orders).aggregate(pipeline, ordersTarget()),
+        );
+        expect(plan).toContain(ordersPrimaryKey);
+        expect(plan).not.toMatch(scansJoined);
+        expect(plan).not.toContain('USE TEMP B-TREE');
+        expect(
+          (await orders.aggregate(pipeline)).map(({ _id }) => _id),
+        ).toEqual(['10', '100']);
+      },
+    );
   });
 });

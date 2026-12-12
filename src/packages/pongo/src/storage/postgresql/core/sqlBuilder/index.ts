@@ -23,8 +23,12 @@ import {
   type WithId,
   type WithIdAndVersion,
   type WithoutId,
+  type PongoAggregationStage,
+  type PongoLookupTargets,
+  type PongoSort,
 } from '../../../../core';
-import { filterQueryBuilder } from './filter';
+import { aggregateSQL } from '../../../../core/collection/aggregate';
+import { filterQueryBuilder, lookupDocuments } from './filter';
 import { buildUpdateQuery } from './update';
 
 const versionCheckClause = (
@@ -379,32 +383,10 @@ export const postgresSQLBuilder = (
       query.push(where(filterQuery));
 
       if (options?.sort && Object.keys(options.sort).length > 0) {
-        const clauses = Object.entries(options.sort).map(([field, dir]) => {
-          const isMetadata = field === '_id' || field === '_version';
-          // _id and _version are native columns, not JSON fields.
-          // Use -> / #> (returns jsonb) rather than ->> / #>> (returns text) so
-          // that numeric fields are sorted numerically, not lexicographically.
-          const accessor = isMetadata
-            ? SQL`${SQL.plain(field)}`
-            : SQL`${SQL.json.field('data', field, { type: SQL.column.type.JSONB() })}`;
-          if (isMetadata)
-            return dir === 1 ? SQL`${accessor} ASC` : SQL`${accessor} DESC`;
-          // Match MongoDB's null ordering: missing/null values sort first on ASC,
-          // last on DESC. PostgreSQL's default is the opposite for ASC (NULLS LAST).
-          return dir === 1
-            ? SQL`${accessor} ASC NULLS FIRST`
-            : SQL`${accessor} DESC NULLS LAST`;
-        });
-        query.push(SQL`ORDER BY ${SQL.merge(clauses, ',')}`);
+        query.push(SQL`ORDER BY ${orderBy(options.sort)}`);
       }
 
-      if (options?.limit) {
-        query.push(SQL`LIMIT ${options.limit}`);
-      }
-
-      if (options?.skip) {
-        query.push(SQL`OFFSET ${options.skip}`);
-      }
+      query.push(paging(options ?? {}));
 
       return SQL.merge([...query, SQL`;`]);
     },
@@ -414,9 +396,51 @@ export const postgresSQLBuilder = (
         : constructFilterQuery(filter, serializer);
       return SQL`SELECT COUNT(1) as count FROM ${tableReference} ${where(filterQuery)};`;
     },
+    aggregate: (
+      stages: PongoAggregationStage[],
+      targets: PongoLookupTargets,
+    ): SQL =>
+      aggregateSQL(tableReference, stages, targets, {
+        where: (filter) => where(constructFilterQuery(filter, serializer)),
+        orderBy,
+        paging,
+        separateSubquery: SQL`OFFSET 0`,
+        lookup: (alias, lookup, target) =>
+          lookupDocuments(alias, lookup, target, serializer),
+      }),
     drop: (): SQL => SQL`DROP TABLE IF EXISTS ${tableReference}`,
   };
 };
+
+const orderBy = (sort: PongoSort): SQL =>
+  SQL.merge(
+    Object.entries(sort).map(([field, dir]) => {
+      const isMetadata = field === '_id' || field === '_version';
+      // _id and _version are native columns, not JSON fields.
+      // Use -> / #> (returns jsonb) rather than ->> / #>> (returns text) so
+      // that numeric fields are sorted numerically, not lexicographically.
+      const accessor = isMetadata
+        ? SQL`${SQL.plain(field)}`
+        : SQL`${SQL.json.field('data', field, { type: SQL.column.type.JSONB() })}`;
+      if (isMetadata)
+        return dir === 1 ? SQL`${accessor} ASC` : SQL`${accessor} DESC`;
+      // Match MongoDB's null ordering: missing/null values sort first on ASC,
+      // last on DESC. PostgreSQL's default is the opposite for ASC (NULLS LAST).
+      return dir === 1
+        ? SQL`${accessor} ASC NULLS FIRST`
+        : SQL`${accessor} DESC NULLS LAST`;
+    }),
+    ',',
+  );
+
+const paging = ({ limit, skip }: Pick<FindOptions, 'limit' | 'skip'>): SQL =>
+  SQL.merge(
+    [
+      limit ? SQL`LIMIT ${limit}` : SQL.EMPTY,
+      skip ? SQL`OFFSET ${skip}` : SQL.EMPTY,
+    ],
+    ' ',
+  );
 
 const where = (filterQuery: SQL): SQL =>
   SQL.check.isEmpty(filterQuery)

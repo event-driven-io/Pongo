@@ -37,7 +37,6 @@ const settersAndSyncMembers: SyncMember[] = [
     },
   },
   { name: 'listIndexes', invoke: (collection) => collection.listIndexes() },
-  { name: 'aggregate', invoke: (collection) => collection.aggregate() },
   { name: 'watch', invoke: (collection) => collection.watch() },
   {
     name: 'initializeUnorderedBulkOp',
@@ -154,6 +153,7 @@ describe('Mongo Collection shim operation options', () => {
       }),
       deleteOne: record({ acknowledged: true, deletedCount: 0 }),
       countDocuments: record(0),
+      aggregate: record([]),
     } as unknown as PongoCollection<User>;
 
     return {
@@ -196,6 +196,11 @@ describe('Mongo Collection shim operation options', () => {
     [
       'countDocuments',
       (collection, options) => collection.countDocuments({}, options),
+    ],
+    [
+      'aggregate',
+      (collection, options) =>
+        collection.aggregate([{ $match: { age: 40 } }], options).toArray(),
     ],
   ];
 

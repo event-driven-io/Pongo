@@ -246,6 +246,10 @@ export const PostgreSQLJSONSetProcessor: SQLProcessor<SQLJSONSet> =
 export const PostgreSQLJSONOfProcessor: SQLProcessor<SQLJSONOf> = SQLProcessor({
   canHandle: 'SQL_JSON_OF',
   handle: ({ value }, context) => {
+    if (!isTokenizedSQL(value)) {
+      processSQLToken(value, context);
+      return;
+    }
     context.builder.addSQL('to_jsonb(');
     processSQL(value, context);
     context.builder.addSQL(')');

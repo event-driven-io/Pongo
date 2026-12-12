@@ -7,6 +7,9 @@ import {
 } from '@event-driven-io/dumbo';
 import {
   expectedVersionPredicate,
+  type PongoAggregationStage,
+  type PongoLookupTargets,
+  type PongoSort,
   type DeleteOneOptions,
   type ExpectedDocumentVersion,
   type FindOptions,
@@ -21,7 +24,8 @@ import {
   type WithIdAndVersion,
   type WithoutId,
 } from '../../../../core';
-import { constructFilterQuery } from './filter';
+import { aggregateSQL } from '../../../../core/collection/aggregate';
+import { constructFilterQuery, lookupDocuments } from './filter';
 import { buildUpdateQuery } from './update';
 
 const versionCheckClause = (
@@ -317,24 +321,10 @@ export const sqliteSQLBuilder = (
       query.push(where(filterQuery));
 
       if (options?.sort && Object.keys(options.sort).length > 0) {
-        const clauses = Object.entries(options.sort).map(([field, dir]) => {
-          // _id and _version are native columns, not JSON fields.
-          const isMetadata = field === '_id' || field === '_version';
-          const accessor = isMetadata
-            ? SQL`${SQL.identifier(field)}`
-            : SQL`${SQL.json.field('data', field)}`;
-          return dir === 1 ? SQL`${accessor} ASC` : SQL`${accessor} DESC`;
-        });
-        query.push(SQL`ORDER BY ${SQL.merge(clauses, ',')}`);
+        query.push(SQL`ORDER BY ${orderBy(options.sort)}`);
       }
 
-      if (options?.limit) {
-        query.push(SQL`LIMIT ${options.limit}`);
-      }
-
-      if (options?.skip) {
-        query.push(SQL`OFFSET ${options.skip}`);
-      }
+      query.push(paging(options ?? {}));
 
       return SQL.merge([...query, SQL`;`]);
     },
@@ -344,9 +334,42 @@ export const sqliteSQLBuilder = (
         : constructFilterQuery(filter, serializer);
       return SQL`SELECT COUNT(1) as count FROM ${tableReference} ${where(filterQuery)};`;
     },
+    aggregate: (
+      stages: PongoAggregationStage[],
+      targets: PongoLookupTargets,
+    ): SQL =>
+      aggregateSQL(tableReference, stages, targets, {
+        where: (filter) => where(constructFilterQuery(filter, serializer)),
+        orderBy,
+        paging,
+        separateSubquery: SQL`LIMIT -1`,
+        lookup: lookupDocuments,
+      }),
     drop: (): SQL => SQL`DROP TABLE IF EXISTS ${tableReference}`,
   };
 };
+
+const orderBy = (sort: PongoSort): SQL =>
+  SQL.merge(
+    Object.entries(sort).map(([field, dir]) => {
+      // _id and _version are native columns, not JSON fields.
+      const isMetadata = field === '_id' || field === '_version';
+      const accessor = isMetadata
+        ? SQL`${SQL.identifier(field)}`
+        : SQL`${SQL.json.field('data', field)}`;
+      return dir === 1 ? SQL`${accessor} ASC` : SQL`${accessor} DESC`;
+    }),
+    ',',
+  );
+
+const paging = ({ limit, skip }: Pick<FindOptions, 'limit' | 'skip'>): SQL =>
+  SQL.merge(
+    [
+      limit ? SQL`LIMIT ${limit}` : skip ? SQL`LIMIT -1` : SQL.EMPTY,
+      skip ? SQL`OFFSET ${skip}` : SQL.EMPTY,
+    ],
+    ' ',
+  );
 
 const where = (filterQuery: SQL): SQL =>
   SQL.check.isEmpty(filterQuery)
