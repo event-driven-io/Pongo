@@ -1,6 +1,7 @@
 import { describe, expectTypeOf, it } from 'vitest';
 import type {
   AnyConnection,
+  AnyDumbo,
   AnyDumboDatabaseDriver,
   ConnectionPool,
   Dumbo,
@@ -10,6 +11,7 @@ import type {
 } from '../../core';
 import type {
   AnyPostgreSQLConnection,
+  PostgreSQLDriverType,
   PostgreSQLPool,
   PostgreSQLQueryPlan,
 } from '../postgresql/core';
@@ -17,6 +19,8 @@ import type {
   PgClientConnection,
   pgDumboDriver,
   PgConnection,
+  PgDriverType,
+  PgNativePool,
   PgPool,
   PgPoolClientConnection,
 } from '../postgresql/pg';
@@ -39,6 +43,7 @@ import type {
 import {
   sqlite3DumboDriver,
   type SQLite3Connection,
+  type SQLite3DriverType,
   type Sqlite3Pool,
 } from '../sqlite/sqlite3';
 import { dumbo } from './index';
@@ -307,5 +312,24 @@ describe('typing Dumbo pools', () => {
     expectTypeOf<
       SQLiteAmbientConnectionPool<SQLite3Connection>
     >().toEqualTypeOf<ConnectionPool<SQLite3Connection>>();
+
+    expectTypeOf<AnyDumbo>().toEqualTypeOf<Dumbo>();
+    expectTypeOf<PgPool>().toExtend<AnyDumbo<PgDriverType>>();
+    expectTypeOf<PgNativePool>().toExtend<AnyDumbo<PgDriverType>>();
+    expectTypeOf<PgPool>().toExtend<AnyDumbo<PostgreSQLDriverType>>();
+    expectTypeOf<PostgreSQLPool>().toExtend<AnyDumbo<PostgreSQLDriverType>>();
+    expectTypeOf<Sqlite3Pool>().toExtend<AnyDumbo<SQLite3DriverType>>();
+    expectTypeOf<Sqlite3Pool>().toExtend<AnyDumbo<SQLiteDriverType>>();
+    expectTypeOf<SQLitePool>().toExtend<AnyDumbo<SQLiteDriverType>>();
+    expectTypeOf<D1ConnectionPool>().toExtend<AnyDumbo<SQLiteDriverType>>();
+    expectTypeOf<CloudflareDurableObjectSQLiteConnectionPool>().toExtend<
+      AnyDumbo<SQLiteDriverType>
+    >();
+    expectTypeOf<PgPool>().not.toExtend<AnyDumbo<SQLiteDriverType>>();
+    expectTypeOf<Sqlite3Pool>().not.toExtend<AnyDumbo<PostgreSQLDriverType>>();
+    expectTypeOf<D1ConnectionPool>().not.toExtend<
+      AnyDumbo<SQLite3DriverType>
+    >();
+    expectTypeOf<Dumbo>().not.toExtend<AnyDumbo<PgDriverType>>();
   });
 });

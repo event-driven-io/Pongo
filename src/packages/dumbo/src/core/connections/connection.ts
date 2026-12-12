@@ -51,7 +51,9 @@ export interface Connection<
   _types?: Types;
 }
 
-export type AnyConnection = Connection<AnyConnection, ConnectionTypes>;
+export type AnyConnection<
+  DriverType extends DatabaseDriverType = DatabaseDriverType,
+> = Connection<AnyConnection<DriverType>, ConnectionTypes<DriverType>>;
 
 export type DatabaseConnectionOptions<
   DriverType extends DatabaseDriverType = DatabaseDriverType,

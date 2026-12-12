@@ -2,6 +2,7 @@ import type { JSONSerializer, SQL } from '@event-driven-io/dumbo';
 import {
   DefaultDatabaseSchemaName,
   schemaComponentMigrator,
+  type AnyDumbo,
   type Dumbo,
   type MigrationStyle,
   type MigratorOptions,
@@ -65,9 +66,9 @@ export type PongoDatabaseOptions<
 
 export const PongoDatabase = <
   Database extends AnyPongoDb = AnyPongoDb,
-  DumboType extends Dumbo & { driverType: Database['driverType'] } = Dumbo & {
-    driverType: Database['driverType'];
-  },
+  DumboType extends AnyDumbo<Database['driverType']> = AnyDumbo<
+    Database['driverType']
+  >,
 >(
   options: PongoDatabaseOptions<DumboType>,
 ): Database => {

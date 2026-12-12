@@ -3,9 +3,9 @@ import {
   mapColumnToBigint,
   mapColumnToJSON,
   single,
+  type AnyDumbo,
   type DatabaseDriverType,
   type DatabaseTransaction,
-  type Dumbo,
   type MigrationStyle,
   type QueryResult,
   type QueryResultRow,
@@ -67,7 +67,7 @@ export type PongoCollectionOptions<
 > = {
   db: PongoDb<DriverType, PongoDbCapabilities<Explain>>;
   ensureSchema: (options?: CollectionOperationOptions) => Promise<void>;
-  pool: Dumbo & { driverType: DriverType };
+  pool: AnyDumbo<DriverType>;
   component: PongoCollectionComponent;
   sqlBuilderFor: (
     collection: PongoCollectionComponent,
