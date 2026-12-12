@@ -817,9 +817,10 @@ export const lookupDocuments = (
   const { tableReference } = target;
   const scansOnce =
     !isMetadataPath(foreignField) &&
-    !(target.collection
-      ? declaredIndexesOf(target.collection)
-      : noDeclaredIndexes
+    !(
+      target.collection
+        ? declaredIndexesOf(target.collection)
+        : noDeclaredIndexes
     ).indexedPath(foreignField);
 
   return SQL`WITH ${documentsOf} AS (${documents}),
@@ -876,8 +877,6 @@ const localValues = (alias: string, path: string): SQL =>
     ? SQL`jsonb_build_array(${SQL.plain(alias)}._version)`
     : SQL`COALESCE(NULLIF(jsonb_path_query_array(${SQL.plain(alias)}.data, ${`${SQL.json.path(path)}[*]`}::jsonpath), ${jsonArray('[]')}), ${jsonArray('[null]')})`;
 
-const localKey = SQL.json.element('local_key');
-
 const joinedDocument = (foreign: SQL): SQL =>
   SQL`${SQL.json.merge(
     SQL`${foreign}.data`,
@@ -890,6 +889,7 @@ const metadataPairs = (
   target: SQLTableReference,
   foreign: SQL,
 ): SQL => {
+  const localKey = SQL.json.element('local_key');
   const matches =
     path === '_id'
       ? SQL`${SQL.json.isType(localKey, 'value_type:json:string')} AND ${foreign}._id = ${SQL.json.field(SQL`${localKey}`, [])}`
@@ -905,6 +905,7 @@ const candidateDocuments = (
   target: SQLTableReference,
   foreign: SQL,
 ): SQL => {
+  const localKey = SQL.json.element('local_key');
   const key = SQL`${foreign}.lookup_key`;
   return SQL`SELECT ${foreign}._id, ${foreign}.data, ${foreign}._version
     FROM (SELECT _id, data, _version, ${documentField(path).text} AS lookup_key FROM ${target} OFFSET 0) AS ${foreign}
@@ -922,6 +923,7 @@ const documentPairs = (
   foreign: SQL,
   serializer: JSONSerializer,
 ): SQL => {
+  const localKey = SQL.json.element('local_key');
   const field = documentField(path);
   const values = SQL`${local}.local_values`;
   const exact = exactMatches(values, field, serializer);
@@ -948,6 +950,7 @@ const exactMatches = (
   serializer: JSONSerializer,
 ): SQL => {
   const foreignValue = SQL.json.element('foreign_value');
+  const localKey = SQL.json.element('local_key');
   const structured: JSONValueTypeName[] = [
     'value_type:json:object',
     'value_type:json:array',
