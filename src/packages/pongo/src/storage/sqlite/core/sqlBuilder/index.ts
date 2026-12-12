@@ -81,8 +81,39 @@ export const sqliteSQLBuilder = (
       VALUES ${values}
       ON CONFLICT(_id) DO UPDATE SET
         data = json_patch(excluded.data, json_object('_id', ${col}._id, '_version', cast(${col}._version + 1 as TEXT))),
-        _version = ${col}._version + 1
-      RETURNING _id, cast(_version as TEXT) as version;`;
+        _version = ${col}._version + 1,
+        _updated = datetime('now')
+      RETURNING _id, cast(_version as TEXT) as version, (_version = 1) as inserted;`;
+    },
+    replaceOrInsertOne: <T>(
+      filter: PongoFilter<T> | SQL,
+      document: WithoutId<T>,
+      newId: string,
+    ): SQL => {
+      const col = tableReference;
+      const filterQuery = isSQL(filter)
+        ? filter
+        : constructFilterQuery(filter, serializer);
+
+      return SQL`
+      WITH target AS MATERIALIZED (
+        SELECT COALESCE(
+          (SELECT _id FROM ${col} ${where(filterQuery)} LIMIT 1),
+          ${newId}
+        ) AS _id
+      )
+      INSERT INTO ${col} (_id, data, _version)
+      SELECT
+        target._id,
+        json_patch(${JSONParam.document(document, serializer)}, json_object('_id', target._id, '_version', '1')),
+        1
+      FROM target
+      WHERE 1 = 1
+      ON CONFLICT(_id) DO UPDATE SET
+        data = json_patch(excluded.data, json_object('_id', ${col}._id, '_version', cast(${col}._version + 1 as TEXT))),
+        _version = ${col}._version + 1,
+        _updated = datetime('now')
+      RETURNING _id, cast(_version as TEXT) as version, (_version = 1) as inserted;`;
     },
     updateOne: <T>(
       filter: PongoFilter<T> | SQL,

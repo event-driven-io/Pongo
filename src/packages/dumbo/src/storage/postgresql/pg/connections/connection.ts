@@ -11,7 +11,7 @@ import {
   type InferDbClientFromConnection,
   type SQLTimeouts,
 } from '../../../../core';
-import type { PostgreSQLDriverType } from '../../core';
+import type { PostgreSQLDriverType, PostgreSQLExplain } from '../../core';
 import { mapPostgresError } from '../../core/errors/errorMapper';
 import { pgSQLExecutor } from '../execute';
 import { setTimeouts, restoreTimeouts } from '../execute/timeouts';
@@ -34,7 +34,8 @@ export type PgClientConnection = Connection<
   PgDriverType,
   PgClient,
   DatabaseTransaction<PgClientConnection, PgTransactionOptions>,
-  PgClientConnectionOptions
+  PgClientConnectionOptions,
+  PostgreSQLExplain
 >;
 
 export type PgPoolClientConnection = Connection<
@@ -42,7 +43,8 @@ export type PgPoolClientConnection = Connection<
   PgDriverType,
   PgPoolClient,
   DatabaseTransaction<PgPoolClientConnection, PgTransactionOptions>,
-  PgPoolClientConnectionOptions
+  PgPoolClientConnectionOptions,
+  PostgreSQLExplain
 >;
 
 export type PgConnection = PgPoolClientConnection | PgClientConnection;

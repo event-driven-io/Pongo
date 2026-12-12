@@ -17,6 +17,11 @@ export type PongoCollectionSQLBuilder = {
   insertOne: <T>(document: OptionalUnlessRequiredIdAndVersion<T>) => SQL;
   insertMany: <T>(documents: OptionalUnlessRequiredIdAndVersion<T>[]) => SQL;
   insertOrReplace: <T>(documents: Array<WithId<T>>) => SQL;
+  replaceOrInsertOne: <T>(
+    filter: PongoFilter<T> | SQL,
+    document: WithoutId<T>,
+    newId: string,
+  ) => SQL;
   updateOne: <T>(
     filter: PongoFilter<T> | SQL,
     update: PongoUpdate<T> | SQL,

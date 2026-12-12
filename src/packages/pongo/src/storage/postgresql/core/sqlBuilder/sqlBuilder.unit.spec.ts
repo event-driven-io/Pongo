@@ -432,6 +432,17 @@ describe('postgres collection schema migrations', () => {
       schemaIncludes: 'INSERT INTO crm.users',
     },
     {
+      name: 'replaceOrInsertOne',
+      sql: (builder) =>
+        builder.replaceOrInsertOne<{ email: string; name: string }>(
+          { email: 'a@test' },
+          { email: 'b@test', name: 'B' },
+          'new-id',
+        ),
+      defaultIncludes: 'INSERT INTO users',
+      schemaIncludes: 'INSERT INTO crm.users',
+    },
+    {
       name: 'updateOne',
       sql: (builder) =>
         builder.updateOne<{ email: string; name: string }>(
@@ -659,10 +670,11 @@ describe('insertOrReplace()', () => {
     assert.ok(sql.includes('EXCLUDED.data'), `got: ${sql}`);
     assert.ok(sql.includes('users._version + 1'), `got: ${sql}`);
     assert.ok(
-      sql.includes('RETURNING _id, _version AS version'),
+      sql.includes(
+        'RETURNING _id, _version AS version, (xmax = 0) AS inserted',
+      ),
       `got: ${sql}`,
     );
-    // No writable CTE, no DO NOTHING.
     assert.ok(!sql.includes('DO NOTHING'), `got: ${sql}`);
   });
 
@@ -674,6 +686,37 @@ describe('insertOrReplace()', () => {
     const { params } = formatSQL(query, pgFormatter);
     assert.ok(params.includes('a'));
     assert.ok(params.includes('b'));
+  });
+});
+
+describe('replaceOrInsertOne()', () => {
+  const builder = builderFor(
+    collectionInSchema(DefaultDatabaseSchemaName, 'users'),
+  );
+
+  it('matches by filter and upserts in a single statement with xmax inserted flag', () => {
+    const query = builder.replaceOrInsertOne<{ name: string; age: number }>(
+      { name: 'Alice' },
+      { name: 'Alice', age: 31 },
+      'generated-id',
+    );
+    const { query: sql, params } = formatSQL(query, pgFormatter);
+
+    assert.ok(sql.includes('WITH target AS MATERIALIZED'), `got: ${sql}`);
+    assert.ok(sql.includes('LIMIT 1'), `got: ${sql}`);
+    assert.ok(sql.includes('COALESCE('), `got: ${sql}`);
+    assert.ok(
+      sql.includes('INSERT INTO users (_id, data, _version)'),
+      `got: ${sql}`,
+    );
+    assert.ok(sql.includes('ON CONFLICT(_id) DO UPDATE SET'), `got: ${sql}`);
+    assert.ok(
+      sql.includes(
+        'RETURNING _id, _version AS version, (xmax = 0) AS inserted',
+      ),
+      `got: ${sql}`,
+    );
+    assert.ok(params.includes('generated-id'));
   });
 });
 

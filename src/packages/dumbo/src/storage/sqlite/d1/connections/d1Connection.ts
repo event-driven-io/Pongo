@@ -10,6 +10,7 @@ import {
   sqliteAmbientClientConnection,
   type SQLiteClientOptions,
   type SQLiteDriverType,
+  type SQLiteExplain,
 } from '../../core';
 import { mapD1Error } from '../errors/errorMapper';
 import {
@@ -32,7 +33,8 @@ export type D1Connection = Connection<
   D1DriverType,
   D1Client,
   D1Transaction,
-  D1ConnectionOptions
+  D1ConnectionOptions,
+  SQLiteExplain
 > & {
   d1Session: (constraintOrBookmark?: D1SessionOptions) => Promise<D1Connection>;
   withD1Session: <Result = never>(

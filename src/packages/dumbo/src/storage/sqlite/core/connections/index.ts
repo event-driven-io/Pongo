@@ -18,10 +18,15 @@ import {
   type ConnectionTransactionFactory,
   type SQLCommandOptions,
   type SQLExecutor,
+  type SQLExecutorTypes,
   type InferTimeoutsFromConnection,
 } from '../../../../core';
 import { mapSqliteError } from '../errors';
-import { sqliteSQLExecutor, type SQLiteErrorMapper } from '../execute';
+import {
+  sqliteSQLExecutor,
+  type SQLiteErrorMapper,
+  type SQLiteExplain,
+} from '../execute';
 import {
   sqliteTransaction,
   type SQLiteTransactionMode,
@@ -46,11 +51,11 @@ export type SQLiteParameters =
 export type SQLiteClient<Timeouts extends SQLTimeouts = SQLTimeouts> = {
   connect: () => Promise<void>;
   close: () => Promise<void>;
-} & Omit<SQLExecutor<Timeouts>, 'explain'>;
+} & Omit<SQLExecutor<SQLExecutorTypes<Timeouts, SQLiteExplain>>, 'explain'>;
 
 export type SQLitePoolClient<Timeouts extends SQLTimeouts = SQLTimeouts> = {
   release: () => void;
-} & Omit<SQLExecutor<Timeouts>, 'explain'>;
+} & Omit<SQLExecutor<SQLExecutorTypes<Timeouts, SQLiteExplain>>, 'explain'>;
 
 export type SQLiteClientFactory<
   SQLiteClientType extends SQLiteClient = SQLiteClient,
@@ -85,7 +90,8 @@ export type SQLiteClientConnection<
   DriverType,
   SQLiteClientType,
   TransactionType,
-  ConnectionOptionsType
+  ConnectionOptionsType,
+  SQLiteExplain
 >;
 
 export type SQLitePoolClientConnection<
@@ -100,7 +106,8 @@ export type SQLitePoolClientConnection<
   DriverType,
   SQLitePoolClientType,
   TransactionType,
-  ConnectionOptionsType
+  ConnectionOptionsType,
+  SQLiteExplain
 >;
 
 export type SQLiteConnection<

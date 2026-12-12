@@ -4,6 +4,8 @@ import {
   sqlExecutor,
   type DbSQLExecutor,
   type DbSQLExecutorOptions,
+  type SQLExecutorTypes,
+  type SQLExplain,
   type WithSQLExecutor,
 } from '../execute';
 import type { JSONSerializer } from '../serializer';
@@ -28,15 +30,19 @@ export interface Connection<
   >,
   ConnectionOptionsType extends DatabaseConnectionOptions<DriverType> =
     DatabaseConnectionOptions<DriverType>,
+  Explain extends SQLExplain = SQLExplain,
 >
   extends
-    WithSQLExecutor<NonNullable<ConnectionOptionsType['timeouts']>>,
+    WithSQLExecutor<
+      SQLExecutorTypes<NonNullable<ConnectionOptionsType['timeouts']>, Explain>
+    >,
     WithDatabaseTransactionFactory<Self> {
   driverType: DriverType;
   open: (context?: AbortContext) => Promise<DbClient>;
   close: () => Promise<void>;
   _connectionOptions: ConnectionOptionsType;
   _transactionType: TransactionType;
+  _explain?: Explain;
 }
 
 export type AnyConnection = Connection<
@@ -44,7 +50,8 @@ export type AnyConnection = Connection<
   DatabaseDriverType,
   unknown,
   AnyDatabaseTransaction,
-  DatabaseConnectionOptions
+  DatabaseConnectionOptions,
+  SQLExplain
 >;
 
 export type DatabaseConnectionOptions<
@@ -70,16 +77,26 @@ export type InferTimeoutsFromConnection<C extends AnyConnection> = NonNullable<
   InferConnectionOptionsFromConnection<C>['timeouts']
 >;
 
+export type InferExplainFromConnection<C extends AnyConnection> = NonNullable<
+  C['_explain']
+>;
+
+export type InferExecutorTypesFromConnection<C extends AnyConnection> =
+  SQLExecutorTypes<
+    InferTimeoutsFromConnection<C>,
+    InferExplainFromConnection<C>
+  >;
+
 export type InferDriverTypeFromConnection<C extends AnyConnection> =
   C['driverType'];
 
 export type InferDbClientFromConnection<C extends AnyConnection> =
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  C extends Connection<any, any, infer DC, any, any> ? DC : never;
+  C extends Connection<any, any, infer DC, any, any, any> ? DC : never;
 
 export type InferTransactionFromConnection<C extends AnyConnection> =
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  C extends Connection<any, any, any, infer DT, any> ? DT : never;
+  C extends Connection<any, any, any, infer DT, any, any> ? DT : never;
 
 export type InferTransactionOptionsFromConnection<C extends AnyConnection> =
   InferTransactionOptionsFromTransaction<InferTransactionFromConnection<C>>;
@@ -137,7 +154,7 @@ export type ConnectionSQLExecutor<ConnectionType extends AnyConnection> =
   DbSQLExecutor<
     InferDriverTypeFromConnection<ConnectionType>,
     InferDbClientFromConnection<ConnectionType>,
-    InferTimeoutsFromConnection<ConnectionType>
+    InferExecutorTypesFromConnection<ConnectionType>
   >;
 
 export type CreateConnectionOptions<
@@ -192,7 +209,8 @@ export const createAmbientConnection = <
     InferDriverTypeFromConnection<ConnectionType>,
     InferDbClientFromConnection<ConnectionType>,
     InferTransactionFromConnection<ConnectionType>,
-    InferConnectionOptionsFromConnection<ConnectionType>
+    InferConnectionOptionsFromConnection<ConnectionType>,
+    InferExplainFromConnection<ConnectionType>
   > = {
     driverType,
     open,
@@ -201,7 +219,7 @@ export const createAmbientConnection = <
     execute: sqlExecutor<
       InferDbClientFromConnection<ConnectionType>,
       Executor,
-      InferTimeoutsFromConnection<ConnectionType>
+      InferExecutorTypesFromConnection<ConnectionType>
     >(executor({ serializer }), { connect: open }),
     _connectionOptions: (options.connectionOptions ??
       {}) as InferConnectionOptionsFromConnection<ConnectionType>,
@@ -268,7 +286,8 @@ export const createSingletonConnection = <
     InferDriverTypeFromConnection<ConnectionType>,
     InferDbClientFromConnection<ConnectionType>,
     InferTransactionFromConnection<ConnectionType>,
-    InferConnectionOptionsFromConnection<ConnectionType>
+    InferConnectionOptionsFromConnection<ConnectionType>,
+    InferExplainFromConnection<ConnectionType>
   > = {
     driverType,
     open: getClient,
@@ -277,7 +296,7 @@ export const createSingletonConnection = <
     execute: sqlExecutor<
       InferDbClientFromConnection<ConnectionType>,
       Executor,
-      InferTimeoutsFromConnection<ConnectionType>
+      InferExecutorTypesFromConnection<ConnectionType>
     >(executor({ serializer }), { connect: getClient }),
     _connectionOptions: (options.connectionOptions ??
       {}) as InferConnectionOptionsFromConnection<ConnectionType>,
@@ -325,7 +344,8 @@ export const createTransientConnection = <
     InferDriverTypeFromConnection<ConnectionType>,
     InferDbClientFromConnection<ConnectionType>,
     InferTransactionFromConnection<ConnectionType>,
-    InferConnectionOptionsFromConnection<ConnectionType>
+    InferConnectionOptionsFromConnection<ConnectionType>,
+    InferExplainFromConnection<ConnectionType>
   > = {
     driverType,
     open: openIfNotAborted,
@@ -334,7 +354,7 @@ export const createTransientConnection = <
     execute: sqlExecutor<
       InferDbClientFromConnection<ConnectionType>,
       Executor,
-      InferTimeoutsFromConnection<ConnectionType>
+      InferExecutorTypesFromConnection<ConnectionType>
     >(executor({ serializer }), {
       connect: openIfNotAborted,
     }),
@@ -387,7 +407,8 @@ export const createConnection = <
     InferDriverTypeFromConnection<ConnectionType>,
     InferDbClientFromConnection<ConnectionType>,
     DatabaseTransaction<ConnectionType>,
-    InferConnectionOptionsFromConnection<ConnectionType>
+    InferConnectionOptionsFromConnection<ConnectionType>,
+    InferExplainFromConnection<ConnectionType>
   > = {
     driverType,
     open: getClient,
@@ -396,7 +417,7 @@ export const createConnection = <
     execute: sqlExecutor<
       InferDbClientFromConnection<ConnectionType>,
       Executor,
-      InferTimeoutsFromConnection<ConnectionType>
+      InferExecutorTypesFromConnection<ConnectionType>
     >(executor({ serializer }), { connect: getClient }),
     _connectionOptions: (options.connectionOptions ??
       {}) as InferConnectionOptionsFromConnection<ConnectionType>,

@@ -40,6 +40,7 @@ const stubSQLBuilder: PongoCollectionSQLBuilder = {
   insertOne: emptySQL,
   insertMany: emptySQL,
   insertOrReplace: emptySQL,
+  replaceOrInsertOne: emptySQL,
   updateOne: emptySQL,
   replaceOne: emptySQL,
   updateMany: emptySQL,

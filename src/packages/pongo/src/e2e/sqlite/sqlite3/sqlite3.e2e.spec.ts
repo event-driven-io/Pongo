@@ -2326,6 +2326,8 @@ describe('SQLite MongoDB Compatibility Tests', () => {
       assert.strictEqual(result.successful, true);
       assert.ok(result.modifiedIds.includes(existingId));
       assert.ok(result.modifiedIds.includes(newId));
+      assert.strictEqual(result.upsertedCount, 1);
+      assert.deepStrictEqual(result.upsertedIds, [newId]);
       assert.strictEqual(result.conflictIds.length, 0);
 
       const count = await users.countDocuments({
@@ -2345,6 +2347,144 @@ describe('SQLite MongoDB Compatibility Tests', () => {
       ] as unknown as Array<WithId<User>>;
 
       await assert.rejects(() => users.replaceMany(docs, { upsert: true }));
+    });
+
+    it('replaceOne with non-_id filter replaces matching document without duplicating', async () => {
+      const users = pongoDb.collection<User>('upsertReplaceOneNonId');
+      const existingId = uuid();
+      await users.insertOne({ _id: existingId, name: 'Anita', age: 25 });
+
+      const updateResult = await users.replaceOne(
+        { name: 'Anita' },
+        { name: 'Anita', age: 30 },
+        { upsert: true },
+      );
+
+      assert.strictEqual(updateResult.successful, true);
+      assert.strictEqual(updateResult.matchedCount, 1);
+      assert.strictEqual(updateResult.modifiedCount, 1);
+      assert.strictEqual(updateResult.upsertedCount, 0);
+      assert.strictEqual(updateResult.upsertedId, null);
+      assert.strictEqual(updateResult.nextExpectedVersion, 2n);
+
+      const matches = await users.find({ name: 'Anita' });
+      assert.strictEqual(matches.length, 1);
+      assert.strictEqual(matches[0]!._id, existingId);
+      assert.strictEqual(matches[0]!.age, 30);
+      assert.strictEqual(matches[0]!._version, 2n);
+
+      const insertResult = await users.replaceOne(
+        { name: 'Ghost' },
+        { name: 'Ghost', age: 99 },
+        { upsert: true },
+      );
+      assert.strictEqual(insertResult.successful, true);
+      assert.strictEqual(insertResult.matchedCount, 0);
+      assert.strictEqual(insertResult.modifiedCount, 0);
+      assert.strictEqual(insertResult.upsertedCount, 1);
+      assert.ok(insertResult.upsertedId !== null);
+      assert.strictEqual(insertResult.nextExpectedVersion, 1n);
+    });
+
+    it('concurrent replaceOne calls for the same absent _id report exactly one upsert', async () => {
+      const users = pongoDb.collection<User>('upsertConcurrentReplaceOne');
+      await users.createCollection();
+      const id = uuid();
+      const concurrency = 8;
+
+      const results = await Promise.all(
+        Array.from({ length: concurrency }, (_, index) =>
+          users.replaceOne(
+            { _id: id },
+            { name: `User-${index}`, age: 20 + index },
+            { upsert: true },
+          ),
+        ),
+      );
+
+      assert.strictEqual(
+        results.every((r) => r.successful),
+        true,
+      );
+      assert.strictEqual(
+        results.filter((r) => r.upsertedCount === 1).length,
+        1,
+      );
+      assert.strictEqual(
+        results.filter((r) => r.modifiedCount === 1).length,
+        concurrency - 1,
+      );
+
+      const docs = await users.find({ _id: id });
+      assert.strictEqual(docs.length, 1);
+      assert.strictEqual(docs[0]!._version, BigInt(concurrency));
+    });
+
+    it('tracks insert then update accurately inside a committed transaction and reverts on rollback', async () => {
+      const users = pongoDb.collection<User>('upsertTransactions');
+      const committedId = uuid();
+      const rolledBackId = uuid();
+      const existingId = uuid();
+
+      await users.insertOne({ _id: existingId, name: 'Original', age: 10 });
+
+      const commitSession = client.startSession();
+      try {
+        await commitSession.withTransaction(async () => {
+          const first = await users.replaceOne(
+            { _id: committedId },
+            { name: 'TxUser', age: 20 },
+            { upsert: true, session: commitSession },
+          );
+          assert.strictEqual(first.upsertedCount, 1);
+          assert.strictEqual(first.upsertedId, committedId);
+
+          const second = await users.replaceOne(
+            { name: 'TxUser' },
+            { name: 'TxUser', age: 21 },
+            { upsert: true, session: commitSession },
+          );
+          assert.strictEqual(second.upsertedCount, 0);
+          assert.strictEqual(second.upsertedId, null);
+          assert.strictEqual(second.matchedCount, 1);
+          assert.strictEqual(second.modifiedCount, 1);
+          assert.strictEqual(second.nextExpectedVersion, 2n);
+        });
+      } finally {
+        await commitSession.endSession();
+      }
+
+      const committed = await users.findOne({ _id: committedId });
+      assert.strictEqual(committed?.age, 21);
+      assert.strictEqual(committed?._version, 2n);
+
+      const rollbackSession = client.startSession();
+      try {
+        await assert.rejects(
+          () =>
+            rollbackSession.withTransaction(async () => {
+              await users.replaceOne(
+                { _id: rolledBackId },
+                { name: 'Temp', age: 30 },
+                { upsert: true, session: rollbackSession },
+              );
+              await users.replaceOne(
+                { _id: existingId },
+                { name: 'Mutated', age: 31 },
+                { upsert: true, session: rollbackSession },
+              );
+              throw new Error('force rollback');
+            }),
+          /force rollback/,
+        );
+      } finally {
+        await rollbackSession.endSession();
+      }
+
+      assert.strictEqual(await users.findOne({ _id: rolledBackId }), null);
+      const intact = await users.findOne({ _id: existingId });
+      assert.strictEqual(intact?.name, 'Original');
+      assert.strictEqual(intact?._version, 1n);
     });
   });
 

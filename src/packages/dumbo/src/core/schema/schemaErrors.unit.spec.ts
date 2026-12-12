@@ -4,7 +4,7 @@ import {
   assertRejectsDumboError,
   assertThrowsDumboError,
 } from '../../testing/errorAssertions';
-import type { SQLExecutor } from '../execute';
+import { emptySQLQueryPlan, type SQLExecutor } from '../execute';
 import { registerFormatter, SQL, SQLFormatter } from '../sql';
 import {
   getDefaultMigratorOptionsFromRegistry,
@@ -45,7 +45,7 @@ registerFormatter(databaseTypeWithoutMetadata, alwaysRenderingFormatter);
 registerDefaultMigratorOptions(databaseTypeWithoutMetadata, {});
 
 const noopExecutor = {
-  explain: () => Promise.resolve([]),
+  explain: () => Promise.resolve(emptySQLQueryPlan()),
   query: () => Promise.resolve({ rowCount: 0, rows: [] }),
   batchQuery: () => Promise.resolve([]),
   command: () => Promise.resolve({ rowCount: 0, rows: [] }),

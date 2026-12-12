@@ -297,7 +297,7 @@ describe('SQLite queries with the index they need', () => {
   };
 
   const planOf = async (collection: PongoCollection<Document>, sql: SQL) =>
-    (await collection.sql.explain(sql)).join('\n');
+    (await collection.sql.explain(sql)).lines.join('\n');
 
   const builderOf = (collection: PongoCollection<Document>) =>
     sqliteSQLBuilder(collection.schema.component, JSONSerializer);
@@ -466,7 +466,7 @@ describe('SQLite queries with the index they need', () => {
     );
     expect(Number(await collection.countDocuments(filter))).toBe(3000);
     expect(
-      (plan.join('\n').match(/CORRELATED SCALAR SUBQUERY/g) ?? []).length,
+      (plan.lines.join('\n').match(/CORRELATED SCALAR SUBQUERY/g) ?? []).length,
     ).toBeLessThanOrEqual(1);
   });
 });

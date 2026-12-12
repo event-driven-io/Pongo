@@ -16,6 +16,7 @@ import {
 import type {
   AnyConnection,
   InferDbClientFromConnection,
+  InferExecutorTypesFromConnection,
   InferTimeoutsFromConnection,
   InferTransactionFromConnection,
   WithConnectionFactory,
@@ -36,7 +37,7 @@ export interface ConnectionPool<
   ConnectionType extends AnyConnection = AnyConnection,
 >
   extends
-    WithSQLExecutor<InferTimeoutsFromConnection<ConnectionType>>,
+    WithSQLExecutor<InferExecutorTypesFromConnection<ConnectionType>>,
     WithConnectionFactory<ConnectionType>,
     WithDatabaseTransactionFactory<ConnectionType> {
   driverType: ConnectionType['driverType'];

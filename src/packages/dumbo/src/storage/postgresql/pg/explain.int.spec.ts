@@ -3,7 +3,8 @@ import {
   type SharedPostgreSQLDatabase,
 } from '@event-driven-io/testing/postgresql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { SQL, type SQLExecutor } from '../../../core';
+import { flattenQueryPlanNodes, SQL, type SQLExecutor } from '../../../core';
+import { isPostgreSQLQueryPlan } from '../core';
 import { pgPool, type PgPool } from '.';
 
 describe('PostgreSQL query plans', () => {
@@ -31,7 +32,7 @@ describe('PostgreSQL query plans', () => {
     const plan = await execute.explain(
       SQL`SELECT * FROM explained WHERE id = ${"'; DROP TABLE explained; --"}`,
     );
-    expect(plan.join('\n')).toContain('explained_pkey');
+    expect(plan.lines.join('\n')).toContain('explained_pkey');
   };
 
   it('explains a parameterized query through the pool', async () => {
@@ -74,7 +75,11 @@ describe('PostgreSQL query plans', () => {
 
   it('accepts semicolons inside SQL strings and comments', async () => {
     expect(
-      await pool.execute.explain(SQL`SELECT '; DELETE FROM explained' /* ; */`),
+      (
+        await pool.execute.explain(
+          SQL`SELECT '; DELETE FROM explained' /* ; */`,
+        )
+      ).lines,
     ).not.toEqual([]);
   });
 
@@ -110,7 +115,7 @@ describe('PostgreSQL query plans', () => {
       const plan = await execute.explain(
         SQL`SELECT * FROM transaction_explained WHERE id = ${'one'}`,
       );
-      expect(plan.join('\n')).toContain('transaction_explained');
+      expect(plan.lines.join('\n')).toContain('transaction_explained');
       await assertPlan(execute);
     });
   });
@@ -123,5 +128,45 @@ describe('PostgreSQL query plans', () => {
         abort: { signal: controller.signal },
       }),
     ).rejects.toThrow('explain aborted');
+  });
+
+  it('returns a structured query plan without executing writes by default', async () => {
+    const plan = await pool.execute.explain(
+      SQL`DELETE FROM explained WHERE id = ${'1'}`,
+    );
+
+    expect(isPostgreSQLQueryPlan(plan)).toBe(true);
+    expect(plan.dialect).toBe('PostgreSQL');
+    expect(plan.nodes.length).toBeGreaterThan(0);
+    expect(
+      flattenQueryPlanNodes(plan.nodes).some(
+        (node) => node.indexName === 'explained_pkey',
+      ),
+    ).toBe(true);
+    expect(plan.executionTimeMS).toBeUndefined();
+    expect(
+      (
+        await pool.execute.query(
+          SQL`SELECT value FROM explained WHERE id = ${'1'}`,
+        )
+      ).rows,
+    ).toEqual([{ value: 'original' }]);
+  });
+
+  it('supports PostgreSQL analyze and buffers options with strongly typed return', async () => {
+    const plan = await pool.execute.explain(
+      SQL`SELECT * FROM explained WHERE id = ${'1'}`,
+      { analyze: true, buffers: true },
+    );
+
+    expect(plan.dialect).toBe('PostgreSQL');
+    expect(typeof plan.planningTimeMS).toBe('number');
+    expect(typeof plan.executionTimeMS).toBe('number');
+    expect(plan.buffers?.total).toBeGreaterThan(0);
+    expect(
+      flattenQueryPlanNodes(plan.nodes).some(
+        (node) => node.indexName === 'explained_pkey',
+      ),
+    ).toBe(true);
   });
 });

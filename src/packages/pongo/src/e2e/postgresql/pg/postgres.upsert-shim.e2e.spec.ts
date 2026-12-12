@@ -128,6 +128,45 @@ describe('Upsert Shim Parity Tests', () => {
       assert.strictEqual(pongoResult.matchedCount, mongoResult.matchedCount);
       assert.strictEqual(pongoResult.modifiedCount, mongoResult.modifiedCount);
     });
+
+    it('replacing by non-_id filter matches MongoDB shape without duplicating', async () => {
+      const pongoCollection = pongoDb.collection<User>(
+        'replaceUpsertByFilterReplace',
+      );
+      const mongoCollection = mongoDb.collection<User>(
+        'replaceUpsertByFilterReplace',
+      );
+
+      const doc = { name: 'Perdita', age: 4 };
+      await pongoCollection.insertOne(doc);
+      await mongoCollection.insertOne(doc);
+
+      const replacement = { name: 'Perdita', age: 5 };
+      const pongoResult = await pongoCollection.replaceOne(
+        { name: 'Perdita' },
+        replacement,
+        { upsert: true },
+      );
+      const mongoResult = await mongoCollection.replaceOne(
+        { name: 'Perdita' },
+        replacement,
+        { upsert: true },
+      );
+
+      assert.strictEqual(pongoResult.upsertedId, null);
+      assert.strictEqual(pongoResult.upsertedCount, 0);
+      assert.strictEqual(pongoResult.matchedCount, 1);
+      assert.strictEqual(pongoResult.modifiedCount, 1);
+
+      assert.strictEqual(pongoResult.upsertedCount, mongoResult.upsertedCount);
+      assert.strictEqual(pongoResult.matchedCount, mongoResult.matchedCount);
+      assert.strictEqual(pongoResult.modifiedCount, mongoResult.modifiedCount);
+
+      assert.strictEqual(
+        await pongoCollection.countDocuments({ name: 'Perdita' }),
+        1,
+      );
+    });
   });
 
   describe('updateOne without upsert', () => {

@@ -56,7 +56,10 @@
     "bench": "run-s bench:sqlite bench:postgresql",
     "bench:postgresql": "node --import tsx packages/dumbo/src/benchmarks/postgresql.bench.ts",
     "bench:sqlite": "node --import tsx packages/dumbo/src/benchmarks/sqlite.bench.ts",
-    "bench:pongo:postgresql": "node --import tsx packages/pongo/src/benchmarks/postgresql.bench.ts"
+    "bench:pongo:postgresql": "node --import tsx packages/pongo/src/benchmarks/postgresql.bench.ts",
+    "bench:pongo:sqlite": "node --import tsx packages/pongo/src/benchmarks/sqlite.bench.ts",
+    "bench:pongo:filters": "node --import tsx packages/pongo/src/benchmarks/filters.bench.ts",
+    "bench:pongo:upsert": "node --import tsx packages/pongo/src/benchmarks/upsert.bench.ts"
   },
   "repository": {
     "type": "git",

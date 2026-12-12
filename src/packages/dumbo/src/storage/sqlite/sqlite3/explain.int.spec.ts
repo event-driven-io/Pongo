@@ -2,7 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { SQL, type SQLExecutor } from '../../../core';
+import { flattenQueryPlanNodes, SQL, type SQLExecutor } from '../../../core';
+import { isSQLiteQueryPlan } from '../core';
 import { sqlite3Pool, type Sqlite3Pool } from '.';
 
 for (const storage of ['memory', 'file']) {
@@ -33,7 +34,7 @@ for (const storage of ['memory', 'file']) {
       const plan = await execute.explain(
         SQL`SELECT * FROM explained WHERE id = ${"'; DROP TABLE explained; --"}`,
       );
-      expect(plan.join('\n')).toContain('sqlite_autoindex_explained_1');
+      expect(plan.lines.join('\n')).toContain('sqlite_autoindex_explained_1');
     };
 
     it('explains a parameterized query through the pool', async () => {
@@ -70,7 +71,7 @@ for (const storage of ['memory', 'file']) {
         const plan = await pool.execute.explain(
           SQL`SELECT * FROM transaction_explained WHERE id = ${'one'}`,
         );
-        expect(plan.join('\n')).toContain(
+        expect(plan.lines.join('\n')).toContain(
           'sqlite_autoindex_transaction_explained_1',
         );
         await assertPlan(execute);
@@ -86,6 +87,25 @@ for (const storage of ['memory', 'file']) {
           abort: { signal: controller.signal },
         }),
       ).rejects.toThrow('explain aborted');
+    });
+
+    it('returns a structured SQLite query plan with nodes and rows', async () => {
+      const plan = await pool.execute.explain(
+        SQL`DELETE FROM explained WHERE id = ${'one'}`,
+      );
+
+      expect(isSQLiteQueryPlan(plan)).toBe(true);
+      expect(plan.dialect).toBe('SQLite');
+      expect(plan.lines.length).toBeGreaterThan(0);
+      expect(
+        flattenQueryPlanNodes(plan.nodes).some(
+          (node) => node.indexName === 'sqlite_autoindex_explained_1',
+        ),
+      ).toBe(true);
+      expect(plan.rows.length).toBeGreaterThan(0);
+      expect(
+        (await pool.execute.query(SQL`SELECT value FROM explained`)).rows,
+      ).toEqual([{ value: 'original' }]);
     });
   });
 }
