@@ -23,7 +23,11 @@ import assert from 'node:assert';
 import { describe, it } from 'vitest';
 import type { PongoCollectionSQLBuilder } from '../collection';
 import { pongoSession } from '../pongoSession';
-import type { CollectionOperationOptions, PongoCollection } from '../typing';
+import type {
+  CollectionOperationOptions,
+  PongoCollection,
+  PongoDb,
+} from '../typing';
 import {
   pongoSchema,
   type PongoDbSchema,
@@ -151,7 +155,7 @@ const createTestDb = <
     },
   } as unknown as ConnectionPool;
 
-  const db = PongoDatabase<PongoDbWithSchema<Definition>>({
+  const db = PongoDatabase<PongoDb>({
     databaseName: 'test',
     pool,
     serializer: JSONSerializer,
@@ -166,7 +170,7 @@ const createTestDb = <
         }),
     },
     sqlBuilderFor: () => stubSQLBuilder,
-  });
+  }) as PongoDbWithSchema<Definition>;
 
   return {
     db,

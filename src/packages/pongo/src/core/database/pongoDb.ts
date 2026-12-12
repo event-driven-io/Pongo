@@ -65,7 +65,9 @@ export type PongoDatabaseOptions<
 
 export const PongoDatabase = <
   Database extends AnyPongoDb = AnyPongoDb,
-  DumboType extends Dumbo = Dumbo,
+  DumboType extends Dumbo & { driverType: Database['driverType'] } = Dumbo & {
+    driverType: Database['driverType'];
+  },
 >(
   options: PongoDatabaseOptions<DumboType>,
 ): Database => {
@@ -97,7 +99,7 @@ export const PongoDatabase = <
     ).query<T>(sql, options);
   };
 
-  const driverType = pool.driverType as Database['driverType'];
+  const driverType = pool.driverType;
   const defaultTransactionOptions = options.transactionOptions;
   const pongoTransactionOptions = (
     transactionOptions?: PongoTransactionOptionsFor<DumboType>,

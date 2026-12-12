@@ -371,7 +371,7 @@ export interface PongoCollection<
   rename(
     newName: string,
     options?: CollectionOperationOptions,
-  ): Promise<PongoCollection<T>>;
+  ): Promise<PongoCollection<T, Explain>>;
   handle(
     id: string | DocumentCommandHandlerInput,
     handle: DocumentHandler<T>,

@@ -10,7 +10,6 @@ import {
   type AnyDatabaseComponent,
   type AnyDatabaseSchemaComponent,
   type DatabaseComponent,
-  type DatabaseDriverType,
   type DatabaseExtensions,
   type DatabaseSchemaComponent,
   type DatabaseTables,
@@ -26,11 +25,11 @@ import {
 } from '@event-driven-io/dumbo';
 import {
   objectEntries,
+  type AnyPongoDb,
   type InferExplainFromPongoDb,
   type PongoClient,
   type PongoCollection,
   type PongoDb,
-  type PongoDbCapabilities,
   type PongoDocument,
 } from '../typing';
 import { PongoError } from '../errors';
@@ -222,31 +221,30 @@ export type PongoSchemaCollectionsMap<
 
 export type PongoDbWithSchema<
   Definition extends PongoDbSchema,
-  DriverType extends DatabaseDriverType = DatabaseDriverType,
-  Explain extends SQLExplain = SQLExplain,
-> = PongoDb<DriverType, PongoDbCapabilities<Explain>> &
-  CollectionsMap<Definition['tables'], keyof PongoDb, Explain> &
-  PongoSchemaCollectionsMap<Definition['schemas'], Explain>;
+  Database extends AnyPongoDb = AnyPongoDb,
+> = Database &
+  CollectionsMap<
+    Definition['tables'],
+    keyof PongoDb,
+    InferExplainFromPongoDb<Database>
+  > &
+  PongoSchemaCollectionsMap<
+    Definition['schemas'],
+    InferExplainFromPongoDb<Database>
+  >;
 
 export type DBsMap<
   Databases extends Readonly<Record<string, PongoDbSchema>>,
-  DriverType extends DatabaseDriverType = DatabaseDriverType,
-  Database extends PongoDb<DriverType> = PongoDb<DriverType>,
+  Database extends AnyPongoDb = AnyPongoDb,
 > = {
-  [Key in keyof Databases]: PongoDbWithSchema<
-    Databases[Key],
-    DriverType,
-    InferExplainFromPongoDb<Database>
-  > &
-    Database;
+  [Key in keyof Databases]: PongoDbWithSchema<Databases[Key], Database>;
 };
 
 export type PongoClientWithSchema<
   Schema extends PongoClientSchema,
-  DriverType extends DatabaseDriverType = DatabaseDriverType,
-  Database extends PongoDb<DriverType> = PongoDb<DriverType>,
-> = DBsMap<Schema['dbs'], DriverType, Database> &
-  PongoClient<DriverType, Database>;
+  Database extends AnyPongoDb = AnyPongoDb,
+> = DBsMap<Schema['dbs'], Database> &
+  PongoClient<Database['driverType'], Database>;
 
 export type PongoCollation = Readonly<{ locale: 'simple' | (string & {}) }>;
 
