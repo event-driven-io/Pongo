@@ -110,5 +110,5 @@ export const sqliteTransaction =
       },
     };
 
-    return transaction as InferTransactionFromConnection<ConnectionType>;
+    return transaction;
   };
