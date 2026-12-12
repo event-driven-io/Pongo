@@ -35,7 +35,7 @@ Run development commands from `src`.
 - Do not run `npm run build` unless the user explicitly requests a complete package build.
 - Use `npm run agent:check` to apply formatting and lint fixes, then type-check.
 - Use `npm run docs:build` to build the documentation.
-- Use `npm run version:set -- --pongo <version> --dumbo <version>` to bump versions, for example `--pongo 0.17.0-rc.4 --dumbo 0.13.0-rc.4`. Pass only the versions that change. It sets the package versions, the pins between packages and the Pongo shell version, then refreshes the lockfile. Do not edit versions by hand. If a new file has to carry a version, add it to `scripts/setVersion.ts`.
+- Use `npm run version:set -- --pongo <version> --dumbo <version>` to bump versions, for example `--pongo 0.17.0-rc.4 --dumbo 0.13.0-rc.4`. Pass only the versions that change. It sets the package versions, the pins between packages and the Pongo shell version, then refreshes the lockfile. Do not edit versions by hand. If a new file has to carry a version, add it to `scripts/version/setVersion.ts`.
 
 ### Testing
 
