@@ -165,7 +165,16 @@ describe('SQLite JSON fields', () => {
         format(
           SQL`${SQL.json.elements(SQL.json.asArray(tags), { alias: 'item' })}`,
         ),
-        "json_each(CASE WHEN json_type(data, '$.tags') = 'array' THEN json_extract(data, '$.tags') ELSE json_array(json_extract(data, '$.tags')) END) AS item",
+        "json_each(CASE WHEN json_type(data, '$.tags') = 'array' THEN json_extract(data, '$.tags') ELSE json_array(data -> '$.tags') END) AS item",
+      );
+    });
+
+    it('keeps booleans and objects of a field that is not an array as JSON', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.asArray(SQL.json.field('data', ['profile', 'active']))}`,
+        ),
+        "CASE WHEN json_type(data, '$.profile.active') = 'array' THEN json_extract(data, '$.profile.active') ELSE json_array(data -> '$.profile.active') END",
       );
     });
 
@@ -268,6 +277,15 @@ describe('SQLite JSON fields', () => {
         "json_set(json_remove(data, '$.profile.age'), '$.profile.name', json(?))",
       );
       assert.deepStrictEqual(params, ['"Ann"']);
+    });
+
+    it('turns a listed element into its JSON value', () => {
+      assert.strictEqual(
+        format(
+          SQL`SELECT json_group_array(${SQL.json.of(SQL.json.element('item'))}) FROM ${SQL.json.elements(tags, { alias: 'item' })}`,
+        ),
+        "SELECT json_group_array(item.json -> item.fullkey) FROM json_each(data, '$.tags') AS item",
+      );
     });
 
     it('sets a value computed in SQL', () => {

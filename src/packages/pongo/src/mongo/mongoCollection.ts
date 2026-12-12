@@ -65,6 +65,7 @@ import {
   type CollectionOperationOptions,
   type DocumentHandler,
   type HandleOptions,
+  type PongoAggregationStage,
   type PongoCollection,
   type PongoFilter,
   type FindOptions as PongoFindOptions,
@@ -544,10 +545,15 @@ export class Collection<T extends Document> implements MongoCollection<T> {
     ) as Promise<WithId<T> | null>;
   }
   aggregate<T extends Document = Document>(
-    _pipeline?: Document[],
-    _options?: AggregateOptions,
+    pipeline?: Document[],
+    options?: AggregateOptions & Abortable,
   ): AggregationCursor<T> {
-    throw new NotImplementedError();
+    return new FindCursor(
+      this.collection.aggregate(
+        (pipeline ?? []) as PongoAggregationStage[],
+        toCollectionOperationOptions(options),
+      ),
+    ) as unknown as AggregationCursor<T>;
   }
   watch<
     TLocal extends Document = T,

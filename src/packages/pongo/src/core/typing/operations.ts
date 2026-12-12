@@ -297,11 +297,29 @@ export type CollectionExplainOptions<ExplainOptions = unknown> =
       : [ExplainOptions] extends [object]
         ? ExplainOptions
         : unknown);
+export type PongoSort = { [field: string]: 1 | -1 };
+
 export type FindOptions = {
   limit?: number;
   skip?: number;
-  sort?: { [field: string]: 1 | -1 };
+  sort?: PongoSort;
 } & CollectionOperationOptions;
+
+export type PongoLookup = {
+  from: string;
+  localField: string;
+  foreignField: string;
+  as: string;
+};
+
+export type PongoAggregationStage =
+  | { $match: PongoFilter<PongoDocument> }
+  | { $lookup: PongoLookup }
+  | { $sort: PongoSort }
+  | { $skip: number }
+  | { $limit: number };
+
+export type AggregateOptions = CollectionOperationOptions;
 
 export interface PongoCollection<
   T extends PongoDocument,
@@ -367,6 +385,10 @@ export interface PongoCollection<
     filter?: PongoFilter<T> | SQL,
     options?: CollectionOperationOptions,
   ): Promise<number | bigint>;
+  aggregate<Result extends PongoDocument = PongoDocument>(
+    pipeline: PongoAggregationStage[],
+    options?: AggregateOptions,
+  ): Promise<WithIdAndVersion<Result>[]>;
   drop(options?: CollectionOperationOptions): Promise<boolean>;
   rename(
     newName: string,

@@ -235,7 +235,7 @@ export type SQLTag = {
       value: unknown,
     ) => SQLJSONSet;
     /** Turns an SQL value into a JSON value. */
-    of: (value: SQL) => SQLJSONOf;
+    of: (value: SQL | SQLJSONElement) => SQLJSONOf;
     /**
      * Adds a value to the end of an array, starting an array when there is
      * none. Plain values are bound as JSON; SQL and tokens are used as they are.
@@ -528,8 +528,12 @@ export const SQL: SQLTag = withProps(createSQL, {
         path: jsonPath(path),
         value,
       }),
-    of: (value: SQL): SQLJSONOf =>
-      SQLJSONOf.from({ value: value as unknown as TokenizedSQL }),
+    of: (value: SQL | SQLJSONElement): SQLJSONOf =>
+      SQLJSONOf.from({
+        value: SQLJSONElement.check(value)
+          ? value
+          : (value as unknown as TokenizedSQL),
+      }),
     append: (array: JSONValue, value: unknown): SQLJSONAppend =>
       SQLJSONAppend.from({ array: jsonValue(array), value }),
     increment: (value: JSONValue, by: number | bigint): SQLJSONIncrement =>

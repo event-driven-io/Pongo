@@ -4,7 +4,7 @@ import { acquireContainer, releaseContainer } from '../sharedContainer';
 
 export const setup = async (project: TestProject): Promise<void> => {
   const container = await acquireContainer('mongodb', () =>
-    new MongoDBContainer('mongo:6.0.12').start(),
+    new MongoDBContainer('mongo:8.3.18').start(),
   );
 
   project.provide(

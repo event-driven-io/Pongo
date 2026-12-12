@@ -2,14 +2,18 @@ import type { JSONSerializer } from '@event-driven-io/dumbo';
 import {
   JSONParam,
   SQL,
+  type JSONFieldOptions,
+  type JSONValueTypeName,
   type SQLJSONElement,
   type SQLJSONField,
+  type SQLTableReference,
 } from '@event-driven-io/dumbo';
 import {
   NotImplementedError,
   OperatorMap,
   type PongoDocument,
   type PongoFilter,
+  type PongoLookup,
 } from '../../../../../core';
 import {
   createFilterQueryBuilder,
@@ -763,4 +767,122 @@ const handleMetadataOperator = (
     default:
       throw new NotImplementedError(`Unsupported operator: ${operator}`);
   }
+};
+
+const jsonArray = (json: string): SQL =>
+  SQL`${SQL.json.value(SQL.literal(json))}`;
+
+export const lookupDocuments = (
+  alias: string,
+  { localField, foreignField, as }: PongoLookup,
+  target: SQLTableReference | undefined,
+  serializer: JSONSerializer,
+): SQL =>
+  withValueAt(
+    SQL`${SQL.plain(alias)}.data`,
+    as.split('.'),
+    target
+      ? joinedDocuments(
+          localValues(alias, localField),
+          foreignField,
+          target,
+          SQL`${SQL.plain(`${alias}_from`)}`,
+          serializer,
+        )
+      : jsonArray('[]'),
+  );
+
+const withValueAt = (
+  document: SQL,
+  [key, ...rest]: string[],
+  value: SQL,
+): SQL => {
+  const child = SQL.json.field(document, [key!], {
+    type: SQL.column.type.JSONB(),
+  });
+  return SQL`${SQL.json.set(
+    document,
+    [key!],
+    rest.length
+      ? withValueAt(
+          SQL`(CASE WHEN ${SQL.json.isType(child, 'value_type:json:object')} THEN ${child} ELSE ${jsonArray('{}')} END)`,
+          rest,
+          value,
+        )
+      : value,
+  )}`;
+};
+
+const localValues = (alias: string, path: string): SQL =>
+  path === '_version'
+    ? SQL`jsonb_build_array(${SQL.plain(alias)}._version)`
+    : SQL`COALESCE(NULLIF(jsonb_path_query_array(${SQL.plain(alias)}.data, ${`${SQL.json.path(path)}[*]`}::jsonpath), ${jsonArray('[]')}), ${jsonArray('[null]')})`;
+
+const localKey = SQL.json.element('local_key');
+
+const localKeys = (
+  values: SQL,
+  condition: SQL,
+  options: JSONFieldOptions = {},
+): SQL =>
+  SQL`ARRAY(SELECT ${SQL.json.field(SQL`${localKey}`, [], options)} FROM ${SQL.json.elements(values, { alias: 'local_key' })} WHERE ${condition})`;
+
+const metadataMatches = (
+  path: '_id' | '_version',
+  values: SQL,
+  foreign: SQL,
+): SQL =>
+  path === '_id'
+    ? SQL`${foreign}._id = ANY(${localKeys(values, SQL`${SQL.json.isType(localKey, 'value_type:json:string')}`)})`
+    : SQL`${foreign}._version = ANY(${localKeys(
+        values,
+        SQL`${SQL.json.isType(localKey, 'value_type:json:number')}`,
+        { type: SQL.column.type.Numeric },
+      )})`;
+
+const joinedDocuments = (
+  values: SQL,
+  foreignField: string,
+  tableReference: SQLTableReference,
+  foreign: SQL,
+  serializer: JSONSerializer,
+): SQL => {
+  const matches = isMetadataPath(foreignField)
+    ? metadataMatches(foreignField, values, foreign)
+    : foreignValueMatches(values, documentField(foreignField), serializer);
+  const joined = SQL.json.merge(
+    SQL`${foreign}.data`,
+    SQL`jsonb_build_object('_id', ${foreign}._id, '_version', ${foreign}._version)`,
+  );
+  return SQL`(SELECT COALESCE(jsonb_agg(${joined}), ${jsonArray('[]')})
+    FROM ${tableReference} AS ${foreign}
+    WHERE ${matches})`;
+};
+
+const scalarItem = '@.type() != "array" && @.type() != "object"';
+
+const foreignValueMatches = (
+  values: SQL,
+  field: DocumentField,
+  serializer: JSONSerializer,
+): SQL => {
+  const foreignValue = SQL.json.element('foreign_value');
+  const structured: JSONValueTypeName[] = [
+    'value_type:json:object',
+    'value_type:json:array',
+  ];
+  const exact = SQL`(jsonb_path_exists(data, ${`${field.jsonPath} ? (${scalarItem} && @ == $keys[*])`}::jsonpath, jsonb_build_object('keys', jsonb_path_query_array(${values}, ${`$ ? (${scalarItem})`}::jsonpath)))
+    OR (${SQL.json.contains(values, '[null]')} AND ${equalityMatches(field, null, serializer)})
+    OR (${SQL.json.matchesPath(values, '$ ? (@.type() == "object" || @.type() == "array")')} AND EXISTS (
+      SELECT 1 FROM ${SQL.json.elements(SQL`jsonb_path_query_array(data, ${field.jsonPath}::jsonpath) || jsonb_path_query_array(data, ${`${field.jsonPath}[*]`}::jsonpath)`, { alias: 'foreign_value' })}
+      WHERE ${SQL.json.isType(foreignValue, structured)} AND EXISTS (
+        SELECT 1 FROM ${SQL.json.elements(values, { alias: 'local_key' })}
+        WHERE ${localKey} = ${foreignValue}))))`;
+  const mayBeMissing = field.traversesArrays
+    ? SQL`TRUE`
+    : SQL`${SQL.json.contains(values, '[null]')}`;
+  return SQL`(${field.text} = ANY(${localKeys(values, SQL`NOT ${SQL.json.isType(localKey, 'value_type:json:null')}`)})
+    OR ${SQL.json.mayBeArray(field.textField)}
+    OR (${field.text} IS NULL AND ${mayBeMissing}))
+    AND ${exact}`;
 };
