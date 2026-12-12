@@ -154,10 +154,7 @@ export type SQLitePoolOptions<
 
 export type SQLitePool<
   SQLiteConnectionType extends AnySQLiteConnection = AnySQLiteConnection,
-> =
-  | SQLiteAmbientConnectionPool<SQLiteConnectionType>
-  | SQLiteSingletonConnectionPool<SQLiteConnectionType>
-  | SQLiteAlwaysNewConnectionPool<SQLiteConnectionType>;
+> = ConnectionPool<SQLiteConnectionType>;
 
 export type SQLitePoolFactoryOptions<
   SQLiteConnectionType extends AnySQLiteConnection,

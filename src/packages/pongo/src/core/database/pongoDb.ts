@@ -2,7 +2,6 @@ import type { JSONSerializer, SQL } from '@event-driven-io/dumbo';
 import {
   DefaultDatabaseSchemaName,
   schemaComponentMigrator,
-  type DatabaseDriverType,
   type Dumbo,
   type MigrationStyle,
   type MigratorOptions,
@@ -10,6 +9,7 @@ import {
   type QueryResult,
   type QueryResultRow,
   type SQLCommandOptions,
+  type SQLExplain,
   type SQLQueryOptions,
 } from '@event-driven-io/dumbo';
 import { pongoCache, type CacheConfig, type PongoCache } from '../cache';
@@ -24,16 +24,14 @@ import type { PongoNestedTransactionOptions } from '../pongoTransaction';
 import type { PongoCollectionComponent, PongoDbSchema } from '../schema';
 import type {
   AnyPongoDb,
+  CollectionExplainOptions,
   CollectionOperationOptions,
   PongoDb,
   PongoMigrationOptions,
 } from '../typing';
 import { PongoDatabaseComponent } from './pongoDatabaseComponent';
 
-type PongoTransactionOptionsFor<
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  DumboType extends Dumbo<DatabaseDriverType, any>,
-> =
+type PongoTransactionOptionsFor<DumboType extends Dumbo> =
   NonNullable<
     Parameters<DumboType['transaction']>[0]
   > extends PongoNestedTransactionOptions
@@ -41,12 +39,7 @@ type PongoTransactionOptionsFor<
     : PongoNestedTransactionOptions;
 
 export type PongoDatabaseOptions<
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  DumboType extends Dumbo<DatabaseDriverType, any> = Dumbo<
-    DatabaseDriverType,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    any
-  >,
+  DumboType extends Dumbo = Dumbo,
   Definition extends PongoDbSchema = PongoDbSchema,
 > = {
   databaseName: string;
@@ -72,12 +65,7 @@ export type PongoDatabaseOptions<
 
 export const PongoDatabase = <
   Database extends AnyPongoDb = AnyPongoDb,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  DumboType extends Dumbo<Database['driverType'], any> = Dumbo<
-    Database['driverType'],
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    any
-  >,
+  DumboType extends Dumbo = Dumbo,
 >(
   options: PongoDatabaseOptions<DumboType>,
 ): Database => {
@@ -236,6 +224,25 @@ export const PongoDatabase = <
       renameCollection: databaseComponent.renameCollection,
     },
     sql: {
+      async explain<Explain extends SQLExplain = SQLExplain>(
+        sql: SQL,
+        options?: CollectionExplainOptions<Explain['options']>,
+      ): Promise<Explain['plan']> {
+        const {
+          session: _session,
+          skipCache: _skipCache,
+          timeoutMS: _timeoutMS,
+          abort,
+          ...explainOptions
+        } = options ?? {};
+        return (
+          await transactionExecutorOrDefault(db, options, pool.execute)
+        ).explain(sql, {
+          ...explainOptions,
+          timeoutMS: timeoutMSOf(options),
+          abort,
+        });
+      },
       async query<Result extends QueryResultRow = QueryResultRow>(
         sql: SQL,
         options?: CollectionOperationOptions & SQLQueryOptions,

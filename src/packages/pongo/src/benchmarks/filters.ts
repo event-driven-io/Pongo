@@ -206,15 +206,11 @@ export const runFilterBenchmarks = async (
           [
             {
               name: 'no index',
-              plan: await db.explainQuery(
-                plain,
-                db.sqlBuilderFor(plain).find(filter),
-              ),
+              plan: await db.explainQuery(db.sqlBuilderFor(plain).find(filter)),
             },
             {
               name: 'indexed',
               plan: await db.explainQuery(
-                indexed,
                 db.sqlBuilderFor(indexed).find(filter),
               ),
             },

@@ -7,6 +7,7 @@ import {
   type PgPool,
   type PgPoolOptions,
   type PgTransactionOptions,
+  type PostgreSQLExplain,
 } from '@event-driven-io/dumbo/pg';
 import type { JSONSerializer } from '@event-driven-io/dumbo';
 import {
@@ -15,6 +16,7 @@ import {
   pongoDriverRegistry,
   type DistributiveOmit,
   type PongoDb,
+  type PongoDbCapabilities,
   type PongoDriver,
   type PongoDriverOptions,
   withPongoTransactionOptions,
@@ -62,7 +64,7 @@ export type PgDatabaseDriverOptions =
   | PgAmbientConnectionDriverOptions;
 
 const pgPongoDriver: PongoDriver<
-  PongoDb<PgDriverType>,
+  PongoDb<PgDriverType, PongoDbCapabilities<PostgreSQLExplain>>,
   typeof dumboDriver,
   PgDatabaseDriverOptions
 > = {

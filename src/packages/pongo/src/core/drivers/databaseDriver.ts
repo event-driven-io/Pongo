@@ -10,7 +10,7 @@ import type {
 } from '@event-driven-io/dumbo';
 import type { CacheConfig, PongoCache } from '../cache';
 import type { PongoDbSchema } from '../schema';
-import type { AnyPongoDb, PongoDb } from '../typing';
+import type { AnyPongoDb } from '../typing';
 
 export type PongoDriverOptions<
   DumboDriver extends AnyDumboDatabaseDriver = AnyDumboDatabaseDriver,
@@ -59,7 +59,7 @@ export interface PongoDriver<
   readonly dumboDriver: DumboDriver;
   databaseFactory<Definition extends PongoDbSchema = PongoDbSchema>(
     options: PongoDatabaseFactoryOptions<Definition, DriverOptions>,
-  ): Database & PongoDb<Database['driverType']>;
+  ): Database;
 }
 
 export type AnyPongoDriver = PongoDriver<

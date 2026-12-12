@@ -1,7 +1,7 @@
 import assert from 'node:assert';
 import { describe, it } from 'vitest';
 import { emptySQLQueryPlan } from '../execute';
-import type { AnyConnection, Connection } from './connection';
+import type { AnyConnection, Connection, ConnectionTypes } from './connection';
 import { InvalidOperationError } from '../errors';
 import {
   assertRejectsDumboError,
@@ -25,9 +25,11 @@ const fakeDriverType = 'fake-driver' as unknown as AnyConnection['driverType'];
 
 type TestConnection = Connection<
   TestConnection,
-  AnyConnection['driverType'],
-  unknown,
-  DatabaseTransaction<TestConnection, DatabaseTransactionOptions>
+  ConnectionTypes<
+    AnyConnection['driverType'],
+    unknown,
+    DatabaseTransaction<TestConnection, DatabaseTransactionOptions>
+  >
 >;
 
 const abortedOptions = () => {
@@ -93,7 +95,6 @@ const makeConnection = (): TestConnection =>
     transaction: () => makeTransaction(),
     withTransaction: makeTransaction().withTransaction,
     _connectionOptions: {},
-    _transactionType: makeTransaction(),
   }) satisfies TestConnection;
 
 describe('transactionNestingCounter', () => {

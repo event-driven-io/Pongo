@@ -8,7 +8,7 @@ import {
   type DbSQLExecutor,
   type QueryResult,
   type QueryResultRow,
-  type SQLExecutorTypes,
+  type SQLExecutorCapabilities,
   type SQLQueryOptions,
 } from '../../../../core';
 import {
@@ -64,7 +64,7 @@ export const pgExecute = async <Result = void>(
 export type PgSQLExecutor = DbSQLExecutor<
   PgDriverType,
   PgClientOrPoolClient,
-  SQLExecutorTypes<PgTimeouts, PostgreSQLExplain>
+  SQLExecutorCapabilities<PgTimeouts, PostgreSQLExplain>
 >;
 
 export const pgSQLExecutor = ({

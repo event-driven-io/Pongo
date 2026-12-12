@@ -17,6 +17,7 @@ import {
   type IndexComponent,
   type IndexSQLContext,
   type SchemaExtensions,
+  type SQLExplain,
   type SQLObjectName,
   type SQL as SQLStatement,
   type TableComponent,
@@ -25,9 +26,11 @@ import {
 } from '@event-driven-io/dumbo';
 import {
   objectEntries,
+  type InferExplainFromPongoDb,
   type PongoClient,
   type PongoCollection,
   type PongoDb,
+  type PongoDbCapabilities,
   type PongoDocument,
 } from '../typing';
 import { PongoError } from '../errors';
@@ -187,13 +190,14 @@ type DocumentOf<Collection extends PongoCollectionComponent> =
 export type CollectionsMap<
   Tables extends DatabaseTables,
   Excluded extends PropertyKey = never,
+  Explain extends SQLExplain = SQLExplain,
 > = {
   [
     Key in keyof Tables as Tables[Key] extends PongoCollectionComponent
       ? Exclude<Key, Excluded>
       : never
   ]: Tables[Key] extends PongoCollectionComponent
-    ? PongoCollection<DocumentOf<Tables[Key]>>
+    ? PongoCollection<DocumentOf<Tables[Key]>, Explain>
     : never;
 };
 
@@ -205,6 +209,7 @@ type HasPongoCollections<Tables extends DatabaseTables> = [
 
 export type PongoSchemaCollectionsMap<
   Schemas extends AnyDatabaseComponent['schemas'],
+  Explain extends SQLExplain = SQLExplain,
 > = {
   [
     Key in keyof Schemas as HasPongoCollections<
@@ -212,22 +217,27 @@ export type PongoSchemaCollectionsMap<
     > extends true
       ? Exclude<Key, keyof PongoDb>
       : never
-  ]: CollectionsMap<Schemas[Key]['tables']>;
+  ]: CollectionsMap<Schemas[Key]['tables'], never, Explain>;
 };
 
 export type PongoDbWithSchema<
   Definition extends PongoDbSchema,
   DriverType extends DatabaseDriverType = DatabaseDriverType,
-> = PongoDb<DriverType> &
-  CollectionsMap<Definition['tables'], keyof PongoDb> &
-  PongoSchemaCollectionsMap<Definition['schemas']>;
+  Explain extends SQLExplain = SQLExplain,
+> = PongoDb<DriverType, PongoDbCapabilities<Explain>> &
+  CollectionsMap<Definition['tables'], keyof PongoDb, Explain> &
+  PongoSchemaCollectionsMap<Definition['schemas'], Explain>;
 
 export type DBsMap<
   Databases extends Readonly<Record<string, PongoDbSchema>>,
   DriverType extends DatabaseDriverType = DatabaseDriverType,
   Database extends PongoDb<DriverType> = PongoDb<DriverType>,
 > = {
-  [Key in keyof Databases]: PongoDbWithSchema<Databases[Key], DriverType> &
+  [Key in keyof Databases]: PongoDbWithSchema<
+    Databases[Key],
+    DriverType,
+    InferExplainFromPongoDb<Database>
+  > &
     Database;
 };
 

@@ -10,7 +10,7 @@ import {
   type QueryResult,
   type QueryResultRow,
   type SQLCommandOptions,
-  type SQLExecutorTypes,
+  type SQLExecutorCapabilities,
   type SQLQueryOptions,
 } from '../../../../core';
 import type { DumboError } from '../../../../core/errors';
@@ -50,7 +50,7 @@ export type SQLiteSQLExecutor<
 > = DbSQLExecutor<
   DriverType,
   SQLiteClient<Timeouts>,
-  SQLExecutorTypes<Timeouts, SQLiteExplain>
+  SQLExecutorCapabilities<Timeouts, SQLiteExplain>
 >;
 
 export const sqliteSQLExecutor = <

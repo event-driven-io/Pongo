@@ -7,12 +7,14 @@ import {
   sqlite3Pool,
   SQLite3DriverType,
   type SQLiteConnectionString,
+  type SQLiteExplain,
   type SQLiteTransactionOptions,
 } from '@event-driven-io/dumbo/sqlite3';
 import {
   PongoDatabase,
   pongoDriverRegistry,
   type PongoDb,
+  type PongoDbCapabilities,
   type PongoDriver,
   type PongoDriverOptions,
   withPongoTransactionOptions,
@@ -27,7 +29,7 @@ export type SQLite3DatabaseDriverOptions = PongoDriverOptions<
 };
 
 const sqlite3PongoDriver: PongoDriver<
-  PongoDb<SQLite3DriverType>,
+  PongoDb<SQLite3DriverType, PongoDbCapabilities<SQLiteExplain>>,
   typeof dumboDriver,
   SQLite3DatabaseDriverOptions
 > = {

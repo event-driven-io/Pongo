@@ -174,9 +174,17 @@ export interface PongoDatabaseSchema<
   ): PongoCollectionComponent<Document>;
 }
 
+export type PongoDbCapabilities<
+  Explain extends SQLExplain = SQLExplain,
+  SupportsTransactions extends boolean = boolean,
+> = {
+  explain: Explain;
+  supportsTransactions: SupportsTransactions;
+};
+
 export interface PongoDb<
   DriverType extends DatabaseDriverType = DatabaseDriverType,
-  SupportsTransactions extends boolean = boolean,
+  Capabilities extends PongoDbCapabilities = PongoDbCapabilities,
 > extends WithDatabaseTransactionFactory<AnyConnection> {
   driverType: DriverType;
   databaseName: string;
@@ -185,10 +193,16 @@ export interface PongoDb<
   collection<T extends PongoDocument, Payload extends PongoDocument = T>(
     name: string,
     options?: PongoDBCollectionOptions<T, Payload>,
-  ): PongoCollection<T>;
-  collections(): ReadonlyArray<PongoCollection<PongoDocument>>;
-  readonly schema: PongoDatabaseSchema<SupportsTransactions>;
+  ): PongoCollection<T, Capabilities['explain']>;
+  collections(): ReadonlyArray<
+    PongoCollection<PongoDocument, Capabilities['explain']>
+  >;
+  readonly schema: PongoDatabaseSchema<Capabilities['supportsTransactions']>;
   sql: {
+    explain<ExplainOverride extends SQLExplain = Capabilities['explain']>(
+      sql: SQL,
+      options?: CollectionExplainOptions<ExplainOverride['options']>,
+    ): Promise<ExplainOverride['plan']>;
     query<Result extends QueryResultRow = QueryResultRow>(
       sql: SQL,
       options?: CollectionOperationOptions & SQLQueryOptions,
@@ -201,6 +215,12 @@ export interface PongoDb<
 }
 
 export type AnyPongoDb = PongoDb<DatabaseDriverType>;
+
+export type InferExplainFromPongoDb<Database extends AnyPongoDb> =
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  Database extends PongoDb<any, infer Capabilities>
+    ? Capabilities['explain']
+    : SQLExplain;
 
 export type PongoMigrationOptions<
   SupportsTransactions extends boolean = boolean,
@@ -283,7 +303,10 @@ export type FindOptions = {
   sort?: { [field: string]: 1 | -1 };
 } & CollectionOperationOptions;
 
-export interface PongoCollection<T extends PongoDocument> {
+export interface PongoCollection<
+  T extends PongoDocument,
+  Explain extends SQLExplain = SQLExplain,
+> {
   readonly dbName: string;
   readonly collectionName: string;
   createCollection(options?: CollectionOperationOptions): Promise<void>;
@@ -370,10 +393,10 @@ export interface PongoCollection<T extends PongoDocument> {
   }>;
   close: () => MaybePromise<void>;
   sql: {
-    explain<Explain extends SQLExplain = SQLExplain>(
+    explain<ExplainOverride extends SQLExplain = Explain>(
       sql: SQL,
-      options?: CollectionExplainOptions<Explain['options']>,
-    ): Promise<Explain['plan']>;
+      options?: CollectionExplainOptions<ExplainOverride['options']>,
+    ): Promise<ExplainOverride['plan']>;
     query<Result extends QueryResultRow = QueryResultRow>(
       sql: SQL,
       options?: CollectionOperationOptions,

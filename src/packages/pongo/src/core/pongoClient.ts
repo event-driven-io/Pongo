@@ -38,7 +38,11 @@ export const pongoClient = <
   DatabaseDriver['driverType'],
   ExtractPongoDatabaseTypeFromDriver<DatabaseDriver>
 > &
-  PongoClientWithSchema<TypedClientSchema> => {
+  PongoClientWithSchema<
+    TypedClientSchema,
+    DatabaseDriver['driverType'],
+    ExtractPongoDatabaseTypeFromDriver<DatabaseDriver>
+  > => {
   const {
     driver,
     schema,

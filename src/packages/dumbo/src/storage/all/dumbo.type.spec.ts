@@ -1,16 +1,41 @@
 import { describe, expectTypeOf, it } from 'vitest';
 import type {
+  AnyConnection,
   AnyDumboDatabaseDriver,
   ConnectionPool,
+  Dumbo,
   DumboDatabaseDriver,
+  ExtractConnectionFromDumboDriver,
   ExtractDumboDatabaseDriverOptions,
 } from '../../core';
-import type { pgDumboDriver, PgConnection, PgPool } from '../postgresql/pg';
-import type { AnySQLiteConnection } from '../sqlite/core';
-import type { d1DumboDriver } from '../sqlite/d1';
-import type { D1ConnectionPool } from '../sqlite/d1';
-import type { cloudflareDurableObjectSQLiteDumboDriver } from '../sqlite/durableObject';
-import type { CloudflareDurableObjectSQLiteConnectionPool } from '../sqlite/durableObject';
+import type {
+  AnyPostgreSQLConnection,
+  PostgreSQLPool,
+  PostgreSQLQueryPlan,
+} from '../postgresql/core';
+import type {
+  PgClientConnection,
+  pgDumboDriver,
+  PgConnection,
+  PgPool,
+  PgPoolClientConnection,
+} from '../postgresql/pg';
+import type {
+  AnySQLiteConnection,
+  SQLiteAmbientConnectionPool,
+  SQLiteDriverType,
+  SQLitePool,
+} from '../sqlite/core';
+import type {
+  D1Connection,
+  D1ConnectionPool,
+  d1DumboDriver,
+} from '../sqlite/d1';
+import type {
+  CloudflareDurableObjectSQLiteConnection,
+  CloudflareDurableObjectSQLiteConnectionPool,
+  cloudflareDurableObjectSQLiteDumboDriver,
+} from '../sqlite/durableObject';
 import {
   sqlite3DumboDriver,
   type SQLite3Connection,
@@ -218,5 +243,69 @@ describe('typing Dumbo pools', () => {
     expectTypeOf<typeof dumbo<CustomDriver>>().not.toExtend<
       (options: { driver: CustomDriver; token: number }) => unknown
     >();
+  });
+
+  it('matches PostgreSQL and SQLite connection families', () => {
+    expectTypeOf<PgClientConnection>().toExtend<AnyPostgreSQLConnection>();
+    expectTypeOf<PgPoolClientConnection>().toExtend<AnyPostgreSQLConnection>();
+    expectTypeOf<PgConnection>().toExtend<AnyPostgreSQLConnection>();
+    expectTypeOf<SQLite3Connection>().not.toExtend<AnyPostgreSQLConnection>();
+    expectTypeOf<AnySQLiteConnection>().not.toExtend<AnyPostgreSQLConnection>();
+    expectTypeOf<
+      ReturnType<AnyPostgreSQLConnection['execute']['explain']>
+    >().toEqualTypeOf<Promise<PostgreSQLQueryPlan>>();
+
+    expectTypeOf<SQLite3Connection>().toExtend<AnySQLiteConnection>();
+    expectTypeOf<D1Connection>().toExtend<AnySQLiteConnection>();
+    expectTypeOf<CloudflareDurableObjectSQLiteConnection>().toExtend<AnySQLiteConnection>();
+    expectTypeOf<PgConnection>().not.toExtend<AnySQLiteConnection>();
+    expectTypeOf<AnyPostgreSQLConnection>().not.toExtend<AnySQLiteConnection>();
+    expectTypeOf<
+      AnySQLiteConnection['driverType']
+    >().toEqualTypeOf<SQLiteDriverType>();
+  });
+
+  it('extracts connection types from drivers and keeps Dumbo and SQLitePool aliases aligned', () => {
+    expectTypeOf<
+      ExtractConnectionFromDumboDriver<typeof pgDumboDriver>
+    >().toEqualTypeOf<PgConnection>();
+    expectTypeOf<
+      ExtractConnectionFromDumboDriver<typeof sqlite3DumboDriver>
+    >().toEqualTypeOf<SQLite3Connection>();
+    expectTypeOf<
+      ExtractConnectionFromDumboDriver<typeof d1DumboDriver>
+    >().toEqualTypeOf<D1Connection>();
+    expectTypeOf<
+      ExtractConnectionFromDumboDriver<
+        typeof cloudflareDurableObjectSQLiteDumboDriver
+      >
+    >().toEqualTypeOf<CloudflareDurableObjectSQLiteConnection>();
+    expectTypeOf<
+      ExtractConnectionFromDumboDriver<
+        DumboDatabaseDriver<AnyPostgreSQLConnection, object>
+      >
+    >().toEqualTypeOf<AnyPostgreSQLConnection>();
+    expectTypeOf<
+      ExtractConnectionFromDumboDriver<
+        DumboDatabaseDriver<AnySQLiteConnection, object>
+      >
+    >().toEqualTypeOf<AnySQLiteConnection>();
+
+    expectTypeOf<Dumbo>().toEqualTypeOf<ConnectionPool<AnyConnection>>();
+    expectTypeOf<Dumbo<PgConnection>>().toEqualTypeOf<
+      ConnectionPool<PgConnection>
+    >();
+    expectTypeOf<PgPool>().toExtend<PostgreSQLPool>();
+    expectTypeOf<Sqlite3Pool>().not.toExtend<PostgreSQLPool>();
+    expectTypeOf<Sqlite3Pool>().toExtend<SQLitePool>();
+    expectTypeOf<D1ConnectionPool>().toExtend<SQLitePool>();
+    expectTypeOf<CloudflareDurableObjectSQLiteConnectionPool>().toExtend<SQLitePool>();
+    expectTypeOf<PgPool>().not.toExtend<SQLitePool>();
+    expectTypeOf<SQLitePool<SQLite3Connection>>().toEqualTypeOf<
+      ConnectionPool<SQLite3Connection>
+    >();
+    expectTypeOf<
+      SQLiteAmbientConnectionPool<SQLite3Connection>
+    >().toEqualTypeOf<ConnectionPool<SQLite3Connection>>();
   });
 });

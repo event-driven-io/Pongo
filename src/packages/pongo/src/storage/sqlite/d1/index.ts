@@ -3,6 +3,7 @@ import type { MigratorOptions } from '@event-driven-io/dumbo';
 import type {
   D1ConnectionPool,
   D1TransactionOptions,
+  SQLiteExplain,
 } from '@event-driven-io/dumbo/cloudflare';
 import {
   D1DriverType,
@@ -14,6 +15,7 @@ import {
   pongoDriverRegistry,
   withPongoTransactionOptions,
   type PongoDb,
+  type PongoDbCapabilities,
   type PongoDriver,
   type PongoDriverOptions,
 } from '../../../core';
@@ -29,7 +31,7 @@ const d1MigrationOptions = (pool: D1ConnectionPool): MigratorOptions => ({
 });
 
 const d1PongoDriver: PongoDriver<
-  PongoDb<D1DriverType, false>,
+  PongoDb<D1DriverType, PongoDbCapabilities<SQLiteExplain, false>>,
   typeof dumboDriver,
   D1DatabaseDriverOptions
 > = {

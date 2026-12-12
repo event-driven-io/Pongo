@@ -111,14 +111,12 @@ const analyzeUpserts = async (
   const cases = [
     {
       name: 'insertOrReplace by _id (existing)',
-      collection: indexed,
       query: indexedBuilder.insertOrReplace([
         { _id: String(targetId), ...payload },
       ]),
     },
     {
       name: 'replaceOrInsertOne by email (indexed, existing)',
-      collection: indexed,
       query: indexedBuilder.replaceOrInsertOne<BenchmarkUser>(
         { email },
         payload,
@@ -127,7 +125,6 @@ const analyzeUpserts = async (
     },
     {
       name: 'replaceOrInsertOne by email (no index, existing)',
-      collection: plain,
       query: plainBuilder.replaceOrInsertOne<BenchmarkUser>(
         { email },
         payload,
@@ -137,10 +134,10 @@ const analyzeUpserts = async (
   ];
 
   const entries = [];
-  for (const { name, collection, query } of cases) {
+  for (const { name, query } of cases) {
     entries.push({
       name,
-      plan: await db.explainQuery(collection, query),
+      plan: await db.explainQuery(query),
     });
   }
 

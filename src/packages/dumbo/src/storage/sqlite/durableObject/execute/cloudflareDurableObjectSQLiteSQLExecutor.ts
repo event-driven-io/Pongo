@@ -1,7 +1,7 @@
 import type {
   DbSQLExecutor,
   JSONSerializer,
-  SQLExecutorTypes,
+  SQLExecutorCapabilities,
 } from '../../../../core';
 import type {
   CloudflareDurableObjectSQLiteClient,
@@ -13,7 +13,7 @@ import { sqliteSQLExecutor, type SQLiteExplain } from '../../core';
 export type CloudflareDurableObjectSQLiteSQLExecutor = DbSQLExecutor<
   CloudflareDurableObjectSQLiteDriverType,
   CloudflareDurableObjectSQLiteClient,
-  SQLExecutorTypes<never, SQLiteExplain>
+  SQLExecutorCapabilities<never, SQLiteExplain>
 >;
 
 export const cloudflareDurableObjectSQLiteSQLExecutor = (
