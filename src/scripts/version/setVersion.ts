@@ -1,27 +1,23 @@
 import { resolve } from 'node:path';
-import { runSetVersion, type VersionLines } from './versioning.ts';
+import { runSetVersion, type VersionConfig } from './versioning.ts';
 
 export const rootDirectory = resolve(import.meta.dirname, '../..');
 
-export const versionLines = {
-  pongo: {
-    manifests: [
-      'package.json',
-      'packages/pongo/package.json',
-      'packages/pongo-shims/package.json',
-    ],
-    sources: [
-      {
-        file: 'packages/pongo/src/commandLine/shell.ts',
-        before: 'Starting Pongo Shell (version: ',
-        after: ')',
-      },
-    ],
+export const versionConfig = {
+  lines: {
+    pongo: {
+      sources: [
+        {
+          file: 'packages/pongo/src/commandLine/shell.ts',
+          before: 'Starting Pongo Shell (version: ',
+          after: ')',
+        },
+      ],
+    },
+    dumbo: { packages: ['@event-driven-io/dumbo'] },
   },
-  dumbo: {
-    manifests: ['packages/dumbo/package.json'],
-  },
-} satisfies VersionLines;
+  excluded: ['@event-driven-io/testing'],
+} satisfies VersionConfig;
 
 if (import.meta.main)
-  runSetVersion(rootDirectory, versionLines, process.argv.slice(2));
+  runSetVersion(rootDirectory, versionConfig, process.argv.slice(2));
