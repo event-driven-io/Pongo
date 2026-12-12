@@ -283,8 +283,6 @@ const handleMetadataOperator = (
 const jsonArray = (json: string): SQL =>
   SQL`${SQL.json.value(SQL.literal(json))}`;
 
-const anyJSONType: JSONValueTypeName[] = [...jsonTypes, 'value_type:json:null'];
-
 const objectOrEmpty = (value: SQLJSONElement | SQLJSONField): SQL =>
   SQL`(CASE WHEN ${SQL.json.isType(value, 'value_type:json:object')} THEN ${value} ELSE ${jsonArray('{}')} END)`;
 
@@ -311,6 +309,7 @@ export const lookupDocuments = (
   if (!target)
     return SQL`${withJoined(jsonArray('[]'), SQL`(${documents}) AS ${source}`)}`;
 
+  const localKey = SQL.json.element('local_key');
   const keyType = isMetadataPath(foreignField)
     ? SQL`${SQL.json.isType(localKey, foreignField === '_id' ? 'value_type:json:string' : 'value_type:json:number')}`
     : SQL`NOT ${SQL.json.isType(localKey, 'value_type:json:null')}`;
@@ -376,16 +375,17 @@ const localValues = (alias: string, path: string): SQL => {
       ', ',
     )}
     WHERE ${SQL.merge(
-      fields.map((field) => SQL`${SQL.json.isType(field, anyJSONType)}`),
+      fields.map(
+        (field) =>
+          SQL`${SQL.json.isType(field, [...jsonTypes, 'value_type:json:null'])}`,
+      ),
       ' AND ',
     )})`;
   return SQL`json(COALESCE(NULLIF(${found}, ${jsonArray('[]')}), ${jsonArray('[null]')}))`;
 };
 
-const localKey = SQL.json.element('local_key');
-
 const localKeys = (values: SQL, condition: SQL): SQL =>
-  SQL`SELECT ${localKey} FROM ${SQL.json.elements(values, { alias: 'local_key' })} WHERE ${condition}`;
+  SQL`SELECT ${SQL.json.element('local_key')} FROM ${SQL.json.elements(values, { alias: 'local_key' })} WHERE ${condition}`;
 
 const joinedDocument = (foreign: SQL): SQL =>
   SQL`${SQL.json.merge(
@@ -403,6 +403,7 @@ const documentPairs = (
   target: SQLTableReference,
   foreign: SQL,
 ): SQL => {
+  const localKey = SQL.json.element('local_key');
   const foreignField = SQL.json.field(SQL`${foreign}.data`, path);
   const exact = (values: SQL) =>
     fieldQuery(path, (value) => {
