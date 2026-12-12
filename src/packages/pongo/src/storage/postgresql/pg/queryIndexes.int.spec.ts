@@ -38,6 +38,7 @@ type QueryPlan = {
   'Shared Read Blocks'?: number;
   'Actual Rows'?: number;
   'Actual Loops'?: number;
+  'Total Cost'?: number;
   'Function Name'?: string;
   'Rows Removed by Filter'?: number;
   'Rows Removed by Index Recheck'?: number;
@@ -1025,9 +1026,9 @@ describe('PostgreSQL queries with the index they need', () => {
         { analyze: true },
       );
 
-      expect(
-        ordersScans(plan).map((node) => node['Actual Loops']),
-      ).toEqual([1]);
+      expect(ordersScans(plan).map((node) => node['Actual Loops'])).toEqual([
+        1,
+      ]);
       expect(
         (await ranked.aggregate<{ orders: { _id: string }[] }>(pipeline))
           .filter(({ _id }) => _id === '100' || _id === '149')
@@ -1036,6 +1037,48 @@ describe('PostgreSQL queries with the index they need', () => {
       ).toEqual([
         ['100', ['100']],
         ['149', ['149']],
+      ]);
+    });
+
+    it('estimates a lookup on a foreign field without an index at most at two reads of the other collection, so PostgreSQL does not compile it', async () => {
+      const selected = collectionFor('query_aggregation_selected');
+      await seed(selected);
+      const pipeline = [
+        {
+          $match: {
+            _id: {
+              $in: Array.from({ length: 100 }, (_, i) => String(i + 100)),
+            },
+          },
+        },
+        {
+          $lookup: {
+            from: ordersName,
+            localField: 'title',
+            foreignField: 'label.text',
+            as: 'orders',
+          },
+        },
+      ];
+
+      const plan = await explain(
+        selected,
+        builderOf(selected).aggregate(pipeline, ordersTarget()),
+        { analyze: false },
+      );
+
+      const [ordersRead] = ordersScans(plan);
+      expect(plan.nodes[0]!['Total Cost']).toBeLessThanOrEqual(
+        2 * ordersRead!['Total Cost']!,
+      );
+      expect(
+        (await selected.aggregate<{ orders: { _id: string }[] }>(pipeline))
+          .filter(({ _id }) => _id === '100' || _id === '199')
+          .map(({ _id, orders }) => [_id, orders.map(({ _id }) => _id)])
+          .sort(),
+      ).toEqual([
+        ['100', ['100']],
+        ['199', ['199']],
       ]);
     });
 
