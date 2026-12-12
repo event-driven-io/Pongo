@@ -4,7 +4,6 @@ import {
   jsonPathIndexOf,
   JSONParam,
   SQL,
-  type JSONFieldOptions,
   type JSONValueTypeName,
   type SQLJSONElement,
   type SQLJSONField,
@@ -804,6 +803,7 @@ export const lookupDocuments = (
   const documentsOf = named(`${alias}_documents`);
   const local = named(`${alias}_local`);
   const candidates = named(`${alias}_candidates`);
+  const arrayOrMissingCandidates = named(`${alias}_array_or_missing`);
   const pairs = named(`${alias}_pairs`);
   const joined = named(`${alias}_joined`);
   const foreign = named(`${alias}_from`);
@@ -827,7 +827,8 @@ export const lookupDocuments = (
     ${local} AS (SELECT _id AS local_id, ${localValues(row, localField)} AS local_values FROM ${documentsOf} AS ${source}),${
       scansOnce
         ? SQL`
-    ${candidates} AS (${candidateDocuments(foreignField, local, tableReference, foreign)}),`
+    ${candidates} AS (${candidateDocuments(foreignField, local, tableReference)}),
+    ${arrayOrMissingCandidates} AS (SELECT * FROM ${candidates} WHERE ${arrayOrMissing(documentField(foreignField))}),`
         : SQL.EMPTY
     }
     ${pairs} AS (${
@@ -836,7 +837,12 @@ export const lookupDocuments = (
         : documentPairs(
             foreignField,
             local,
-            scansOnce ? candidates : SQL`${tableReference}`,
+            scansOnce
+              ? { keyed: candidates, arrayOrMissing: arrayOrMissingCandidates }
+              : {
+                  keyed: SQL`${tableReference}`,
+                  arrayOrMissing: SQL`${tableReference}`,
+                },
             foreign,
             serializer,
           )
@@ -903,23 +909,25 @@ const candidateDocuments = (
   path: string,
   local: SQL,
   target: SQLTableReference,
-  foreign: SQL,
 ): SQL => {
   const localKey = SQL.json.element('local_key');
-  const key = SQL`${foreign}.lookup_key`;
-  return SQL`SELECT ${foreign}._id, ${foreign}.data, ${foreign}._version
-    FROM (SELECT _id, data, _version, ${documentField(path).text} AS lookup_key FROM ${target} OFFSET 0) AS ${foreign}
+  const key = documentField(path).text;
+  return SQL`SELECT _id, data, _version
+    FROM ${target}
     WHERE (
       SELECT jsonb_object_agg(${SQL.json.field(SQL`${localKey}`, [])}, TRUE)
       FROM ${local} CROSS JOIN ${SQL.json.elements(SQL`${local}.local_values`, { alias: 'local_key' })}
-      WHERE NOT ${SQL.json.isType(localKey, 'value_type:json:null')}) ? ${key}
+      WHERE NOT ${SQL.json.isType(localKey, 'value_type:json:null')}) ? (${key})
     OR ${SQL.json.mayBeArray(SQL`COALESCE(${key}, '[')`)}`;
 };
+
+const arrayOrMissing = (field: DocumentField): SQL =>
+  SQL`(${SQL.json.mayBeArray(field.textField)} OR ${field.text} IS NULL)`;
 
 const documentPairs = (
   path: string,
   local: SQL,
-  target: SQL,
+  target: Readonly<{ keyed: SQL; arrayOrMissing: SQL }>,
   foreign: SQL,
   serializer: JSONSerializer,
 ): SQL => {
@@ -932,12 +940,12 @@ const documentPairs = (
     : SQL`${SQL.json.contains(values, '[null]')}`;
   return SQL`SELECT ${local}.local_id, ${joinedDocument(foreign)} AS document
     FROM ${local} CROSS JOIN ${SQL.json.elements(values, { alias: 'local_key' })}
-    JOIN ${target} AS ${foreign} ON ${field.text} = ${SQL.json.field(SQL`${localKey}`, [])}
-    WHERE NOT ${SQL.json.isType(localKey, 'value_type:json:null')} AND ${exact}
+    JOIN ${target.keyed} AS ${foreign} ON ${field.text} = ${SQL.json.field(SQL`${localKey}`, [])}
+    WHERE NOT ${SQL.json.isType(localKey, 'value_type:json:null')} AND ${field.json} = ${localKey}
     UNION ALL
     SELECT ${local}.local_id, ${joinedDocument(foreign)}
-    FROM ${target} AS ${foreign} JOIN ${local}
-      ON (${SQL.json.mayBeArray(field.textField)} OR ${field.text} IS NULL)
+    FROM ${target.arrayOrMissing} AS ${foreign} JOIN ${local}
+      ON ${arrayOrMissing(field)}
       AND (${SQL.json.mayBeArray(field.textField)} OR ${mayBeMissing})
     WHERE ${exact}`;
 };

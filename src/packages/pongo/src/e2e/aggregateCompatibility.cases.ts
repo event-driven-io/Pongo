@@ -491,6 +491,22 @@ export const knownDifferenceCases: (AggregateCase & {
     mongoDB: [{ _id: 'probe', l: { y: 2, x: 1 }, joined: [] }],
     database: 'PostgreSQL',
   },
+  {
+    ...matchingCase(
+      'joins arrays containing the value at a positional foreign field on SQLite',
+      { l: 1 },
+      { localField: 'l', foreignField: 'k.0' },
+      ['numberArray', 'arrayOfArrays'],
+    ),
+    mongoDB: [
+      {
+        _id: 'probe',
+        l: 1,
+        joined: [targets.numberArray!],
+      },
+    ],
+    database: 'SQLite',
+  },
 ];
 
 export const unsupportedPipelines: {
