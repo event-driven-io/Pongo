@@ -17,7 +17,7 @@ import {
   type SQLTimeouts,
   type WithSQLExecutor,
   type SQLExecutor,
-  type SQLExecutorTypes,
+  type SQLExecutorCapabilities,
 } from '../../execute';
 import {
   type DatabaseLock,
@@ -76,7 +76,7 @@ export type MigrationDryRun<SupportsTransactions extends boolean = boolean> =
 export type MigratorOptions<Timeouts extends SQLTimeouts = never> = {
   timeouts?: Timeouts | undefined;
   migrationTable?: MigrationTableOptions | undefined;
-  execute?: SQLExecutor<SQLExecutorTypes<Timeouts>> | undefined;
+  execute?: SQLExecutor<SQLExecutorCapabilities<Timeouts>> | undefined;
   lock?: {
     databaseLock?: DatabaseLock;
     options?: Omit<DatabaseLockOptions, 'lockId'> &

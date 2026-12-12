@@ -1,6 +1,7 @@
 import assert from 'node:assert';
 import {
   DumboError,
+  emptySQLQueryPlan,
   type AnyDumboDatabaseDriver,
   type DatabaseTransactionOptions,
   type DatabaseDriverType,
@@ -66,6 +67,7 @@ const testPongoDb = (options: {
     withTransaction: () => Promise.resolve(undefined as never),
     schema,
     sql: {
+      explain: () => Promise.resolve(emptySQLQueryPlan('Test')),
       query: () => Promise.resolve([]),
       command: () => Promise.resolve({ rows: [], rowCount: 0, changes: 0 }),
     },

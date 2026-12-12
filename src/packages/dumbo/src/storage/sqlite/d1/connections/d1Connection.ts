@@ -9,8 +9,8 @@ import {
 import {
   sqliteAmbientClientConnection,
   type SQLiteClientOptions,
+  type SQLiteConnectionTypes,
   type SQLiteDriverType,
-  type SQLiteExplain,
 } from '../../core';
 import { mapD1Error } from '../errors/errorMapper';
 import {
@@ -30,11 +30,12 @@ export const D1DriverType: D1DriverType = 'SQLite:d1';
 
 export type D1Connection = Connection<
   D1Connection,
-  D1DriverType,
-  D1Client,
-  D1Transaction,
-  D1ConnectionOptions,
-  SQLiteExplain
+  SQLiteConnectionTypes<
+    D1DriverType,
+    D1Client,
+    D1Transaction,
+    D1ConnectionOptions
+  >
 > & {
   d1Session: (constraintOrBookmark?: D1SessionOptions) => Promise<D1Connection>;
   withD1Session: <Result = never>(

@@ -5,7 +5,7 @@ import type {
   QueryResultRow,
   SQL,
   SQLCommandOptions,
-  SQLExecutorTypes,
+  SQLExecutorCapabilities,
   SQLQueryOptions,
 } from '../../../../core';
 import { mapSQLQueryResult, tracer } from '../../../../core';
@@ -20,7 +20,7 @@ import { mapD1Error } from '../errors/errorMapper';
 type D1SQLExecutor = DbSQLExecutor<
   D1DriverType,
   D1Client,
-  SQLExecutorTypes<never, SQLiteExplain>
+  SQLExecutorCapabilities<never, SQLiteExplain>
 >;
 
 export const d1SQLExecutor = (): D1SQLExecutor => {

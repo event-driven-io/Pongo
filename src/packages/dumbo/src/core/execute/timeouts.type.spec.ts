@@ -1,10 +1,13 @@
 import { describe, expectTypeOf, it } from 'vitest';
 import type {
   Connection,
+  ConnectionTypes,
   AnyConnection,
   DatabaseConnectionOptions,
   InferConnectionOptionsFromConnection,
   InferTimeoutsFromConnection,
+  InferTransactionFromConnection,
+  InferTransactionOptionsFromTransaction,
   DatabaseTransaction,
   DatabaseTransactionOptions,
   WithConnectionOptions,
@@ -57,9 +60,11 @@ const component = schemaComponent('timeouts', { migrations: () => [] });
 
 type CustomConnection = Connection<
   CustomConnection,
-  'PostgreSQL:custom',
-  { readonly custom: unique symbol },
-  DatabaseTransaction<CustomConnection>
+  ConnectionTypes<
+    'PostgreSQL:custom',
+    { readonly custom: unique symbol },
+    DatabaseTransaction<CustomConnection>
+  >
 >;
 
 describe('driver-specific timeout options', () => {
@@ -152,11 +157,13 @@ describe('driver-specific timeout options', () => {
     expectTypeOf<
       Connection<
         AnyConnection,
-        PgDriverType,
-        unknown,
-        AnyConnection['_transactionType'],
-        // @ts-expect-error PostgreSQL connections cannot use SQLite3 connection options
-        DatabaseConnectionOptions<SQLite3DriverType>
+        ConnectionTypes<
+          PgDriverType,
+          unknown,
+          InferTransactionFromConnection<AnyConnection>,
+          // @ts-expect-error PostgreSQL connections cannot use SQLite3 connection options
+          DatabaseConnectionOptions<SQLite3DriverType>
+        >
       >
     >().toBeObject();
   });
@@ -184,7 +191,9 @@ describe('driver-specific timeout options', () => {
       InferTimeoutsFromConnection<CustomConnection>
     >().toEqualTypeOf<SQLTimeouts>();
     expectTypeOf<
-      CustomConnection['_transactionType']['_transactionOptions']
+      InferTransactionOptionsFromTransaction<
+        InferTransactionFromConnection<CustomConnection>
+      >
     >().toEqualTypeOf<DatabaseTransactionOptions<SQLTimeouts>>();
   });
 

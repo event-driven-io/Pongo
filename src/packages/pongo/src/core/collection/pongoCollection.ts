@@ -65,7 +65,7 @@ export type PongoCollectionOptions<
 > = {
   db: PongoDb<DriverType>;
   ensureSchema: (options?: CollectionOperationOptions) => Promise<void>;
-  pool: Dumbo<DatabaseDriverType>;
+  pool: Dumbo;
   component: PongoCollectionComponent;
   sqlBuilderFor: (
     collection: PongoCollectionComponent,

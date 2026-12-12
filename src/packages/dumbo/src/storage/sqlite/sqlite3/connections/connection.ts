@@ -19,8 +19,8 @@ import type {
   SQLiteClient,
   SQLiteClientOrPoolClient,
   SQLiteConnectionOptions,
+  SQLiteConnectionTypes,
   SQLiteDriverType,
-  SQLiteExplain,
   SQLiteFileNameOrConnectionString,
   SQLiteTransaction,
   SQLiteTransactionOptions,
@@ -76,11 +76,16 @@ export type SQLite3Connection<
   ClientType extends SQLiteClientOrPoolClient = SQLiteClientOrPoolClient,
 > = Connection<
   SQLite3Connection,
-  SQLite3DriverType,
-  ClientType,
-  SQLiteTransaction<SQLite3Connection, SQLiteTransactionOptions>,
-  DatabaseConnectionOptions<SQLite3DriverType, never, SQLiteTransactionOptions>,
-  SQLiteExplain
+  SQLiteConnectionTypes<
+    SQLite3DriverType,
+    ClientType,
+    SQLiteTransaction<SQLite3Connection, SQLiteTransactionOptions>,
+    DatabaseConnectionOptions<
+      SQLite3DriverType,
+      never,
+      SQLiteTransactionOptions
+    >
+  >
 >;
 
 export type SQLite3ConnectionOptions = Omit<

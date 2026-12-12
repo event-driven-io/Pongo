@@ -7,8 +7,8 @@ import type {
 } from '../../../../core';
 import {
   sqliteAmbientClientConnection,
+  type SQLiteConnectionTypes,
   type SQLiteDriverType,
-  type SQLiteExplain,
 } from '../../core';
 import { mapDurableObjectSQLiteError } from '../errors';
 import {
@@ -29,11 +29,12 @@ export const CloudflareDurableObjectSQLiteDriverType: CloudflareDurableObjectSQL
 
 export type CloudflareDurableObjectSQLiteConnection = Connection<
   CloudflareDurableObjectSQLiteConnection,
-  CloudflareDurableObjectSQLiteDriverType,
-  CloudflareDurableObjectSQLiteClient,
-  CloudflareDurableObjectSQLiteTransaction,
-  CloudflareDurableObjectSQLiteConnectionOptions,
-  SQLiteExplain
+  SQLiteConnectionTypes<
+    CloudflareDurableObjectSQLiteDriverType,
+    CloudflareDurableObjectSQLiteClient,
+    CloudflareDurableObjectSQLiteTransaction,
+    CloudflareDurableObjectSQLiteConnectionOptions
+  >
 >;
 
 type CloudflareDurableObjectSQLiteConnectionSource =

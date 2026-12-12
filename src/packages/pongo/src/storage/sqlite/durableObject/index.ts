@@ -6,12 +6,14 @@ import {
   type CloudflareDurableObjectSQLiteConnection,
   type CloudflareDurableObjectSQLiteConnectionPool,
   type CloudflareDurableObjectSQLiteTransactionOptions,
+  type SQLiteExplain,
 } from '@event-driven-io/dumbo/cloudflare';
 import {
   PongoDatabase,
   PongoError,
   pongoDriverRegistry,
   type PongoDb,
+  type PongoDbCapabilities,
   type PongoDriver,
   type PongoDriverOptions,
   withPongoTransactionOptions,
@@ -60,7 +62,10 @@ export type CloudflareDurableObjectSQLiteDatabaseDriverOptions =
   DurableObjectSQLiteDriverBaseOptions & DurableObjectSQLiteDriverSource;
 
 const cloudflareDurableObjectSQLitePongoDriver: PongoDriver<
-  PongoDb<CloudflareDurableObjectSQLiteDriverType>,
+  PongoDb<
+    CloudflareDurableObjectSQLiteDriverType,
+    PongoDbCapabilities<SQLiteExplain>
+  >,
   typeof dumboDriver,
   CloudflareDurableObjectSQLiteDatabaseDriverOptions
 > = {

@@ -1,13 +1,20 @@
-import type { Dumbo } from '@event-driven-io/dumbo';
+import type { Dumbo, SQL } from '@event-driven-io/dumbo';
 import type {
   PgConnection,
   PgPool,
   PgTransactionOptions,
+  PostgreSQLQueryPlan,
 } from '@event-driven-io/dumbo/pg';
 import type pg from 'pg';
 import { describe, expectTypeOf, it } from 'vitest';
-import type { ExtractPongoDriverOptions } from '../../../core';
-import type { pgDriver } from './index';
+import {
+  pongoClient,
+  pongoSchema,
+  type ExtractPongoDriverOptions,
+  type PongoClient,
+} from '../../../core';
+import type { AnyPostgreSQLPongoClient, AnyPostgreSQLPongoDb } from '../core';
+import { pgDriver } from './index';
 
 type PgPongoDriverOptions = ExtractPongoDriverOptions<typeof pgDriver>;
 
@@ -78,5 +85,50 @@ describe('typing the PostgreSQL Pongo driver options', () => {
 
   it('rejects a pool that is not a PostgreSQL one', () => {
     expectTypeOf<{ pool: Dumbo }>().not.toExtend<PgPongoDriverOptions>();
+  });
+
+  it('infers PostgreSQL explain options and plan across db, collection, and typed schema', () => {
+    const schema = pongoSchema.client({
+      app: pongoSchema.db({
+        collections: {
+          users: pongoSchema.collection<{ _id: string; name: string }>('users'),
+        },
+      }),
+    });
+
+    const explainQueries = async (sql: SQL) => {
+      const client = pongoClient({
+        driver: pgDriver,
+        connectionString: _connectionString,
+        schema: { definition: schema },
+      });
+
+      expectTypeOf(client).toExtend<AnyPostgreSQLPongoClient>();
+      expectTypeOf(client.db()).toExtend<AnyPostgreSQLPongoDb>();
+      expectTypeOf<PongoClient>().not.toExtend<AnyPostgreSQLPongoClient>();
+
+      const dbPlan = await client.db().sql.explain(sql, {
+        analyze: true,
+        buffers: true,
+      });
+      const collectionPlan = await client
+        .db()
+        .collection<{ _id: string; name: string }>('users')
+        .sql.explain(sql, { analyze: true, buffers: true });
+      const schemaPlan = await client.app.users.sql.explain(sql, {
+        analyze: true,
+        buffers: true,
+      });
+
+      return { dbPlan, collectionPlan, schemaPlan };
+    };
+
+    expectTypeOf(explainQueries).returns.toEqualTypeOf<
+      Promise<{
+        dbPlan: PostgreSQLQueryPlan;
+        collectionPlan: PostgreSQLQueryPlan;
+        schemaPlan: PostgreSQLQueryPlan;
+      }>
+    >();
   });
 });

@@ -31,20 +31,27 @@ export type PgPoolOrClient = pg.Pool | PgPoolClient | PgClient;
 
 export type PgClientConnection = Connection<
   PgClientConnection,
-  PgDriverType,
-  PgClient,
-  DatabaseTransaction<PgClientConnection, PgTransactionOptions>,
-  PgClientConnectionOptions,
-  PostgreSQLExplain
+  {
+    driverType: PgDriverType;
+    dbClient: PgClient;
+    transaction: DatabaseTransaction<PgClientConnection, PgTransactionOptions>;
+    connectionOptions: PgClientConnectionOptions;
+    explain: PostgreSQLExplain;
+  }
 >;
 
 export type PgPoolClientConnection = Connection<
   PgPoolClientConnection,
-  PgDriverType,
-  PgPoolClient,
-  DatabaseTransaction<PgPoolClientConnection, PgTransactionOptions>,
-  PgPoolClientConnectionOptions,
-  PostgreSQLExplain
+  {
+    driverType: PgDriverType;
+    dbClient: PgPoolClient;
+    transaction: DatabaseTransaction<
+      PgPoolClientConnection,
+      PgTransactionOptions
+    >;
+    connectionOptions: PgPoolClientConnectionOptions;
+    explain: PostgreSQLExplain;
+  }
 >;
 
 export type PgConnection = PgPoolClientConnection | PgClientConnection;

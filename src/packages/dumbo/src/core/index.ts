@@ -1,7 +1,6 @@
 import type { AnyConnection, ConnectionPool } from './connections';
 import type {
   AnyDumboDatabaseDriver,
-  DatabaseDriverType,
   ExtractDumboDatabaseDriverOptions,
 } from './drivers';
 
@@ -18,12 +17,8 @@ export * from './taskProcessing/abort';
 export * from './testing';
 export * from './tracing';
 
-export type Dumbo<
-  // TODO: Get Rid of DumboType generic parameter if possible
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  DriverType extends DatabaseDriverType = DatabaseDriverType,
-  ConnectionType extends AnyConnection = AnyConnection,
-> = ConnectionPool<ConnectionType>;
+export type Dumbo<ConnectionType extends AnyConnection = AnyConnection> =
+  ConnectionPool<ConnectionType>;
 
 export type DumboConnectionOptions<
   DatabaseDriver extends AnyDumboDatabaseDriver = AnyDumboDatabaseDriver,

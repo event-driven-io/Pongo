@@ -16,9 +16,8 @@ import {
 import type {
   AnyConnection,
   InferDbClientFromConnection,
-  InferExecutorTypesFromConnection,
+  InferExecutorCapabilitiesFromConnection,
   InferTimeoutsFromConnection,
-  InferTransactionFromConnection,
   WithConnectionFactory,
   WithConnectionOptions,
 } from './connection';
@@ -37,7 +36,7 @@ export interface ConnectionPool<
   ConnectionType extends AnyConnection = AnyConnection,
 >
   extends
-    WithSQLExecutor<InferExecutorTypesFromConnection<ConnectionType>>,
+    WithSQLExecutor<InferExecutorCapabilitiesFromConnection<ConnectionType>>,
     WithConnectionFactory<ConnectionType>,
     WithDatabaseTransactionFactory<ConnectionType> {
   driverType: ConnectionType['driverType'];
@@ -76,10 +75,7 @@ export const createAmbientConnectionPool = <
     driverType,
     getConnection: () => connection,
     execute: connection.execute,
-    transaction: (options) =>
-      connection.transaction(
-        options,
-      ) as InferTransactionFromConnection<ConnectionType>,
+    transaction: (options) => connection.transaction(options),
     withConnection: <Result>(
       handle: (
         connection: ConnectionType,

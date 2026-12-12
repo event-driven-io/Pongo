@@ -8,7 +8,7 @@ import { Abort, type AbortContext, type AbortOptions } from '../taskProcessing';
 import type {
   AnyConnection,
   InferDbClientFromConnection,
-  InferExecutorTypesFromConnection,
+  InferExecutorCapabilitiesFromConnection,
   InferTimeoutsFromConnection,
   InferTransactionFromConnection,
   InferTransactionOptionsFromConnection,
@@ -18,7 +18,9 @@ export interface DatabaseTransaction<
   ConnectionType extends AnyConnection = AnyConnection,
   TransactionOptionsType extends DatabaseTransactionOptions<SQLTimeouts> =
     DatabaseTransactionOptions<InferTimeoutsFromConnection<ConnectionType>>,
-> extends WithSQLExecutor<InferExecutorTypesFromConnection<ConnectionType>> {
+> extends WithSQLExecutor<
+  InferExecutorCapabilitiesFromConnection<ConnectionType>
+> {
   driverType: ConnectionType['driverType'];
   connection: ConnectionType;
   begin: () => Promise<void>;
@@ -473,7 +475,7 @@ export const transactionFactoryWithAmbientConnection = <
       ...transaction,
       commit: () => transaction.commit(),
       rollback: () => transaction.rollback(),
-    } as InferTransactionFromConnection<ConnectionType>;
+    };
   },
   withTransaction: (handle, options) => {
     const abortRejection = Abort.rejectIfAborted(options);
@@ -509,9 +511,7 @@ export const transactionFactoryWithAsyncAmbientConnection = <
           connectingPromise = (async () => {
             Abort.throwIfAborted(options);
             conn = await connect({ abort: Abort.from(options) });
-            innerTx = conn.transaction(
-              options,
-            ) as InferTransactionFromConnection<ConnectionType>;
+            innerTx = conn.transaction(options);
           })();
         }
 
@@ -583,7 +583,7 @@ export const transactionFactoryWithAsyncAmbientConnection = <
         _transactionOptions: options ?? {},
       };
 
-      return tx as InferTransactionFromConnection<ConnectionType>;
+      return tx;
     },
     withTransaction: async (handle, options) => {
       Abort.throwIfAborted(options);

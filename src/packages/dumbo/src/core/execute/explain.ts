@@ -33,7 +33,7 @@ export type SQLExplainOptions<
       ? ExplainOptions
       : unknown);
 
-export type SQLExecutorTypes<
+export type SQLExecutorCapabilities<
   Timeouts extends SQLTimeouts = SQLTimeouts,
   Explain extends SQLExplain = SQLExplain,
 > = {

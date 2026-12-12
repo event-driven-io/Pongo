@@ -9,10 +9,7 @@ export interface DumboDatabaseDriver<
   ConnectionType extends AnyConnection = AnyConnection,
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-constraint, @typescript-eslint/no-unused-vars
   DriverOptions extends unknown = unknown,
-  DumboType extends Dumbo<ConnectionType['driverType'], ConnectionType> = Dumbo<
-    ConnectionType['driverType'],
-    ConnectionType
-  >,
+  DumboType extends Dumbo<ConnectionType> = Dumbo<ConnectionType>,
 > {
   readonly driverType: ConnectionType['driverType'];
   readonly sqlFormatter: SQLFormatter;
@@ -34,6 +31,10 @@ export type ExtractDumboDatabaseDriverOptions<DatabaseDriver> =
       ? Record<string, O>
       : O
     : never;
+
+export type ExtractConnectionFromDumboDriver<DatabaseDriver> =
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  DatabaseDriver extends DumboDatabaseDriver<infer C, any, any> ? C : never;
 
 export type ExtractDumboTypeFromDriver<DatabaseDriver> =
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -6,10 +6,7 @@ import {
   type SQL,
   type SQLQueryPlan,
 } from '@event-driven-io/dumbo';
-import {
-  isPostgreSQLQueryPlan,
-  type PostgreSQLExplain,
-} from '@event-driven-io/dumbo/postgresql';
+import { isPostgreSQLQueryPlan } from '@event-driven-io/dumbo/postgresql';
 import { InMemorySQLiteDatabase } from '@event-driven-io/dumbo/sqlite3';
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
@@ -36,10 +33,7 @@ export type BenchmarkDatabase = {
   sqlBuilderFor: <T extends PongoDocument>(
     collection: PongoCollection<T>,
   ) => PongoCollectionSQLBuilder;
-  explainQuery: <T extends PongoDocument>(
-    collection: PongoCollection<T>,
-    query: SQL,
-  ) => Promise<SQLQueryPlan>;
+  explainQuery: (query: SQL) => Promise<SQLQueryPlan>;
   close: () => Promise<void>;
 };
 
@@ -88,8 +82,8 @@ export const createBenchmarkDatabase = async (
       client,
       sqlBuilderFor: (collection) =>
         postgresSQLBuilder(collection.schema.component, JSONSerializer),
-      explainQuery: (collection, query) =>
-        collection.sql.explain<PostgreSQLExplain>(query, {
+      explainQuery: (query) =>
+        client.db().sql.explain(query, {
           analyze: true,
           buffers: true,
         }),
@@ -111,7 +105,7 @@ export const createBenchmarkDatabase = async (
     client,
     sqlBuilderFor: (collection) =>
       sqliteSQLBuilder(collection.schema.component, JSONSerializer),
-    explainQuery: (collection, query) => collection.sql.explain(query),
+    explainQuery: (query) => client.db().sql.explain(query),
     close: () => client.close(),
   };
 };

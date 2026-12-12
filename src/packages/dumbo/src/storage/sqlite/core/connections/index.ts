@@ -5,11 +5,11 @@ import type { JSONSerializer } from '../../../../core';
 import {
   createAmbientConnection,
   createConnection,
-  type AnyConnection,
+  type AnyDatabaseTransaction,
   type BatchSQLCommandOptions,
   type Connection,
   type ConnectionOptions,
-  type DatabaseTransaction,
+  type ConnectionTypes,
   type DatabaseConnectionOptions,
   type InferDbClientFromConnection,
   type InferDriverTypeFromConnection,
@@ -18,7 +18,7 @@ import {
   type ConnectionTransactionFactory,
   type SQLCommandOptions,
   type SQLExecutor,
-  type SQLExecutorTypes,
+  type SQLExecutorCapabilities,
   type InferTimeoutsFromConnection,
 } from '../../../../core';
 import { mapSqliteError } from '../errors';
@@ -51,11 +51,17 @@ export type SQLiteParameters =
 export type SQLiteClient<Timeouts extends SQLTimeouts = SQLTimeouts> = {
   connect: () => Promise<void>;
   close: () => Promise<void>;
-} & Omit<SQLExecutor<SQLExecutorTypes<Timeouts, SQLiteExplain>>, 'explain'>;
+} & Omit<
+  SQLExecutor<SQLExecutorCapabilities<Timeouts, SQLiteExplain>>,
+  'explain'
+>;
 
 export type SQLitePoolClient<Timeouts extends SQLTimeouts = SQLTimeouts> = {
   release: () => void;
-} & Omit<SQLExecutor<SQLExecutorTypes<Timeouts, SQLiteExplain>>, 'explain'>;
+} & Omit<
+  SQLExecutor<SQLExecutorCapabilities<Timeouts, SQLiteExplain>>,
+  'explain'
+>;
 
 export type SQLiteClientFactory<
   SQLiteClientType extends SQLiteClient = SQLiteClient,
@@ -78,15 +84,13 @@ export const isSQLiteError = (error: unknown): error is SQLiteError => {
   return false;
 };
 
-export type SQLiteClientConnection<
-  Self extends AnyConnection = AnyConnection,
+export type SQLiteConnectionTypes<
   DriverType extends SQLiteDriverType = SQLiteDriverType,
-  SQLiteClientType extends SQLiteClient = SQLiteClient,
-  TransactionType extends DatabaseTransaction<Self> = DatabaseTransaction<Self>,
+  SQLiteClientType extends SQLiteClientOrPoolClient = SQLiteClientOrPoolClient,
+  TransactionType extends AnyDatabaseTransaction = AnyDatabaseTransaction,
   ConnectionOptionsType extends DatabaseConnectionOptions<DriverType> =
     DatabaseConnectionOptions<DriverType>,
-> = Connection<
-  Self,
+> = ConnectionTypes<
   DriverType,
   SQLiteClientType,
   TransactionType,
@@ -94,69 +98,19 @@ export type SQLiteClientConnection<
   SQLiteExplain
 >;
 
-export type SQLitePoolClientConnection<
-  Self extends AnyConnection = AnyConnection,
-  DriverType extends SQLiteDriverType = SQLiteDriverType,
-  SQLitePoolClientType extends SQLitePoolClient = SQLitePoolClient,
-  TransactionType extends DatabaseTransaction<Self> = DatabaseTransaction<Self>,
-  ConnectionOptionsType extends DatabaseConnectionOptions<DriverType> =
-    DatabaseConnectionOptions<DriverType>,
-> = Connection<
-  Self,
-  DriverType,
-  SQLitePoolClientType,
-  TransactionType,
-  ConnectionOptionsType,
-  SQLiteExplain
+export type AnySQLiteConnection = Connection<
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  any,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  SQLiteConnectionTypes<SQLiteDriverType, any, AnyDatabaseTransaction, any>
 >;
-
-export type SQLiteConnection<
-  Self extends AnyConnection = AnyConnection,
-  DriverType extends SQLiteDriverType = SQLiteDriverType,
-  SQLiteClientType extends SQLiteClientOrPoolClient =
-    SQLiteClient | SQLitePoolClient,
-  TransactionType extends DatabaseTransaction<Self> = DatabaseTransaction<Self>,
-  ConnectionOptionsType extends DatabaseConnectionOptions<DriverType> =
-    DatabaseConnectionOptions<DriverType>,
-> =
-  | (SQLiteClientType extends SQLiteClient
-      ? SQLiteClientConnection<
-          Self,
-          DriverType,
-          SQLiteClientType,
-          TransactionType,
-          ConnectionOptionsType
-        >
-      : never)
-  | (SQLiteClientType extends SQLitePoolClient
-      ? SQLitePoolClientConnection<
-          Self,
-          DriverType,
-          SQLiteClientType,
-          TransactionType,
-          ConnectionOptionsType
-        >
-      : never);
-
-export type AnySQLiteClientConnection =
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  SQLiteClientConnection<any, any, any, any, any>;
-
-export type AnySQLitePoolClientConnection =
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  SQLitePoolClientConnection<any, any, any, any, any>;
-
-export type AnySQLiteConnection =
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  SQLiteConnection<any, any, any, any, any>;
 
 export type SQLiteConnectionOptions<
   ConnectionType extends AnySQLiteConnection = AnySQLiteConnection,
 > = ConnectionOptions<ConnectionType> & SQLiteClientOptions;
 
 export type SQLiteClientConnectionDefinitionOptions<
-  SQLiteConnectionType extends AnySQLiteClientConnection =
-    AnySQLiteClientConnection,
+  SQLiteConnectionType extends AnySQLiteConnection = AnySQLiteConnection,
   ConnectionOptions = SQLiteConnectionOptions,
 > = {
   driverType: InferDriverTypeFromConnection<SQLiteConnectionType>;
@@ -173,8 +127,7 @@ export type SQLiteClientConnectionDefinitionOptions<
 };
 
 export type SQLitePoolConnectionDefinitionOptions<
-  SQLiteConnectionType extends AnySQLitePoolClientConnection =
-    AnySQLitePoolClientConnection,
+  SQLiteConnectionType extends AnySQLiteConnection = AnySQLiteConnection,
   ConnectionOptions = SQLiteConnectionOptions,
 > = {
   driverType: InferDriverTypeFromConnection<SQLiteConnectionType>;
@@ -191,8 +144,7 @@ export type SQLitePoolConnectionDefinitionOptions<
 };
 
 export type SQLiteConnectionDefinitionOptions<
-  SQLiteConnectionType extends AnySQLitePoolClientConnection =
-    AnySQLitePoolClientConnection,
+  SQLiteConnectionType extends AnySQLiteConnection = AnySQLiteConnection,
   ClientOptions = SQLiteClientOptions,
 > =
   | SQLiteClientConnectionDefinitionOptions<SQLiteConnectionType, ClientOptions>
@@ -204,8 +156,7 @@ export type SQLiteConnectionFactory<
 > = (options: ConnectionOptions) => SQLiteConnectionType;
 
 export type SqliteAmbientClientConnectionOptions<
-  SQLiteConnectionType extends AnySQLiteClientConnection =
-    AnySQLiteClientConnection,
+  SQLiteConnectionType extends AnySQLiteConnection = AnySQLiteConnection,
 > = {
   driverType: SQLiteConnectionType['driverType'];
   client: InferDbClientFromConnection<SQLiteConnectionType>;
@@ -217,8 +168,7 @@ export type SqliteAmbientClientConnectionOptions<
 };
 
 export const sqliteAmbientClientConnection = <
-  SQLiteConnectionType extends AnySQLiteClientConnection =
-    AnySQLiteClientConnection,
+  SQLiteConnectionType extends AnySQLiteConnection = AnySQLiteConnection,
 >(
   options: SqliteAmbientClientConnectionOptions<SQLiteConnectionType>,
 ) => {
@@ -264,8 +214,7 @@ export const sqliteAmbientClientConnection = <
 };
 
 export const sqliteClientConnection = <
-  SQLiteConnectionType extends AnySQLiteClientConnection =
-    AnySQLiteClientConnection,
+  SQLiteConnectionType extends AnySQLiteConnection = AnySQLiteConnection,
   ClientOptions = SQLiteClientOptions,
 >(
   options: SQLiteClientConnectionDefinitionOptions<
@@ -275,8 +224,7 @@ export const sqliteClientConnection = <
 ): SQLiteConnectionType => sqliteConnection(options);
 
 export const sqlitePoolClientConnection = <
-  SQLiteConnectionType extends AnySQLiteClientConnection =
-    AnySQLiteClientConnection,
+  SQLiteConnectionType extends AnySQLiteConnection = AnySQLiteConnection,
   ClientOptions = SQLiteClientOptions,
 >(
   options: SQLitePoolConnectionDefinitionOptions<
