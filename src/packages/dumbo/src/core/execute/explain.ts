@@ -6,6 +6,7 @@ export type SQLQueryPlanNode = {
   detail?: string | undefined;
   relation?: string | undefined;
   indexName?: string | undefined;
+  scanDirection?: string | undefined;
   plans?: SQLQueryPlanNode[] | undefined;
 };
 

@@ -83,4 +83,36 @@ describe('PostgreSQL explain helpers', () => {
       'ModifyTable on users > Bitmap Heap Scan on users > Bitmap Index Scan (users_email_idx)',
     ]);
   });
+
+  it('keeps the scan direction of PostgreSQL scans', () => {
+    const raw: PostgreSQLRawExplainOutput = {
+      Plan: {
+        'Node Type': 'Limit',
+        Plans: [
+          {
+            'Node Type': 'Index Scan',
+            'Scan Direction': 'Backward',
+            'Index Name': 'users_pkey',
+            'Relation Name': 'users',
+          },
+        ],
+      },
+    };
+
+    const plan = parsePostgreSQLQueryPlan([{ 'QUERY PLAN': [raw] }]);
+
+    assert.deepStrictEqual(plan.nodes, [
+      {
+        operation: 'Limit',
+        plans: [
+          {
+            operation: 'Index Scan',
+            scanDirection: 'Backward',
+            indexName: 'users_pkey',
+            relation: 'users',
+          },
+        ],
+      },
+    ]);
+  });
 });
