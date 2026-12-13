@@ -1055,6 +1055,87 @@ describe('PostgreSQL queries with the index they need', () => {
       ]);
     });
 
+    it.each([
+      {
+        foreignIndex: 'without an index on the foreign field',
+        locals: 'query_aggregation_tagged',
+        target: () =>
+          Promise.resolve({ name: ordersName, targets: ordersTarget() }),
+      },
+      {
+        foreignIndex: 'with a declared index on the foreign field',
+        locals: 'query_aggregation_indexed_tagged',
+        target: async () => {
+          const name = 'query_aggregation_tagged_orders';
+          const tagged = collectionFor(name, {
+            tags: textIndex('query_aggregation_tagged_orders_tags_idx', 'tags'),
+          });
+          await seed(tagged);
+          return {
+            name,
+            targets: new Map([
+              [
+                name,
+                {
+                  tableReference: tagged.schema.component.fullName,
+                  collection: tagged.schema.component,
+                },
+              ],
+            ]),
+          };
+        },
+      },
+    ])(
+      'matches array values of the other collection $foreignIndex by value, so the work grows with its documents and not with their product with the looked-up documents',
+      async ({ locals, target }) => {
+        const { name, targets } = await target();
+        const tagged = client.db().collection<Document>(locals);
+        await tagged.insertMany(
+          Array.from({ length: 200 }, (_, i) => ({
+            _id: `t${i}`,
+            tag: `tag-${i * 100 + 1}`,
+          })),
+        );
+        await tagged.sql.command(
+          SQL`ANALYZE ${tagged.schema.component.fullName}`,
+        );
+        const pipeline = [
+          {
+            $lookup: {
+              from: name,
+              localField: 'tag',
+              foreignField: 'tags',
+              as: 'orders',
+            },
+          },
+        ];
+
+        const plan = await explain(
+          tagged,
+          builderOf(tagged).aggregate(pipeline, targets),
+          { analyze: true },
+        );
+
+        expect(
+          Math.max(
+            ...plan.nodes.map(
+              (node) =>
+                (node['Actual Rows'] ?? 0) * (node['Actual Loops'] ?? 1),
+            ),
+          ),
+        ).toBeLessThanOrEqual(4 * documentsCount);
+        expect(
+          (await tagged.aggregate<{ orders: { _id: string }[] }>(pipeline))
+            .filter(({ _id }) => _id === 't0' || _id === 't199')
+            .map(({ _id, orders }) => [_id, orders.map(({ _id }) => _id)])
+            .sort(),
+        ).toEqual([
+          ['t0', ['1']],
+          ['t199', ['19901']],
+        ]);
+      },
+    );
+
     it('reads the other collection in one pass when the foreign field has no index and fewer documents than expected reach the lookup', async () => {
       const ranked = collectionFor('query_aggregation_ranked', {
         a: numberIndex('query_aggregation_ranked_a_idx', 'a'),
