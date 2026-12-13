@@ -168,7 +168,7 @@ const handleDocumentOperator = (
         !field.isNested &&
         !mayUseIndex(field, indexes)
         ? scannedDocumentEquality(field, value, serializer)
-        : equalityQuery(field, value, serializer, indexes);
+        : equalityQuery(field, value, serializer);
     case '$gt':
     case '$gte':
     case '$lt':
@@ -185,21 +185,7 @@ const handleDocumentOperator = (
     case '$all':
       return allQuery(field, value as unknown[], serializer);
     case '$size':
-      return field.hasArrayIndex
-        ? positionalMatch(
-            field.path,
-            (target) =>
-              `${target}.type() == "array" && ${target}.size() == ${serializer.serialize(value)}`,
-            {
-              expandsArrays: false,
-              ...(value !== 1
-                ? {
-                    fieldLeaf: `.size() ? (@ == ${serializer.serialize(value)})`,
-                  }
-                : {}),
-            },
-          )
-        : SQL`CASE WHEN ${SQL.json.isType(field.json, 'value_type:json:array')} THEN ${SQL.json.arrayLength(field.json)} END = ${value}`;
+      return SQL`CASE WHEN ${SQL.json.isType(field.json, 'value_type:json:array')} THEN ${SQL.json.arrayLength(field.json)} END = ${value}`;
     default:
       throw new NotImplementedError(`Unsupported operator: ${operator}`);
   }
@@ -241,17 +227,9 @@ const equalityQuery = (
   field: DocumentField,
   value: unknown,
   serializer: JSONSerializer,
-  indexes: DeclaredIndexes = noDeclaredIndexes,
 ): SQL => {
-  const exact = equalityMatches(field, value, serializer, indexes);
+  const exact = equalityMatches(field, value, serializer);
   if (field.hasNegativeIndex) return exact;
-  if (field.hasArrayIndex) {
-    const candidates =
-      value !== null && typeof value !== 'object'
-        ? containmentCandidates(field.path, [value, [value]], serializer)
-        : undefined;
-    return candidates ? SQL`(${candidates} AND ${exact})` : exact;
-  }
   const valueOrNonScalar = SQL`(${field.json} = ${jsonValue(value, serializer)} OR ${isContainer(field.json)})`;
   const candidates = [
     value === null || field.traversesArrays
@@ -260,6 +238,14 @@ const equalityQuery = (
   ];
   if (typeof value === 'string')
     candidates.push(SQL`(${field.text} = ${value} OR ${nonScalarText(field)})`);
+  if (value !== null && typeof value !== 'object' && field.hasArrayIndex) {
+    const positional = containmentCandidates(
+      field.path,
+      [value, [value]],
+      serializer,
+    );
+    if (positional) candidates.push(positional);
+  }
   return SQL`(${SQL.merge([...candidates, exact], ' AND ')})`;
 };
 
@@ -268,7 +254,7 @@ const notEqualQuery = (
   value: unknown,
   serializer: JSONSerializer,
 ): SQL => {
-  if (field.hasNegativeIndex || field.hasArrayIndex)
+  if (field.hasNegativeIndex)
     return SQL`(${equalityMatches(field, value, serializer)}) IS NOT TRUE`;
   if (isScalarValue(value) && !field.isNested)
     return SQL`(${scannedMembership(field, [value], serializer)}) IS NOT TRUE`;
@@ -297,7 +283,7 @@ const rangeQuery = (
     ),
     ' AND ',
   );
-  if (field.hasNegativeIndex || field.hasArrayIndex) return exact;
+  if (field.hasNegativeIndex) return exact;
   switch (scalarTypeOf(bounds.map(({ value }) => value))) {
     case 'string':
       return scalarOrExact(
@@ -373,24 +359,10 @@ const inQuery = (
   if (values.length > maxExpandedMembershipValues)
     return largeInQuery(field, values, serializer);
   if (!values.length) return SQL`FALSE`;
-  if (values.length === 1)
-    return equalityQuery(field, values[0], serializer, indexes);
-  if (field.hasArrayIndex && values.every(isScalarValue)) {
-    const candidates = values.map((value) =>
-      containmentCandidates(field.path, [value, [value]], serializer),
-    );
-    const exact = exactMembership(field, values, serializer, indexes);
-    return candidates.every((candidate) => candidate !== undefined)
-      ? SQL`((${SQL.merge(candidates, ' OR ')}) AND ${exact})`
-      : exact;
-  }
-  if (
-    !values.every(isScalarValue) ||
-    field.hasNegativeIndex ||
-    field.hasArrayIndex
-  )
+  if (values.length === 1) return equalityQuery(field, values[0], serializer);
+  if (!values.every(isScalarValue) || field.hasNegativeIndex)
     return SQL`(${SQL.merge(
-      values.map((value) => equalityQuery(field, value, serializer, indexes)),
+      values.map((value) => equalityQuery(field, value, serializer)),
       ' OR ',
     )})`;
   if (!field.isNested && !mayUseIndex(field, indexes))
@@ -503,7 +475,7 @@ const largeInQuery = (
   serializer: JSONSerializer,
 ): SQL => {
   const exact = exactMembership(field, values, serializer);
-  if (field.hasNegativeIndex || field.hasArrayIndex) return exact;
+  if (field.hasNegativeIndex && !field.hasArrayIndex) return exact;
   const normalized = normalizedValues(values, serializer);
   switch (scalarTypeOf(normalized)) {
     case 'string':
@@ -529,7 +501,6 @@ const exactMembership = (
   field: DocumentField,
   values: unknown[],
   serializer: JSONSerializer,
-  indexes: DeclaredIndexes = noDeclaredIndexes,
 ): SQL => {
   if (!values.length) return SQL`FALSE`;
   const normalized = normalizedValues(values, serializer);
@@ -541,46 +512,6 @@ const exactMembership = (
     alias: 'membership',
     column: 'candidates',
   });
-  if (field.hasArrayIndex) {
-    const scalars = normalized.filter(
-      (value) => value !== null && typeof value !== 'object',
-    );
-    const structured = normalized.filter(
-      (value) => value !== null && typeof value === 'object',
-    );
-    const structuredCandidates = SQL.json.list(structured, {
-      alias: 'membership',
-      column: 'candidates',
-    });
-    return SQL`(${SQL.merge(
-      [
-        ...(scalars.length
-          ? [
-              positionalMatch(
-                field.path,
-                membershipPredicate(scalars, serializer),
-                { indexed: indexes.wholeDocument },
-              ),
-            ]
-          : []),
-        ...(structured.length
-          ? [
-              SQL`EXISTS (
-          SELECT 1 FROM ${structuredCandidates}
-          WHERE EXISTS (
-            SELECT 1 FROM (${positionalValues(field.path)}) AS path_value
-            WHERE ${SQL.in(SQL.json.element('path_value'), structuredCandidates)}
-          )
-        )`,
-            ]
-          : []),
-        ...(normalized.includes(null)
-          ? [equalityMatches(field, null, serializer)]
-          : []),
-      ],
-      ' OR ',
-    )})`;
-  }
   const matches = (
     value: SQL,
     valueToken: SQLJSONField | SQLJSONElement,
@@ -633,11 +564,11 @@ const allQuery = (
       values.map((item) => equalityQuery(field, item, serializer)),
       ' AND ',
     )})`;
-  const source = SQL`SELECT value FROM ${SQL.json.pathValues('data', field.jsonPath, { alias: 'path_values' })}`;
+  const source = field.hasArrayIndex
+    ? SQL`SELECT ${field.json} AS value`
+    : SQL`SELECT value FROM ${SQL.json.pathValues('data', field.jsonPath, { alias: 'path_values' })}`;
   const nested = SQL`${SQL.json.element('nested')}`;
-  const available = field.hasArrayIndex
-    ? positionalValues(field.path)
-    : SQL`SELECT ${nested} FROM (${source}) AS nested
+  const available = SQL`SELECT ${nested} FROM (${source}) AS nested
     UNION ALL SELECT ${SQL.json.element('element')} FROM (${source}) AS nested
       CROSS JOIN LATERAL ${SQL.json.elements(arrayOrEmpty(nested), { alias: 'element' })}`;
   const withMissing = values.includes(null)
@@ -661,20 +592,17 @@ const equalityMatches = (
   field: DocumentField,
   value: unknown,
   serializer: JSONSerializer,
-  indexes: DeclaredIndexes = noDeclaredIndexes,
 ): SQL => {
   if (value !== null && typeof value === 'object')
     return structuredEqualityMatches(field, value, serializer);
-  const equality = jsonPathMatch(field, '==', value, serializer, indexes);
+  const equality = jsonPathMatch(field, '==', value, serializer);
   if (value !== null) return equality;
   const missingLeaf = SQL`${SQL.json.field('data', field.path)} IS NULL`;
-  const missing = field.hasArrayIndex
-    ? missingPathQuery(field.path)
-    : !field.traversesArrays
-      ? missingLeaf
-      : field.hasNegativeIndex
-        ? missingPathQuery(field.path)
-        : SQL`(${missingLeaf} AND ${missingPathQuery(field.path)})`;
+  const missing = !field.traversesArrays
+    ? missingLeaf
+    : field.hasNegativeIndex
+      ? missingPathQuery(field.path)
+      : SQL`(${missingLeaf} AND ${missingPathQuery(field.path)})`;
   return SQL`(${missing} OR ${equality})`;
 };
 
@@ -711,13 +639,6 @@ const structuredEqualityMatches = (
   );
   const withCandidates = (exact: SQL) =>
     candidates ? SQL`(${candidates} AND ${exact})` : exact;
-  if (field.hasArrayIndex)
-    return withCandidates(
-      SQL`EXISTS (
-        SELECT 1 FROM (${positionalValues(field.path)}) AS path_value
-        WHERE ${SQL.json.element('path_value')} = ${serializedValue}
-      )`,
-    );
   if (!field.traversesArrays) return withCandidates(matches);
   const traversal = SQL`EXISTS (
     SELECT 1 FROM ${SQL.json.pathValues('data', field.jsonPath, { alias: 'nested' })}
@@ -734,24 +655,34 @@ const structuredEqualityMatches = (
 };
 
 const missingPathQuery = (path: string): SQL => {
-  const missing = new Set<string>();
+  const missing = new Map<string, SQL>();
+  const byPath = (jsonPath: string) =>
+    SQL`${SQL.json.matchesPath('data', jsonPath)}`;
   for (const segments of pathBranches(path)) {
-    let scalarParent: string | undefined;
+    let scalarParent: [string, SQL] | undefined;
     segments.forEach((segment, index) => {
       const parent = branchPath(segments.slice(0, index));
       const key = JSON.stringify(segment.name);
-      missing.add(`${parent} ? (@.type() == "object" && !exists(@.${key}))`);
-      if (scalarParent) missing.add(scalarParent);
-      scalarParent = `${parent} ? (@.type() == "object" && @.${key}.type() != "object" && @.${key}.type() != "array")`;
+      const topLevel = index === 0 ? documentField(segment.name).json : null;
+      const absent = `${parent} ? (@.type() == "object" && !exists(@.${key}))`;
+      missing.set(absent, topLevel ? SQL`${topLevel} IS NULL` : byPath(absent));
+      if (scalarParent) missing.set(...scalarParent);
+      const scalar = `${parent} ? (@.type() == "object" && @.${key}.type() != "object" && @.${key}.type() != "array")`;
+      scalarParent = [
+        scalar,
+        topLevel
+          ? SQL`${SQL.json.isType(topLevel, [
+              'value_type:json:null',
+              'value_type:json:string',
+              'value_type:json:number',
+              'value_type:json:boolean',
+            ])}`
+          : byPath(scalar),
+      ];
     });
-    if (segments.at(-1)!.positions.length) missing.add(scalarParent!);
+    if (segments.at(-1)!.positions.length) missing.set(...scalarParent!);
   }
-  return SQL`(${SQL.merge(
-    [...missing].map(
-      (jsonPath) => SQL`${SQL.json.matchesPath('data', jsonPath)}`,
-    ),
-    ' OR ',
-  )})`;
+  return SQL`(${SQL.merge([...missing.values()], ' OR ')})`;
 };
 
 const elementFilterQuery = <T>(
@@ -764,18 +695,9 @@ const elementMatchQuery = (
   value: unknown,
   serializer: JSONSerializer,
 ): SQL => {
-  const elements = (array: SQL) =>
-    SQL`${SQL.json.elements(arrayOrEmpty(array), { alias: 'element', valueColumn: 'data' })}`;
-  const matching = SQL`${SQL.json.isType(SQL`data`, 'value_type:json:object')} AND ${elementFilterQuery(value as PongoFilter<PongoDocument>, serializer)}`;
-  const exact = field.hasArrayIndex
-    ? SQL`EXISTS (
-    SELECT 1 FROM (${positionalValues(field.path, { expandsArrays: false })}) AS path_value
-      CROSS JOIN LATERAL ${elements(SQL`${SQL.json.element('path_value')}`)}
-    WHERE ${matching}
-  )`
-    : SQL`EXISTS (
-    SELECT 1 FROM ${elements(field.json)}
-    WHERE ${matching}
+  const exact = SQL`EXISTS (
+    SELECT 1 FROM ${SQL.json.elements(arrayOrEmpty(field.json), { alias: 'element', valueColumn: 'data' })}
+    WHERE ${SQL.json.isType(SQL`data`, 'value_type:json:object')} AND ${elementFilterQuery(value as PongoFilter<PongoDocument>, serializer)}
   )`;
   const candidates = Object.entries(value as Record<string, unknown>)
     .filter(
@@ -847,14 +769,12 @@ const jsonPathMatch = (
   comparison: string,
   value: unknown,
   serializer: JSONSerializer,
-  indexes: DeclaredIndexes = noDeclaredIndexes,
 ): SQL => {
-  const predicate = comparisonPredicate(comparison, value, serializer);
-  return field.hasArrayIndex
-    ? positionalMatch(field.path, predicate, {
-        indexed: indexes.wholeDocument,
-      })
-    : SQL`${SQL.json.matchesPath('data', `${field.jsonPath} ? (${predicate('@')})`)}`;
+  const source = field.hasArrayIndex ? field.json : SQL`data`;
+  const jsonPath = field.hasArrayIndex ? '$' : field.jsonPath;
+  const serializedValue = serializer.serialize(value);
+  const type = value === null ? 'null' : typeof JSON.parse(serializedValue);
+  return SQL`${SQL.json.matchesPath(source, `${jsonPath} ? (@.type() == "${type}" && @ ${comparison} ${serializedValue})`)}`;
 };
 
 const comparisonPredicate = (
@@ -866,25 +786,6 @@ const comparisonPredicate = (
   const type = value === null ? 'null' : typeof JSON.parse(serializedValue);
   return (target) =>
     `${target}.type() == "${type}" && ${target} ${comparison} ${serializedValue}`;
-};
-
-const membershipPredicate = (
-  values: unknown[],
-  serializer: JSONSerializer,
-): ((target: string) => string) => {
-  const byType = new Map<string, string[]>();
-  for (const value of values) {
-    const serialized = serializer.serialize(value);
-    const type = value === null ? 'null' : typeof JSON.parse(serialized);
-    byType.set(type, [...(byType.get(type) ?? []), serialized]);
-  }
-  return (target) =>
-    [...byType]
-      .map(
-        ([type, serialized]) =>
-          `(${target}.type() == "${type}" && (${serialized.map((value) => `${target} == ${value}`).join(' || ')}))`,
-      )
-      .join(' || ');
 };
 
 type PathSegment = Readonly<{
@@ -1254,8 +1155,11 @@ const positionalPairs = (
     SELECT ${local}.local_id, ${joinedDocument(foreign)}
     FROM ${target} AS ${foreign} JOIN ${local}
       ON ${SQL.json.contains(SQL`${local}.local_values`, '[null]')}
-    WHERE ${equalityMatches(documentField(path), null, serializer)}`;
+    WHERE ${positionalNullMatches(path, serializer)}`;
 };
+
+const positionalNullMatches = (path: string, serializer: JSONSerializer): SQL =>
+  SQL`(${missingPathQuery(path)} OR ${positionalMatch(path, comparisonPredicate('==', null, serializer))})`;
 
 const candidateDocuments = (
   path: string,

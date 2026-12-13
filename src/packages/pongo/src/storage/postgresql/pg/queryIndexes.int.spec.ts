@@ -362,7 +362,7 @@ const queries: QueryIndexCase[] = [
   },
   {
     query: 'positional equality',
-    filter: { 'nestedArrays.0.0': 10000 } as PongoFilter<Document>,
+    filter: { 'nestedArrays.0': 10000 } as PongoFilter<Document>,
     index: documentIndex,
     matches: ['10000'],
   },

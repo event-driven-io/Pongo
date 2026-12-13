@@ -63,13 +63,7 @@ const handleDocumentOperator = (
       return operator === '$in' ? membership : SQL`(${membership}) IS NOT TRUE`;
     }
     case '$elemMatch':
-      return hasPosition(path)
-        ? positionalFieldQuery(
-            path,
-            (field) => elementMatches(field, value, serializer),
-            { expandsArrays: false },
-          )
-        : elementMatches(SQL.json.field('data', path), value, serializer);
+      return elementMatchQuery(path, value, serializer);
     case '$all': {
       const values = [
         ...new Map(
@@ -89,11 +83,8 @@ const handleDocumentOperator = (
         : SQL`FALSE`;
     }
     case '$size': {
-      const size = (field: JSONValue) =>
-        SQL`CASE WHEN ${SQL.json.isType(field, 'value_type:json:array')} THEN ${SQL.json.arrayLength(field)} END = ${value}`;
-      return hasPosition(path)
-        ? positionalFieldQuery(path, size, { expandsArrays: false })
-        : size(SQL.json.field('data', path));
+      const field = SQL.json.field('data', path);
+      return SQL`CASE WHEN ${SQL.json.isType(field, 'value_type:json:array')} THEN ${SQL.json.arrayLength(field)} END = ${value}`;
     }
     default:
       throw new NotImplementedError(`Unsupported operator: ${operator}`);
@@ -135,7 +126,6 @@ const allQuery = (
   )`;
   const length = SQL`CASE WHEN ${SQL.json.isType(fieldValue, 'value_type:json:array')} THEN ${SQL.json.arrayLength(fieldValue)} END`;
   const candidates = SQL`(${SQL.json.mayBeArray(fieldValue)} AND ${length} >= ${values.length - 1})`;
-  if (hasPosition(path)) return matches;
   return path.includes('.')
     ? SQL`((${field} IS NULL OR ${candidates}) AND ${matches})`
     : SQL`(${candidates} AND ${matches})`;
@@ -188,6 +178,15 @@ const hasPosition = (path: string): boolean =>
 
 const anyJSONType = [...jsonTypes, 'value_type:json:null'] as const;
 
+const childOf = (node: JSONValue, part: string): SQLJSONField =>
+  node.sqlTokenType === 'SQL_JSON_FIELD'
+    ? SQL.json.field(SQL`${node.source}`, [...node.path, part])
+    : SQL.json.field(SQL`${node}`, [part]);
+
+// SQLite returns extracted JSON as text without spaces, so an object key always appears in it as "key":.
+const mayHoldKey = (value: SQLJSONField, key: string): SQL =>
+  SQL`instr(${value}, ${`"${key}":`}) > 0`;
+
 const positionalFieldQuery = (
   path: string,
   match: (value: JSONValue) => SQL,
@@ -196,6 +195,7 @@ const positionalFieldQuery = (
   const [first, ...parts] = path.split('.');
   let aliases = 0;
   const nextAlias = () => `path_${aliases++}`;
+  const missingMatches = match(SQL.json.field(SQL`'{}'`, [first!]));
   const leaf = (node: JSONValue, reachedByPosition: boolean): SQL => {
     if (!expandsArrays || reachedByPosition) return match(node);
     const alias = nextAlias();
@@ -212,28 +212,57 @@ const positionalFieldQuery = (
     const part = parts[level]!;
     const alias = nextAlias();
     const element = SQL.json.element(alias);
-    const isObject = SQL.json.isType(element, 'value_type:json:object');
     const isArray = SQL.json.isType(node, 'value_type:json:array');
-    const elements = SQL`CASE WHEN ${isArray} THEN ${node} ELSE json_array(CASE WHEN ${SQL.json.isType(node, 'value_type:json:object')} THEN json(${node}) END) END`;
-    const scalarCountsAsMissing = reachedByPosition
-      ? SQL`FALSE`
-      : SQL`(${isArray}) IS NOT TRUE`;
-    const byName = SQL`EXISTS (
-      SELECT 1 FROM ${SQL.json.elements(elements, { alias })}
-      WHERE (${isObject} OR ${scalarCountsAsMissing})
-        AND ${walk(SQL.json.field(SQL`CASE WHEN ${isObject} THEN ${element} ELSE '{}' END`, [part]), level + 1, false)})`;
+    const containers = SQL`CASE WHEN ${isArray} THEN ${node} ELSE json_array(${node}) END`;
+    const missing = reachedByPosition ? SQL`FALSE` : missingMatches;
+    const isContainer = SQL.json.isType(node, [
+      'value_type:json:array',
+      'value_type:json:object',
+    ]);
+    const byName = SQL`((${isContainer} AND EXISTS (
+        SELECT 1 FROM ${SQL.json.elements(containers, { alias })}
+        WHERE ${SQL.json.isType(element, 'value_type:json:object')}
+          AND ${walk(SQL.json.field(SQL`${element}`, [part]), level + 1, false)}))
+      OR (${missing} AND (${isContainer}) IS NOT TRUE))`;
     if (!isPosition(part)) return byName;
-    const atPosition = SQL.json.field(
-      SQL`CASE WHEN ${isArray} THEN ${node} ELSE '[]' END`,
-      [part],
-    );
+    const atPosition = childOf(node, part);
     return SQL`(${byName} OR (${isArray} AND ${SQL.json.isType(atPosition, anyJSONType)} AND ${walk(atPosition, level + 1, true)}))`;
   };
-  return walk(SQL.json.field('data', [first!]), 0, false);
+  const read = (count: number) =>
+    SQL.json.field('data', [first!, ...parts.slice(0, count)]);
+  const direct = read(parts.length);
+  const parentIsArray = SQL.json.isType(
+    read(parts.length - 1),
+    'value_type:json:array',
+  );
+  const directLeaf =
+    expandsArrays && isPosition(parts.at(-1)!)
+      ? SQL`((${parentIsArray} AND ${leaf(direct, true)}) OR ((${parentIsArray}) IS NOT TRUE AND ${leaf(direct, false)}))`
+      : leaf(direct, false);
+  const throughElements = parts.flatMap((part, level) => {
+    if (!isPosition(part)) return [];
+    const alias = nextAlias();
+    const element = SQL.json.element(alias);
+    return [
+      SQL`((${missingMatches} OR ${mayHoldKey(read(level), part)})
+        AND ${SQL.json.isType(read(level), 'value_type:json:array')} AND EXISTS (
+        SELECT 1 FROM ${SQL.json.elements(read(level), { alias })}
+        WHERE ${SQL.json.isType(element, 'value_type:json:object')}
+          AND ${walk(SQL.json.field(SQL`${element}`, [part]), level + 1, false)}))`,
+    ];
+  });
+  const found = SQL.json.isType(direct, anyJSONType);
+  return SQL`(${SQL.merge(
+    [
+      SQL`(${directLeaf} AND ((${missingMatches}) IS NOT TRUE OR ${found}))`,
+      ...throughElements,
+      SQL`((${found}) IS NOT TRUE AND ${walk(SQL.json.field('data', [first!]), 0, false)})`,
+    ],
+    ' OR ',
+  )})`;
 };
 
 const fieldQuery = (path: string, match: (value: JSONValue) => SQL): SQL => {
-  if (hasPosition(path)) return positionalFieldQuery(path, match);
   const valuesAt = (source: SQL, fieldPath: string | string[]): SQL => {
     const fieldValue = SQL.json.field(source, fieldPath);
     return SQL`(${match(fieldValue)} OR (${SQL.json.mayBeArray(fieldValue)} AND EXISTS(
@@ -268,11 +297,12 @@ const elementFilterQuery = <T>(
   serializer: JSONSerializer,
 ): SQL => createFilterQueryBuilder(handleDocumentOperator)(filter, serializer);
 
-const elementMatches = (
-  field: JSONValue,
+const elementMatchQuery = (
+  path: string,
   value: unknown,
   serializer: JSONSerializer,
 ): SQL => {
+  const field = SQL.json.field('data', path);
   return SQL`(${SQL.json.isType(field, 'value_type:json:array')} AND EXISTS(
     SELECT 1 FROM (
       SELECT item AS data FROM (
@@ -504,7 +534,8 @@ const indexedMatches = (path: string, values: SQL, foreign: SQL): SQL => {
 
 const exactMatches = (path: string, values: SQL): SQL => {
   const localKey = SQL.json.element('local_key');
-  return fieldQuery(path, (value) => {
+  const query = hasPosition(path) ? positionalFieldQuery : fieldQuery;
+  return query(path, (value) => {
     const sameType = SQL.merge(
       jsonTypes.map(
         (type) =>
