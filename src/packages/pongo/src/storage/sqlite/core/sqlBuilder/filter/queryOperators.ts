@@ -101,6 +101,8 @@ const jsonTypes = [
   'value_type:json:object',
 ] as const;
 
+const anyJSONType = () => [...jsonTypes, 'value_type:json:null'] as const;
+
 const allQuery = (
   path: string,
   values: unknown[],
@@ -188,15 +190,13 @@ const mayHoldKey = (value: SQLJSONField, key: string): SQL =>
 const positionalFieldQuery = (
   path: string,
   match: (value: JSONValue) => SQL,
-  { expandsArrays }: { expandsArrays: boolean } = { expandsArrays: true },
 ): SQL => {
   const [first, ...parts] = path.split('.');
-  const anyJSONType = [...jsonTypes, 'value_type:json:null'] as const;
   let aliases = 0;
   const nextAlias = () => `path_${aliases++}`;
   const missingMatches = match(SQL.json.field(SQL`'{}'`, [first!]));
   const leaf = (node: JSONValue, reachedByPosition: boolean): SQL => {
-    if (!expandsArrays || reachedByPosition) return match(node);
+    if (reachedByPosition) return match(node);
     const alias = nextAlias();
     return SQL`(${match(node)} OR (${SQL.json.isType(node, 'value_type:json:array')} AND EXISTS (
       SELECT 1 FROM ${SQL.json.elements(node, { alias })}
@@ -225,7 +225,7 @@ const positionalFieldQuery = (
       OR (${missing} AND (${isContainer}) IS NOT TRUE))`;
     if (!isPosition(part)) return byName;
     const atPosition = childOf(node, part);
-    return SQL`(${byName} OR (${isArray} AND ${SQL.json.isType(atPosition, anyJSONType)} AND ${walk(atPosition, level + 1, true)}))`;
+    return SQL`(${byName} OR (${isArray} AND ${SQL.json.isType(atPosition, anyJSONType())} AND ${walk(atPosition, level + 1, true)}))`;
   };
   const read = (count: number) =>
     SQL.json.field('data', [first!, ...parts.slice(0, count)]);
@@ -234,10 +234,9 @@ const positionalFieldQuery = (
     read(parts.length - 1),
     'value_type:json:array',
   );
-  const directLeaf =
-    expandsArrays && isPosition(parts.at(-1)!)
-      ? SQL`((${parentIsArray} AND ${leaf(direct, true)}) OR ((${parentIsArray}) IS NOT TRUE AND ${leaf(direct, false)}))`
-      : leaf(direct, false);
+  const directLeaf = isPosition(parts.at(-1)!)
+    ? SQL`((${parentIsArray} AND ${leaf(direct, true)}) OR ((${parentIsArray}) IS NOT TRUE AND ${leaf(direct, false)}))`
+    : leaf(direct, false);
   const throughElements = parts.flatMap((part, level) => {
     if (!isPosition(part)) return [];
     const alias = nextAlias();
@@ -250,7 +249,7 @@ const positionalFieldQuery = (
           AND ${walk(SQL.json.field(SQL`${element}`, [part]), level + 1, false)}))`,
     ];
   });
-  const found = SQL.json.isType(direct, anyJSONType);
+  const found = SQL.json.isType(direct, anyJSONType());
   return SQL`(${SQL.merge(
     [
       SQL`(${directLeaf} AND ((${missingMatches}) IS NOT TRUE OR ${found}))`,
@@ -489,10 +488,7 @@ const localValues = (alias: string, path: string): SQL => {
       ', ',
     )}
     WHERE ${SQL.merge(
-      fields.map(
-        (field) =>
-          SQL`${SQL.json.isType(field, [...jsonTypes, 'value_type:json:null'])}`,
-      ),
+      fields.map((field) => SQL`${SQL.json.isType(field, anyJSONType())}`),
       ' AND ',
     )})`;
   return SQL`json(COALESCE(NULLIF(${found}, ${jsonArray('[]')}), ${jsonArray('[null]')}))`;

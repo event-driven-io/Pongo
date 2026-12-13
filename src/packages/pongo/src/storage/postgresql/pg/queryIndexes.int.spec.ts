@@ -1003,6 +1003,58 @@ describe('PostgreSQL queries with the index they need', () => {
       ]);
     });
 
+    it('reads the other collection in one pass when it has a custom index on another field', async () => {
+      const sized = collectionFor('query_aggregation_sized_orders', {
+        tags: arraySizeIndex('query_aggregation_sized_orders_tags_idx', 'tags'),
+      });
+      await seed(sized);
+      const pipeline = [
+        {
+          $lookup: {
+            from: 'query_aggregation_sized_orders',
+            localField: 'ref',
+            foreignField: 'label.text',
+            as: 'orders',
+          },
+        },
+      ];
+
+      const plan = await explain(
+        customers,
+        builderOf(customers).aggregate(
+          pipeline,
+          new Map([
+            [
+              'query_aggregation_sized_orders',
+              {
+                tableReference: sized.schema.component.fullName,
+                collection: sized.schema.component,
+              },
+            ],
+          ]),
+        ),
+        { analyze: true },
+      );
+
+      expect(
+        plan.nodes
+          .filter(
+            (node) =>
+              node['Node Type'].endsWith('Seq Scan') &&
+              node['Relation Name'] === 'query_aggregation_sized_orders',
+          )
+          .map((node) => node['Actual Loops']),
+      ).toEqual([1]);
+      expect(
+        (await customers.aggregate<{ orders: { _id: string }[] }>(pipeline))
+          .map(({ _id, orders }) => [_id, orders.map(({ _id }) => _id)])
+          .sort(),
+      ).toEqual([
+        ['c1', ['10']],
+        ['c2', ['array']],
+      ]);
+    });
+
     it('reads the other collection in one pass when the foreign field has no index and fewer documents than expected reach the lookup', async () => {
       const ranked = collectionFor('query_aggregation_ranked', {
         a: numberIndex('query_aggregation_ranked_a_idx', 'a'),
