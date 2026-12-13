@@ -168,7 +168,7 @@ const handleDocumentOperator = (
         !field.isNested &&
         !mayUseIndex(field, indexes)
         ? scannedDocumentEquality(field, value, serializer)
-        : equalityQuery(field, value, serializer);
+        : equalityQuery(field, value, serializer, indexes);
     case '$gt':
     case '$gte':
     case '$lt':
@@ -190,7 +190,14 @@ const handleDocumentOperator = (
             field.path,
             (target) =>
               `${target}.type() == "array" && ${target}.size() == ${serializer.serialize(value)}`,
-            { expandsArrays: false },
+            {
+              expandsArrays: false,
+              ...(value !== 1
+                ? {
+                    fieldLeaf: `.size() ? (@ == ${serializer.serialize(value)})`,
+                  }
+                : {}),
+            },
           )
         : SQL`CASE WHEN ${SQL.json.isType(field.json, 'value_type:json:array')} THEN ${SQL.json.arrayLength(field.json)} END = ${value}`;
     default:
@@ -234,8 +241,9 @@ const equalityQuery = (
   field: DocumentField,
   value: unknown,
   serializer: JSONSerializer,
+  indexes: DeclaredIndexes = noDeclaredIndexes,
 ): SQL => {
-  const exact = equalityMatches(field, value, serializer);
+  const exact = equalityMatches(field, value, serializer, indexes);
   if (field.hasNegativeIndex) return exact;
   if (field.hasArrayIndex) {
     const candidates =
@@ -365,12 +373,13 @@ const inQuery = (
   if (values.length > maxExpandedMembershipValues)
     return largeInQuery(field, values, serializer);
   if (!values.length) return SQL`FALSE`;
-  if (values.length === 1) return equalityQuery(field, values[0], serializer);
+  if (values.length === 1)
+    return equalityQuery(field, values[0], serializer, indexes);
   if (field.hasArrayIndex && values.every(isScalarValue)) {
     const candidates = values.map((value) =>
       containmentCandidates(field.path, [value, [value]], serializer),
     );
-    const exact = exactMembership(field, values, serializer);
+    const exact = exactMembership(field, values, serializer, indexes);
     return candidates.every((candidate) => candidate !== undefined)
       ? SQL`((${SQL.merge(candidates, ' OR ')}) AND ${exact})`
       : exact;
@@ -381,7 +390,7 @@ const inQuery = (
     field.hasArrayIndex
   )
     return SQL`(${SQL.merge(
-      values.map((value) => equalityQuery(field, value, serializer)),
+      values.map((value) => equalityQuery(field, value, serializer, indexes)),
       ' OR ',
     )})`;
   if (!field.isNested && !mayUseIndex(field, indexes))
@@ -520,6 +529,7 @@ const exactMembership = (
   field: DocumentField,
   values: unknown[],
   serializer: JSONSerializer,
+  indexes: DeclaredIndexes = noDeclaredIndexes,
 ): SQL => {
   if (!values.length) return SQL`FALSE`;
   const normalized = normalizedValues(values, serializer);
@@ -549,6 +559,7 @@ const exactMembership = (
               positionalMatch(
                 field.path,
                 membershipPredicate(scalars, serializer),
+                { indexed: indexes.wholeDocument },
               ),
             ]
           : []),
@@ -650,10 +661,11 @@ const equalityMatches = (
   field: DocumentField,
   value: unknown,
   serializer: JSONSerializer,
+  indexes: DeclaredIndexes = noDeclaredIndexes,
 ): SQL => {
   if (value !== null && typeof value === 'object')
     return structuredEqualityMatches(field, value, serializer);
-  const equality = jsonPathMatch(field, '==', value, serializer);
+  const equality = jsonPathMatch(field, '==', value, serializer, indexes);
   if (value !== null) return equality;
   const missingLeaf = SQL`${SQL.json.field('data', field.path)} IS NULL`;
   const missing = field.hasArrayIndex
@@ -835,10 +847,13 @@ const jsonPathMatch = (
   comparison: string,
   value: unknown,
   serializer: JSONSerializer,
+  indexes: DeclaredIndexes = noDeclaredIndexes,
 ): SQL => {
   const predicate = comparisonPredicate(comparison, value, serializer);
   return field.hasArrayIndex
-    ? positionalMatch(field.path, predicate)
+    ? positionalMatch(field.path, predicate, {
+        indexed: indexes.wholeDocument,
+      })
     : SQL`${SQL.json.matchesPath('data', `${field.jsonPath} ? (${predicate('@')})`)}`;
 };
 
@@ -948,25 +963,36 @@ const expandsLeafArrays = (segments: readonly PathSegment[]): boolean =>
 const positionalMatch = (
   path: string,
   predicate: (target: string) => string,
-  { expandsArrays = true }: { expandsArrays?: boolean } = {},
+  {
+    expandsArrays = true,
+    indexed = false,
+    fieldLeaf,
+  }: { expandsArrays?: boolean; indexed?: boolean; fieldLeaf?: string } = {},
 ): SQL =>
   SQL`(${SQL.merge(
     pathBranches(path).map(([first, ...rest]) => {
+      const scanned = !indexed && first!.positions.length > 0;
+      const source = scanned
+        ? documentField([first!.name, ...first!.positions].join('.')).json
+        : 'data';
+      const root = scanned ? '$' : `$${accessor(first!)}`;
       if (!rest.length)
-        return SQL`${SQL.json.matchesPath('data', `strict $${accessor(first!)} ? (${predicate('@')})`)}`;
+        return SQL`${SQL.json.matchesPath(source, `strict ${root} ? (${predicate('@')})`)}`;
       const last = rest.at(-1)!;
-      const parentsPath = `$${accessor(first!)}${rest
+      const parentsPath = `${root}${rest
         .slice(0, -1)
         .map((segment, index) => segmentPath(segment, index + 1))
         .join('')}`;
       const jsonPath =
-        expandsArrays && last.positions.length === 0
-          ? `${parentsPath}${segmentPath(last, rest.length)} ? (${predicate('@')})`
-          : `${parentsPath} ? (${segmentFilter(last, { onRoot: false, leaf: predicate })})`;
+        last.positions.length === 0 && fieldLeaf
+          ? `${parentsPath}${segmentPath(last, rest.length)}${fieldLeaf}`
+          : expandsArrays && last.positions.length === 0
+            ? `${parentsPath}${segmentPath(last, rest.length)} ? (${predicate('@')})`
+            : `${parentsPath} ? (${segmentFilter(last, { onRoot: false, leaf: predicate })})`;
       return SQL`(${SQL.merge(
         [
-          ...topLevelArrays(first!),
-          SQL`${SQL.json.matchesPath('data', jsonPath)}`,
+          ...(scanned ? [] : topLevelArrays(first!)),
+          SQL`${SQL.json.matchesPath(source, jsonPath)}`,
         ],
         ' AND ',
       )})`;
