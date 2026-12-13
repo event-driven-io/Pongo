@@ -73,7 +73,8 @@ export const compareRounds = (
   });
 };
 
-const opsPerSec = (value: number) => Math.round(value).toLocaleString('en-US');
+const opsPerSec = (value: number) =>
+  value.toLocaleString('en-US', { maximumFractionDigits: value < 10 ? 2 : 0 });
 
 const samplesCell = (samples: Samples | undefined) =>
   samples

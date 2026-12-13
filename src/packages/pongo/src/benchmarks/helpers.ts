@@ -144,7 +144,7 @@ export const runBenchmarks = async () => {
       .filter((r) => r.stats !== undefined)
       .map((r) => ({
         name: r.name,
-        opsPerSec: Math.round(1e9 / r.stats.avg),
+        opsPerSec: 1e9 / r.stats.avg,
       })),
   );
 
@@ -153,7 +153,7 @@ export const runBenchmarks = async () => {
   console.log('-'.repeat(nameWidth + 20));
   for (const { name, opsPerSec } of rows)
     console.log(
-      `${name.padEnd(nameWidth)}  ${opsPerSec.toLocaleString().padStart(12)} ops/sec`,
+      `${name.padEnd(nameWidth)}  ${Math.round(opsPerSec).toLocaleString().padStart(12)} ops/sec`,
     );
 
   const resultsFile = process.env.BENCHMARK_RESULTS_FILE;
