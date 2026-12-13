@@ -1455,6 +1455,18 @@ export const positionalFilterCases: Omit<FilterCase, 'name'>[] = [
     matches: ['1', '3', '4'],
   },
   {
+    filter: { 'typed.0': { $size: 1 } } as PongoFilter<FilterDocument>,
+    documents: [
+      { _id: '1', typed: [[1]] },
+      { _id: '2', typed: [1] },
+      { _id: '3', typed: [{ '0': [1] }] },
+      { _id: '4', typed: [{ '0': 5 }] },
+      { _id: '5', typed: { '0': 'x' } },
+      { _id: '6', typed: { '0': { a: 1 } } },
+    ],
+    matches: ['1', '3'],
+  },
+  {
     filter: { 'typed.0': { $all: [1, 2] } } as PongoFilter<FilterDocument>,
     documents: [
       { _id: '1', typed: [[1, 2]] },
