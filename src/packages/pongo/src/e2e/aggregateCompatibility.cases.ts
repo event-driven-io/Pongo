@@ -70,24 +70,38 @@ const targets: Record<string, AggregateDocument> = {
   boolean: { _id: 'boolean', k: true },
 };
 
+const positionalTargets: Record<string, AggregateDocument> = {
+  atPosition: { _id: 'atPosition', k: [1, 2] },
+  nullAtPosition: { _id: 'nullAtPosition', k: [null, 1] },
+  emptyArray: { _id: 'emptyArray', k: [] },
+  missing: { _id: 'missing' },
+  scalar: { _id: 'scalar', k: 1 },
+  documentsAtPosition: { _id: 'documentsAtPosition', k: [{ x: 1 }, { x: 2 }] },
+  nullUnderPosition: { _id: 'nullUnderPosition', k: [{ x: null }] },
+  missingUnderPosition: { _id: 'missingUnderPosition', k: [{ y: 1 }] },
+  arrayAtPosition: { _id: 'arrayAtPosition', k: [[1]] },
+  numericField: { _id: 'numericField', k: { '0': 1 } },
+};
+
 const matchingCase = (
   name: string,
   probe: Omit<AggregateDocument, '_id'>,
   lookup: { localField: string; foreignField: string },
-  matches: (keyof typeof targets)[],
+  matches: string[],
+  documents: Record<string, AggregateDocument> = targets,
 ): AggregateCase => ({
   name,
   collection: 'probes',
   collections: {
     probes: [{ _id: 'probe', ...probe }],
-    targets: Object.values(targets),
+    targets: Object.values(documents),
   },
   pipeline: [{ $lookup: { from: 'targets', ...lookup, as: 'joined' } }],
   results: [
     {
       _id: 'probe',
       ...probe,
-      joined: matches.map((id) => targets[id]!),
+      joined: matches.map((id) => documents[id]!),
     },
   ],
 });
@@ -513,6 +527,69 @@ export const aggregateCases: AggregateCase[] = [
     ],
   },
   matchingCase(
+    'joins null and missing values at a position for a null local field',
+    { l: null },
+    { localField: 'l', foreignField: 'k.0' },
+    [
+      'nullAtPosition',
+      'missing',
+      'scalar',
+      'documentsAtPosition',
+      'nullUnderPosition',
+      'missingUnderPosition',
+    ],
+    positionalTargets,
+  ),
+  matchingCase(
+    'joins null and missing values at a position for a missing local field',
+    {},
+    { localField: 'l', foreignField: 'k.0' },
+    [
+      'nullAtPosition',
+      'missing',
+      'scalar',
+      'documentsAtPosition',
+      'nullUnderPosition',
+      'missingUnderPosition',
+    ],
+    positionalTargets,
+  ),
+  matchingCase(
+    'joins by a field of the document at a position',
+    { l: 1 },
+    { localField: 'l', foreignField: 'k.0.x' },
+    ['documentsAtPosition'],
+    positionalTargets,
+  ),
+  matchingCase(
+    'joins null and missing fields of the document at a position for a null local field',
+    { l: null },
+    { localField: 'l', foreignField: 'k.0.x' },
+    [
+      'documentsAtPosition',
+      'missing',
+      'missingUnderPosition',
+      'nullUnderPosition',
+      'numericField',
+      'scalar',
+    ],
+    positionalTargets,
+  ),
+  matchingCase(
+    'joins by the value at a later position',
+    { l: 1 },
+    { localField: 'l', foreignField: 'k.1' },
+    ['nullAtPosition'],
+    positionalTargets,
+  ),
+  matchingCase(
+    'joins by the value at a position inside an array at a position',
+    { l: 1 },
+    { localField: 'l', foreignField: 'k.0.0' },
+    ['arrayAtPosition'],
+    positionalTargets,
+  ),
+  matchingCase(
     'joins by the elements at a position of a positional local field',
     { l: [[1], { '0': 'a' }] },
     { localField: 'l.0', foreignField: 'k' },
@@ -552,6 +629,28 @@ export const aggregateCases: AggregateCase[] = [
     ],
   },
 ];
+
+export const indexedTargets = 'indexed_targets';
+
+export const declaredIndexCases: AggregateCase[] = aggregateCases
+  .filter(({ collections }) => 'targets' in collections)
+  .map(
+    ({
+      name,
+      collections: { targets, ...collections },
+      pipeline,
+      ...testCase
+    }) => ({
+      ...testCase,
+      name: `${name} through a declared index`,
+      collections: { ...collections, [indexedTargets]: targets! },
+      pipeline: pipeline.map((stage) =>
+        '$lookup' in stage
+          ? { $lookup: { ...stage.$lookup, from: indexedTargets } }
+          : stage,
+      ),
+    }),
+  );
 
 export const knownDifferenceCases: (AggregateCase & {
   mongoDB: AggregateDocument[];
