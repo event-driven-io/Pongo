@@ -339,6 +339,29 @@ export const aggregateCases: AggregateCase[] = [
     ordered: true,
   },
   {
+    name: 'keeps the $sort order through two lookups',
+    collection: 'customers',
+    collections: shop,
+    pipeline: [
+      { $sort: { name: -1 } },
+      { $limit: 2 },
+      ordersOfCustomers,
+      {
+        $lookup: {
+          from: 'customers',
+          localField: '_id',
+          foreignField: '_id',
+          as: 'self',
+        },
+      },
+    ],
+    results: [
+      { ...cleo, orders: [], self: [cleo] },
+      { ...ben, orders: [paidByBen], self: [ben] },
+    ],
+    ordered: true,
+  },
+  {
     name: 'sorts by many fields',
     collection: 'customers',
     collections: shop,
@@ -455,6 +478,59 @@ export const aggregateCases: AggregateCase[] = [
     ['string', 'stringArray', 'number', 'numberArray'],
   ),
   {
+    name: 'joins by the value at a position or under a numeric field of a positional foreign field',
+    collection: 'probes',
+    collections: {
+      probes: [{ _id: 'probe', l: 1 }],
+      targets: [
+        { _id: 'atPosition', k: [1, 2] },
+        { _id: 'arrayAtPosition', k: [[1]] },
+        { _id: 'atOtherPosition', k: [2, 1] },
+        { _id: 'numericFieldInArray', k: [2, { '0': 1 }] },
+        { _id: 'arrayUnderNumericField', k: { '0': [1] } },
+      ],
+    },
+    pipeline: [
+      {
+        $lookup: {
+          from: 'targets',
+          localField: 'l',
+          foreignField: 'k.0',
+          as: 'joined',
+        },
+      },
+    ],
+    results: [
+      {
+        _id: 'probe',
+        l: 1,
+        joined: [
+          { _id: 'atPosition', k: [1, 2] },
+          { _id: 'numericFieldInArray', k: [2, { '0': 1 }] },
+          { _id: 'arrayUnderNumericField', k: { '0': [1] } },
+        ],
+      },
+    ],
+  },
+  matchingCase(
+    'joins by the elements at a position of a positional local field',
+    { l: [[1], { '0': 'a' }] },
+    { localField: 'l.0', foreignField: 'k' },
+    ['number', 'numberArray'],
+  ),
+  matchingCase(
+    'joins by the value under a numeric field of a positional local field',
+    { l: { '0': ['a'] } },
+    { localField: 'l.0', foreignField: 'k' },
+    ['string', 'stringArray'],
+  ),
+  matchingCase(
+    'joins by the embedded document at a position of a positional local field',
+    { l: [{ '0': 'a' }, { x: 1, y: 2 }] },
+    { localField: 'l.0', foreignField: 'k' },
+    [],
+  ),
+  {
     name: 'replaces the documents of an earlier $lookup with a nested as',
     collection: 'customers',
     collections: shop,
@@ -490,22 +566,6 @@ export const knownDifferenceCases: (AggregateCase & {
     ),
     mongoDB: [{ _id: 'probe', l: { y: 2, x: 1 }, joined: [] }],
     database: 'PostgreSQL',
-  },
-  {
-    ...matchingCase(
-      'joins arrays containing the value at a positional foreign field on SQLite',
-      { l: 1 },
-      { localField: 'l', foreignField: 'k.0' },
-      ['numberArray', 'arrayOfArrays'],
-    ),
-    mongoDB: [
-      {
-        _id: 'probe',
-        l: 1,
-        joined: [targets.numberArray!],
-      },
-    ],
-    database: 'SQLite',
   },
 ];
 
