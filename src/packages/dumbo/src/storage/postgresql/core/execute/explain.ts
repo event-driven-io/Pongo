@@ -23,6 +23,7 @@ export type PostgreSQLRawQueryPlanNode = {
   'Relation Name'?: string;
   'Index Name'?: string;
   'Index Cond'?: string;
+  'Scan Direction'?: string;
   'Shared Hit Blocks'?: number;
   'Shared Read Blocks'?: number;
   'Shared Dirtied Blocks'?: number;
@@ -96,6 +97,8 @@ const mapPostgreSQLNode = (
 
   if (raw['Relation Name'] !== undefined) node.relation = raw['Relation Name'];
   if (raw['Index Name'] !== undefined) node.indexName = raw['Index Name'];
+  if (raw['Scan Direction'] !== undefined)
+    node.scanDirection = raw['Scan Direction'];
   if (raw.Plans !== undefined) node.plans = raw.Plans.map(mapPostgreSQLNode);
 
   return node;

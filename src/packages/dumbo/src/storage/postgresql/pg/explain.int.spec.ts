@@ -35,6 +35,20 @@ describe('PostgreSQL query plans', () => {
     expect(plan.lines.join('\n')).toContain('explained_pkey');
   };
 
+  it('reports an index read backwards', async () => {
+    const plan = await pool.execute.explain(
+      SQL`SELECT * FROM explained ORDER BY id DESC LIMIT 1`,
+    );
+
+    expect(flattenQueryPlanNodes(plan.nodes)).toContainEqual(
+      expect.objectContaining({
+        operation: 'Index Scan',
+        indexName: 'explained_pkey',
+        scanDirection: 'Backward',
+      }),
+    );
+  });
+
   it('explains a parameterized query through the pool', async () => {
     await assertPlan(pool.execute);
   });
