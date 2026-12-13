@@ -60,7 +60,8 @@
     "bench:pongo:postgresql": "node --import tsx packages/pongo/src/benchmarks/postgresql.bench.ts",
     "bench:pongo:sqlite": "node --import tsx packages/pongo/src/benchmarks/sqlite.bench.ts",
     "bench:pongo:filters": "node --import tsx packages/pongo/src/benchmarks/filters.bench.ts",
-    "bench:pongo:upsert": "node --import tsx packages/pongo/src/benchmarks/upsert.bench.ts"
+    "bench:pongo:upsert": "node --import tsx packages/pongo/src/benchmarks/upsert.bench.ts",
+    "bench:compare": "node --import tsx scripts/benchmarks/compareBenchmarks.ts"
   },
   "repository": {
     "type": "git",
