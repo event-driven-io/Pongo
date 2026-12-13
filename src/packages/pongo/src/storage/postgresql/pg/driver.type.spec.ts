@@ -16,9 +16,14 @@ import {
   type ExtractPongoDriverOptions,
   type PongoClient,
   type PongoCollectionOptions,
+  type AnyPongoDriver,
   type PongoDocument,
 } from '../../../core';
-import type { AnyPostgreSQLPongoClient, AnyPostgreSQLPongoDb } from '../core';
+import type {
+  AnyPostgreSQLPongoClient,
+  AnyPostgreSQLPongoDb,
+  AnyPostgreSQLPongoDriver,
+} from '../core';
 import { pgDriver } from './index';
 
 type PgPongoDriverOptions = ExtractPongoDriverOptions<typeof pgDriver>;
@@ -162,5 +167,10 @@ describe('typing the PostgreSQL Pongo driver options', () => {
     expectTypeOf(directCollectionPlan).returns.toEqualTypeOf<
       Promise<PostgreSQLQueryPlan>
     >();
+  });
+
+  it('is a PostgreSQL Pongo driver', () => {
+    expectTypeOf(pgDriver).toExtend<AnyPostgreSQLPongoDriver>();
+    expectTypeOf<AnyPongoDriver>().not.toExtend<AnyPostgreSQLPongoDriver>();
   });
 });

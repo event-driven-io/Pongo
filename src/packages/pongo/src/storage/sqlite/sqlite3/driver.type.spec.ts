@@ -15,9 +15,14 @@ import {
   type ExtractPongoDriverOptions,
   type PongoClient,
   type PongoCollectionOptions,
+  type AnyPongoDriver,
   type PongoDocument,
 } from '../../../core';
-import type { AnySQLitePongoClient, AnySQLitePongoDb } from '../core';
+import type {
+  AnySQLitePongoClient,
+  AnySQLitePongoDb,
+  AnySQLitePongoDriver,
+} from '../core';
 import { sqlite3Driver } from './index';
 
 type SQLite3PongoDriverOptions = ExtractPongoDriverOptions<
@@ -104,5 +109,10 @@ describe('typing the SQLite3 Pongo driver options', () => {
     expectTypeOf(directCollectionPlan).returns.toEqualTypeOf<
       Promise<SQLiteQueryPlan>
     >();
+  });
+
+  it('is a SQLite Pongo driver', () => {
+    expectTypeOf(sqlite3Driver).toExtend<AnySQLitePongoDriver>();
+    expectTypeOf<AnyPongoDriver>().not.toExtend<AnySQLitePongoDriver>();
   });
 });

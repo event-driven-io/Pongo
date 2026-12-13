@@ -15,6 +15,7 @@ import type {
   ExtractPongoDriverOptions,
   PongoSession,
 } from '../../../core';
+import type { AnySQLitePongoDriver } from '../core';
 import type { cloudflareDurableObjectSQLiteDriver } from './index';
 
 type DurableObjectSQLitePongoDriverOptions = ExtractPongoDriverOptions<
@@ -130,5 +131,11 @@ describe('typing the Cloudflare Durable Object SQLite Pongo driver options', () 
     expectTypeOf<{
       connectionOptions: { client: CloudflareDurableObjectSQLiteClient };
     }>().not.toExtend<DurableObjectSQLitePongoDriverOptions>();
+  });
+
+  it('is a SQLite Pongo driver', () => {
+    expectTypeOf<
+      typeof cloudflareDurableObjectSQLiteDriver
+    >().toExtend<AnySQLitePongoDriver>();
   });
 });
