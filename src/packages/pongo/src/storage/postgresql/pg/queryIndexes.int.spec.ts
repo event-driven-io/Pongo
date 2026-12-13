@@ -362,7 +362,7 @@ const queries: QueryIndexCase[] = [
   },
   {
     query: 'positional equality',
-    filter: { 'nestedArrays.0': 10000 } as PongoFilter<Document>,
+    filter: { 'nestedArrays.0.0': 10000 } as PongoFilter<Document>,
     index: documentIndex,
     matches: ['10000'],
   },
@@ -1040,6 +1040,50 @@ describe('PostgreSQL queries with the index they need', () => {
       ]);
     });
 
+    it('looks up each document of a range through the index on the foreign field, so the work grows with the documents found', async () => {
+      const ranged = collectionFor('query_aggregation_ranged', {
+        a: numberIndex('query_aggregation_ranged_a_idx', 'a'),
+      });
+      await seed(ranged);
+      const found = 1000;
+      const pipeline = [
+        { $match: { a: { $gte: 1000, $lt: 1000 + found } } },
+        {
+          $lookup: {
+            from: ordersName,
+            localField: '_id',
+            foreignField: '_id',
+            as: 'orders',
+          },
+        },
+      ];
+
+      const plan = await explain(
+        ranged,
+        builderOf(ranged).aggregate(pipeline, ordersTarget()),
+        { analyze: true },
+      );
+
+      expect(plan.indexConditions).toContain(ordersPrimaryKey);
+      expect(ordersScans(plan)).toEqual([]);
+      expect(
+        Math.max(
+          ...plan.nodes.map(
+            (node) => (node['Actual Rows'] ?? 0) * (node['Actual Loops'] ?? 1),
+          ),
+        ),
+      ).toBeLessThanOrEqual(2 * found);
+      expect(
+        (await ranged.aggregate<{ orders: { _id: string }[] }>(pipeline))
+          .filter(({ _id }) => _id === '1000' || _id === '1999')
+          .map(({ _id, orders }) => [_id, orders.map(({ _id }) => _id)])
+          .sort(),
+      ).toEqual([
+        ['1000', ['1000']],
+        ['1999', ['1999']],
+      ]);
+    });
+
     it('estimates a lookup on a foreign field without an index at most at two reads of the other collection, so PostgreSQL does not compile it', async () => {
       const selected = collectionFor('query_aggregation_selected');
       await seed(selected);
@@ -1161,7 +1205,7 @@ describe('PostgreSQL queries with the index they need', () => {
         ],
       },
     ])(
-      'pages through the primary key without sorting $name $lookup',
+      'pages through the primary key without sorting $name the lookup',
       async ({ pipeline }) => {
         const plan = await explain(
           orders,

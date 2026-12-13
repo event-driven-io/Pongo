@@ -33,7 +33,7 @@ export type AggregationDialect = {
   ) => SQL;
 };
 
-export type LookupOrder = { ordered: boolean; carried: boolean };
+export type LookupOrder = { orderBy: SQL | undefined; carried: boolean };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -260,10 +260,12 @@ export const aggregateSQL = (
         : level.order
           ? dialect.orderBy(level.order)
           : undefined;
-    const numbered = orderBy !== undefined && (carryOrder || !!level.lookup);
+    const numbered = orderBy !== undefined && carryOrder;
     const order = numbered
       ? SQL`, ROW_NUMBER() OVER (ORDER BY ${orderBy}) AS _order`
-      : SQL.EMPTY;
+      : level.order === 'carried' && level.lookup
+        ? SQL`, _order`
+        : SQL.EMPTY;
     const documents = SQL.merge(
       [
         SQL`SELECT _id, data, _version${order} FROM ${level.source} AS ${SQL.plain(alias)}`,
@@ -285,7 +287,7 @@ export const aggregateSQL = (
               alias,
               level.lookup,
               targets.get(level.lookup.from),
-              { ordered: numbered, carried: numbered && carryOrder },
+              { orderBy, carried: numbered },
             )
           : documents,
         separate ? dialect.separateSubquery : SQL.EMPTY,

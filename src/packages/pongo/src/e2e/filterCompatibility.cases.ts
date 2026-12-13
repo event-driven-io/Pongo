@@ -1334,6 +1334,183 @@ export const filterCases: FilterCase[] = [
 
 export const positionalFilterCases: Omit<FilterCase, 'name'>[] = [
   {
+    filter: { 'typed.0': 1 } as PongoFilter<FilterDocument>,
+    documents: [
+      { _id: '1', typed: [1, 2] },
+      { _id: '2', typed: [[1]] },
+      { _id: '3', typed: [{ '0': 1 }] },
+      { _id: '4', typed: { '0': [1] } },
+      { _id: '5', typed: [[1, 2], [3]] },
+    ],
+    matches: ['1', '3', '4'],
+  },
+  {
+    filter: { 'typed.0': { $gt: 1 } } as PongoFilter<FilterDocument>,
+    documents: [
+      { _id: '1', typed: [2] },
+      { _id: '2', typed: [[2]] },
+      { _id: '3', typed: [{ '0': 2 }] },
+      { _id: '4', typed: { '0': [2] } },
+      { _id: '5', typed: [1, { '0': 5 }] },
+      { _id: '6', typed: 3 },
+      { _id: '7', typed: { '0': 2 } },
+    ],
+    matches: ['1', '3', '4', '5', '7'],
+  },
+  {
+    filter: { 'typed.0': { $in: [1, 'a'] } } as PongoFilter<FilterDocument>,
+    documents: [
+      { _id: '1', typed: ['a'] },
+      { _id: '2', typed: [[1]] },
+      { _id: '3', typed: [{ '0': 'a' }] },
+      { _id: '4', typed: { '0': [1] } },
+      { _id: '5', typed: [2, { '0': 1 }] },
+      { _id: '6', typed: 1 },
+    ],
+    matches: ['1', '3', '4', '5'],
+  },
+  {
+    filter: { 'typed.0': { $nin: ['a', 1] } } as PongoFilter<FilterDocument>,
+    documents: [
+      { _id: '1', typed: 1 },
+      { _id: '2', typed: 'a' },
+      { _id: '3', typed: [1] },
+      { _id: '4', typed: { '0': 'a' } },
+    ],
+    matches: ['1', '2'],
+  },
+  {
+    filter: { 'typed.0': { $ne: 1 } } as PongoFilter<FilterDocument>,
+    documents: [
+      { _id: '1', typed: [1] },
+      { _id: '2', typed: [[1]] },
+      { _id: '3', typed: [{ '0': 1 }] },
+      { _id: '4', typed: [2, { '0': 1 }] },
+      { _id: '5', typed: {} },
+      { _id: '6' },
+    ],
+    matches: ['2', '5', '6'],
+  },
+  {
+    filter: { 'typed.0': { $nin: [1, 2] } } as PongoFilter<FilterDocument>,
+    documents: [
+      { _id: '1', typed: [1] },
+      { _id: '2', typed: [[2]] },
+      { _id: '3', typed: [{ '0': 2 }] },
+      { _id: '4', typed: [3, { '0': 1 }] },
+      { _id: '5', typed: [3] },
+    ],
+    matches: ['2', '5'],
+  },
+  {
+    filter: { 'typed.0': [1] } as PongoFilter<FilterDocument>,
+    documents: [
+      { _id: '1', typed: [[1]] },
+      { _id: '2', typed: [[[1]]] },
+      { _id: '3', typed: [{ '0': [1] }] },
+      { _id: '4', typed: { '0': [[1]] } },
+      { _id: '5', typed: [1] },
+    ],
+    matches: ['1', '3', '4'],
+  },
+  {
+    filter: { 'typed.0': null } as PongoFilter<FilterDocument>,
+    documents: [
+      { _id: '1', typed: [] },
+      { _id: '2', typed: [null] },
+      { _id: '3', typed: [[null]] },
+      { _id: '4', typed: { '0': null } },
+      { _id: '5', typed: {} },
+      { _id: '6' },
+      { _id: '7', typed: [1] },
+      { _id: '8', typed: [{ a: 1 }] },
+      { _id: '9', typed: 5 },
+      { _id: '10', typed: [1, { a: 1 }] },
+    ],
+    matches: ['10', '2', '4', '5', '6', '8', '9'],
+  },
+  {
+    filter: { 'typed.0.rank': null } as PongoFilter<FilterDocument>,
+    documents: [
+      { _id: '1', typed: [5] },
+      { _id: '2', typed: [[5]] },
+      { _id: '3', typed: [[{}]] },
+      { _id: '4', typed: [{}] },
+      { _id: '5', typed: [[]] },
+      { _id: '6', typed: { '0': 5 } },
+      { _id: '7', typed: [{ rank: 1 }] },
+      { _id: '8', typed: [[{ rank: 1 }]] },
+    ],
+    matches: ['3', '4', '6', '7'],
+  },
+  {
+    filter: { 'typed.0': { $size: 2 } } as PongoFilter<FilterDocument>,
+    documents: [
+      { _id: '1', typed: [[1, 2]] },
+      { _id: '2', typed: [[1], [1, 2]] },
+      { _id: '3', typed: [{ '0': [1, 2] }] },
+      { _id: '4', typed: { '0': [1, 2] } },
+      { _id: '5', typed: [1, 2] },
+    ],
+    matches: ['1', '3', '4'],
+  },
+  {
+    filter: { 'typed.0': { $all: [1, 2] } } as PongoFilter<FilterDocument>,
+    documents: [
+      { _id: '1', typed: [[1, 2]] },
+      { _id: '2', typed: [{ '0': [2, 1] }] },
+      { _id: '3', typed: { '0': [1, 2, 3] } },
+      { _id: '4', typed: [1, 2] },
+    ],
+    matches: ['2', '3'],
+  },
+  {
+    filter: {
+      'typed.0': { $elemMatch: { x: 1 } },
+    } as PongoFilter<FilterDocument>,
+    documents: [
+      { _id: '1', typed: [[{ x: 1 }]] },
+      { _id: '2', typed: [{ '0': [{ x: 1 }] }] },
+      { _id: '3', typed: [{ x: 1 }] },
+      { _id: '4', typed: { '0': [{ x: 1 }] } },
+    ],
+    matches: ['1', '2', '4'],
+  },
+  {
+    filter: { 'typed.0.rank': 1 } as PongoFilter<FilterDocument>,
+    documents: [
+      { _id: '1', typed: [{ rank: 1 }] },
+      { _id: '2', typed: [{ rank: [1] }] },
+      { _id: '3', typed: [[{ rank: 1 }]] },
+      { _id: '4', typed: { '0': { rank: 1 } } },
+      { _id: '5', typed: [{ '0': { rank: 1 } }] },
+      { _id: '6', typed: [{ rank: 2 }, { rank: 1 }] },
+      { _id: '7', typed: [{ '0': [{ rank: 1 }] }] },
+    ],
+    matches: ['1', '2', '3', '4', '5', '7'],
+  },
+  {
+    filter: { 'typed.items.0': 1 } as PongoFilter<FilterDocument>,
+    documents: [
+      { _id: '1', typed: [{ items: [2] }, { items: [1] }] },
+      { _id: '2', typed: [{ items: [[1]] }] },
+      { _id: '3', typed: { items: [1] } },
+      { _id: '4', typed: [[{ items: [1] }]] },
+    ],
+    matches: ['1', '3'],
+  },
+  {
+    filter: { 'typed.0.0': 1 } as PongoFilter<FilterDocument>,
+    documents: [
+      { _id: '1', typed: [[1]] },
+      { _id: '2', typed: [[[1]]] },
+      { _id: '3', typed: [[{ '0': 1 }]] },
+      { _id: '4', typed: [{ '0': [1] }] },
+      { _id: '5', typed: [1] },
+    ],
+    matches: ['1', '3', '4'],
+  },
+  {
     filter: { 'arr.0': 1 } as PongoFilter<FilterDocument>,
     documents: [
       { _id: '1' },

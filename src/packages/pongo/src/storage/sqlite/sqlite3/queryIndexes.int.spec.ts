@@ -736,7 +736,7 @@ describe('SQLite queries with the index they need', () => {
         ],
       },
     ])(
-      'pages through the primary key without sorting $name $lookup',
+      'pages through the primary key without sorting $name the lookup',
       async ({ pipeline }) => {
         const plan = await planOf(
           orders,
