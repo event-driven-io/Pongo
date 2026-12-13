@@ -187,4 +187,28 @@ describe('formatComparison', () => {
       ].join('\n'),
     );
   });
+
+  it('keeps two decimals for scenarios slower than ten operations per second', () => {
+    const report = formatComparison(
+      [
+        {
+          benchmark: 'filters',
+          scenario: 'PG scan',
+          base: { median: 3.456, min: 3.1, max: 3.9 },
+          current: { median: 0.4, min: 0.38, max: 0.42 },
+          change: -0.88,
+          withinNoise: false,
+        },
+      ],
+      { base: 'main', current: 'aggregation' },
+    );
+
+    expect(report).toBe(
+      [
+        'filters (ops/sec: median, min-max over rounds)',
+        '  Scenario  main           aggregation     Change',
+        '  PG scan   3.46 (3.1-3.9) 0.4 (0.38-0.42) -88.0%',
+      ].join('\n'),
+    );
+  });
 });

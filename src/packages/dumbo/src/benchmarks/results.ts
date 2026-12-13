@@ -10,7 +10,7 @@ export const reportBenchmarkResults = ({ benchmarks }: BenchmarkRuns) => {
       .map((r) => {
         const match = r.name.match(/^(\d+)\s/);
         const multiplier = match ? parseInt(match[1]!, 10) : 1;
-        const opsPerSec = Math.round((multiplier * 1e9) / r.stats.avg);
+        const opsPerSec = (multiplier * 1e9) / r.stats.avg;
         return { name: r.name, opsPerSec };
       }),
   );
@@ -20,7 +20,7 @@ export const reportBenchmarkResults = ({ benchmarks }: BenchmarkRuns) => {
   console.log('-'.repeat(nameWidth + 20));
   for (const { name, opsPerSec } of rows) {
     console.log(
-      `${name.padEnd(nameWidth)}  ${opsPerSec.toLocaleString().padStart(12)} ops/sec`,
+      `${name.padEnd(nameWidth)}  ${Math.round(opsPerSec).toLocaleString().padStart(12)} ops/sec`,
     );
   }
 
