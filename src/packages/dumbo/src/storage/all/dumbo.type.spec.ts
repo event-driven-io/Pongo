@@ -4,10 +4,12 @@ import type {
   AnyDumbo,
   AnyDumboDatabaseDriver,
   ConnectionPool,
+  DatabaseTransactionOptions,
   Dumbo,
   DumboDatabaseDriver,
   ExtractConnectionFromDriver,
   ExtractDumboDatabaseDriverOptions,
+  JSONSerializationOptions,
 } from '../../core';
 import type {
   AnyPostgreSQLConnection,
@@ -20,6 +22,7 @@ import type {
   pgDumboDriver,
   PgConnection,
   PgDriverType,
+  PgAmbientConnectionPool,
   PgNativePool,
   PgPool,
   PgPoolClientConnection,
@@ -125,6 +128,91 @@ describe('typing Dumbo pools', () => {
     >;
 
     expectTypeOf(createPool<CustomDriver>).returns.toEqualTypeOf<CustomPool>();
+  });
+
+  it('returns the pool of a driver connection', () => {
+    const createPool = <Driver extends AnyDumboDatabaseDriver>(
+      driver: Driver,
+      connection: ExtractConnectionFromDriver<Driver>,
+    ) => dumbo({ driver, connection });
+
+    expectTypeOf(
+      createPool<typeof sqlite3DumboDriver>,
+    ).returns.toEqualTypeOf<Sqlite3Pool>();
+    expectTypeOf(
+      createPool<typeof pgDumboDriver>,
+    ).returns.toEqualTypeOf<PgAmbientConnectionPool>();
+    expectTypeOf(
+      createPool<typeof d1DumboDriver>,
+    ).returns.toEqualTypeOf<D1ConnectionPool>();
+    expectTypeOf(
+      createPool<typeof cloudflareDurableObjectSQLiteDumboDriver>,
+    ).returns.toEqualTypeOf<CloudflareDurableObjectSQLiteConnectionPool>();
+  });
+
+  it('returns a pool of the connection type that a generic caller infers from its driver', () => {
+    type Store = {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      dumboDriver: DumboDatabaseDriver<AnySQLiteConnection, any>;
+    };
+    type ConnectionOf<S extends Store> =
+      S['dumboDriver'] extends DumboDatabaseDriver<
+        infer Connection extends AnySQLiteConnection,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        any,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        any
+      >
+        ? Connection
+        : never;
+
+    const createPool = <S extends Store>(
+      store: S,
+      connection: ConnectionOf<S>,
+    ): SQLitePool<ConnectionOf<S>> =>
+      dumbo({ driver: store.dumboDriver, connection });
+
+    expectTypeOf(
+      createPool<{ dumboDriver: typeof sqlite3DumboDriver }>,
+    ).returns.toEqualTypeOf<Sqlite3Pool>();
+  });
+
+  it('accepts serialization and transaction options with a driver connection', () => {
+    const createPool = <Driver extends AnyDumboDatabaseDriver>(
+      driver: Driver,
+      connection: ExtractConnectionFromDriver<Driver>,
+      options: JSONSerializationOptions & {
+        transactionOptions?: DatabaseTransactionOptions;
+      },
+    ) =>
+      dumbo({
+        driver,
+        connection,
+        serialization: options.serialization,
+        transactionOptions: options.transactionOptions,
+      });
+
+    expectTypeOf(
+      createPool<typeof d1DumboDriver>,
+    ).returns.toEqualTypeOf<D1ConnectionPool>();
+  });
+
+  it('rejects a connection of another driver', () => {
+    const createSQLite3Pool = (
+      driver: typeof sqlite3DumboDriver,
+      connection: D1Connection,
+    ) =>
+      // @ts-expect-error a D1 connection does not belong to the sqlite3 driver
+      dumbo({ driver, connection });
+    const createPgPool = (
+      driver: typeof pgDumboDriver,
+      connection: SQLite3Connection,
+    ) =>
+      // @ts-expect-error a sqlite3 connection does not belong to the pg driver
+      dumbo({ driver, connection });
+
+    expectTypeOf(createSQLite3Pool).toBeFunction();
+    expectTypeOf(createPgPool).toBeFunction();
   });
 
   it('preserves a driver selected from a generic store through the options object', () => {

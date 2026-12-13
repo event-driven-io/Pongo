@@ -1,7 +1,10 @@
 import {
   dumboDatabaseDriverRegistry,
   NotRegisteredError,
+  type AnyConnection,
   type AnyDumboDatabaseDriver,
+  type DatabaseTransactionOptions,
+  type Dumbo,
   type DumboConnectionOptions,
   type ExtractDumboDatabaseDriverOptions,
   type ExtractDumboTypeFromDriver,
@@ -9,6 +12,17 @@ import {
 } from '../../core';
 
 export * from './connections';
+
+export function dumbo<
+  Driver extends AnyDumboDatabaseDriver,
+  Connection extends AnyConnection<Driver['driverType']>,
+>(
+  options: {
+    driver: Driver;
+    connection: Connection;
+    transactionOptions?: DatabaseTransactionOptions | undefined;
+  } & JSONSerializationOptions,
+): Dumbo<Connection>;
 
 export function dumbo<Driver extends AnyDumboDatabaseDriver>(
   options: ExtractDumboDatabaseDriverOptions<Driver> & {
