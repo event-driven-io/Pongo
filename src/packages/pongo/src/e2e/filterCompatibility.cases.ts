@@ -1417,4 +1417,26 @@ export const knownDifferenceCases: (FilterCase & {
     matches: ['1', '2'],
     mongoDB: [],
   },
+  {
+    name: 'array position reads the element at that position or the field named after it in an object, not fields named after it in array elements',
+    filter: { 'traversal.0.b': 5 } as PongoFilter<FilterDocument>,
+    documents: [
+      { _id: '1', traversal: [{ b: 5 }] },
+      { _id: '2', traversal: { '0': { b: 5 } } },
+      { _id: '3', traversal: [{ '0': { b: 5 } }] },
+      { _id: '4', traversal: [{ b: 4 }, { '0': { b: 5 } }] },
+    ],
+    matches: ['1', '2'],
+    mongoDB: ['1', '2', '3', '4'],
+  },
+  {
+    name: 'array position does not read into an array nested at that position',
+    filter: { 'traversal.0.b': 5 } as PongoFilter<FilterDocument>,
+    documents: [
+      { _id: '1', traversal: [{ b: 5 }] },
+      { _id: '2', traversal: [[{ b: 5 }]] },
+    ],
+    matches: ['1'],
+    mongoDB: ['1', '2'],
+  },
 ];

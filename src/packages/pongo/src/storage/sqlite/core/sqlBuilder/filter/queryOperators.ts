@@ -270,7 +270,7 @@ const fieldQuery = (path: string, match: (value: JSONValue) => SQL): SQL => {
   };
   const direct = valuesAt(SQL`data`, path);
   const parts = path.split('.');
-  if (parts.length === 1) return direct;
+  if (parts.length === 1 || hasPosition(path)) return direct;
 
   const traverse = (source: SQL, level: number): SQL => {
     const fieldPath = [parts[level]!];
