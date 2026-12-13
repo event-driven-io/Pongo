@@ -176,8 +176,6 @@ const isPosition = (part: string): boolean => /^[0-9]+$/.test(part);
 const hasPosition = (path: string): boolean =>
   path.split('.').slice(1).some(isPosition);
 
-const anyJSONType = [...jsonTypes, 'value_type:json:null'] as const;
-
 const childOf = (node: JSONValue, part: string): SQLJSONField =>
   node.sqlTokenType === 'SQL_JSON_FIELD'
     ? SQL.json.field(SQL`${node.source}`, [...node.path, part])
@@ -193,6 +191,7 @@ const positionalFieldQuery = (
   { expandsArrays }: { expandsArrays: boolean } = { expandsArrays: true },
 ): SQL => {
   const [first, ...parts] = path.split('.');
+  const anyJSONType = [...jsonTypes, 'value_type:json:null'] as const;
   let aliases = 0;
   const nextAlias = () => `path_${aliases++}`;
   const missingMatches = match(SQL.json.field(SQL`'{}'`, [first!]));
