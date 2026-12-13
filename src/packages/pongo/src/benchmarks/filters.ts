@@ -164,6 +164,42 @@ const queriesFor = (
       name: 'rare value negation (1% match)',
       filter: { status: { $ne: 'active' } },
     },
+    {
+      name: 'array position equality',
+      filter: { 'entries.0.rank': middle } as PongoFilter<BenchmarkDocument>,
+    },
+    {
+      name: 'array position range',
+      filter: {
+        'entries.0.rank': { $gte: middle, $lt: middle + 100 },
+      } as PongoFilter<BenchmarkDocument>,
+    },
+    {
+      name: 'array position membership',
+      filter: {
+        'entries.0.rank': { $in: values(10) },
+      } as PongoFilter<BenchmarkDocument>,
+    },
+    {
+      name: 'array position negation (no match)',
+      filter: {
+        'entries.0.name': { $ne: 'entry' },
+      } as PongoFilter<BenchmarkDocument>,
+    },
+    {
+      name: 'array position null (no match)',
+      filter: { 'entries.0.rank': null } as PongoFilter<BenchmarkDocument>,
+    },
+    {
+      name: 'array position size (no match)',
+      filter: {
+        'entries.0': { $size: 2 },
+      } as PongoFilter<BenchmarkDocument>,
+    },
+    {
+      name: 'scalar array position equality (no match)',
+      filter: { 'tags.0': 'tag-none' } as PongoFilter<BenchmarkDocument>,
+    },
   ];
 };
 
@@ -177,6 +213,9 @@ const aggregationsFor = (
   const byTitle = (from: string): PongoAggregationStage => ({
     $lookup: { from, localField: 'title', foreignField: 'title', as: 'same' },
   });
+  const byId = (from: string): PongoAggregationStage => ({
+    $lookup: { from, localField: '_id', foreignField: '_id', as: 'same' },
+  });
 
   return [
     {
@@ -185,13 +224,27 @@ const aggregationsFor = (
     },
     {
       name: '$lookup by _id after $sort and $limit',
+      pipeline: (from) => [{ $sort: { _id: 1 } }, { $limit: 10 }, byId(from)],
+    },
+    {
+      name: '$lookup by _id after $match of 1000 documents',
+      pipeline: (from) => [
+        { $match: { a: { $gte: middle, $lt: middle + 1000 } } },
+        byId(from),
+      ],
+    },
+    {
+      name: '$lookup by _id after $sort, $skip and $limit',
       pipeline: (from) => [
         { $sort: { _id: 1 } },
+        { $skip: 10_000 },
         { $limit: 10 },
-        {
-          $lookup: { from, localField: '_id', foreignField: '_id', as: 'same' },
-        },
+        byId(from),
       ],
+    },
+    {
+      name: '$lookup by _id after $sort by a field and $limit',
+      pipeline: (from) => [{ $sort: { a: -1 } }, { $limit: 10 }, byId(from)],
     },
     {
       name: '$match by joined documents',
@@ -282,6 +335,13 @@ export const runFilterBenchmarks = async (
             bench(`${db.label} ${name} (indexed)`, () => indexed.find(filter));
           });
         });
+
+      if (!('aggregate' in plain)) {
+        console.log(
+          `\n${db.label}: this version has no aggregate, skipping the aggregation benchmarks`,
+        );
+        continue;
+      }
 
       const aggregations = aggregationsFor(middle);
 

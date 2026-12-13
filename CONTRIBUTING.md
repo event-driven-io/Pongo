@@ -125,6 +125,18 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 npx vitest run packages/dumbo/
 
 Open Grafana at <http://localhost:3000> and search Tempo for the service `pongo-tests`. Each test has a `vitest.test.runner.run.test` span, with the test name in its `vitest.test.name` attribute and its hooks inside it. A step that hangs is the one whose span never arrives, because a span is exported only when it ends. Stop the collector with `docker compose -f docker-compose.observability.yml down`.
 
+### 3.6. Compare performance with another version
+
+If your change can affect performance, compare the benchmarks of your checkout with another git ref, for example `main`:
+
+```shell
+npm run bench:compare -- --base main
+```
+
+The script checks out the base ref into a temporary git worktree and copies the current benchmark files into it, so both sides run the same scenarios. It runs each benchmark on the base and on your checkout in turns, 3 rounds by default, and prints the median ops/sec of each side, the min-max range over the rounds and the change. A change whose ranges overlap is marked as within noise. A scenario that the base version can't run is listed as present on one side only. The raw results and the log of every run stay in the folder printed at the end.
+
+Use `--rounds 5` for more rounds and `--benchmarks filters,upsert` to run only some benchmarks. The choices are `filters`, `upsert`, `dumbo-postgresql` and `dumbo-sqlite`. PostgreSQL benchmarks start a container for each run. To reuse one database instead, set `BENCHMARK_POSTGRESQL_CONNECTION_STRING`. To run only one database, set `BENCHMARK_DRIVERS` to `postgresql` or `sqlite`.
+
 If any of those steps didn't work for you, please contact us on [Discord channel](https://discord.gg/VzvxR5Rb38).
 
 ## Project structure

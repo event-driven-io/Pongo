@@ -1,5 +1,6 @@
 import 'dotenv/config';
 
+import { writeFileSync } from 'node:fs';
 import {
   formatQueryPlan,
   JSONSerializer,
@@ -154,4 +155,7 @@ export const runBenchmarks = async () => {
     console.log(
       `${name.padEnd(nameWidth)}  ${opsPerSec.toLocaleString().padStart(12)} ops/sec`,
     );
+
+  const resultsFile = process.env.BENCHMARK_RESULTS_FILE;
+  if (resultsFile) writeFileSync(resultsFile, JSON.stringify(rows, null, 2));
 };
