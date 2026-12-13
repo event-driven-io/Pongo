@@ -247,6 +247,27 @@ export const traversalFilterCases: FilterCase[] = [
     ],
     matches: ['4', '5'],
   },
+  ...(
+    [
+      [null, ['1', '2', '3', '4', '5', '6', '7']],
+      [{ $in: [null] }, ['1', '2', '3', '4', '5', '6', '7']],
+      [{ $ne: null }, ['8']],
+    ] as const
+  ).map(([condition, matches]) => ({
+    name: `nested ${JSON.stringify(condition)} treats null and scalar parents as missing children`,
+    filter: { 'scalarParents.b': condition } as PongoFilter<FilterDocument>,
+    documents: [
+      { _id: '1', scalarParents: null },
+      { _id: '2', scalarParents: 'a' },
+      { _id: '3', scalarParents: true },
+      { _id: '4', scalarParents: false },
+      { _id: '5', scalarParents: 5 },
+      { _id: '6', scalarParents: {} },
+      { _id: '7' },
+      { _id: '8', scalarParents: { b: 1 } },
+    ],
+    matches: [...matches],
+  })),
   {
     name: 'nested equality traverses arrays at successive path components',
     filter: { 'groups.entries.rank': 20 } as PongoFilter<FilterDocument>,

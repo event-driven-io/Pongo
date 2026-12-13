@@ -1,7 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { MaybePromise, PongoAggregationStage, PongoDb } from '../core';
+import {
+  pongoSchema,
+  type MaybePromise,
+  type PongoAggregationStage,
+  type PongoDb,
+} from '../core';
 import {
   aggregateCases,
+  declaredIndexCases,
+  indexedTargets,
   invalidPipelines,
   knownDifferenceCases,
   unsupportedPipelines,
@@ -102,6 +109,31 @@ export const testAggregateCompatibility = (
       expect(comparableResults(await aggregate(testCase), { ordered })).toEqual(
         comparableResults(results, { ordered }),
       );
+    });
+
+    describe('lookups through declared indexes', () => {
+      beforeAll(() => {
+        fixture.db.collection<AggregateDocument>(indexedTargets, {
+          definition: pongoSchema.collection(indexedTargets, {
+            indexes: {
+              k: pongoSchema.index(`${indexedTargets}_k_idx`, 'k'),
+              nestedK: pongoSchema.index(`${indexedTargets}_n_k_idx`, 'n.k'),
+            },
+          }),
+        });
+      });
+
+      it.each(declaredIndexCases)('$name', async (testCase) => {
+        const { results, ordered } = testCase;
+        if (options.reference)
+          expect(
+            comparableResults(await options.reference(testCase), { ordered }),
+          ).toEqual(comparableResults(results, { ordered }));
+
+        expect(
+          comparableResults(await aggregate(testCase), { ordered }),
+        ).toEqual(comparableResults(results, { ordered }));
+      });
     });
 
     describe('known differences from MongoDB', () => {
