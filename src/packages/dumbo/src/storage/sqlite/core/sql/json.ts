@@ -74,4 +74,5 @@ export const SQLiteJSON = {
   path,
   writePaths,
   addReadPath,
+  isPosition,
 } as const;

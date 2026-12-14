@@ -27,8 +27,10 @@ import {
   SQLJSONRemove,
   SQLJSONSet,
   SQLJSONOf,
+  SQLJSONObject,
   SQLJSONAppend,
   SQLJSONAsArray,
+  SQLJSONKnownArray,
   SQLJSONIncrement,
   SQLJSONCoalesce,
   SQLJSONReplace,
@@ -195,9 +197,11 @@ export type SQLTag = {
     arrayLength: (value: JSONValue) => SQLJSONArrayLength;
     /** Wraps a JSON value that is not an array in a one-element array. */
     asArray: (value: JSONValue) => SQLJSONAsArray;
-    /** Lists the elements of a JSON array as rows. */
+    /** Marks a JSON value that is always an array, so `elements` lists it without checking its type. */
+    knownArray: (value: JSONValue) => SQLJSONKnownArray;
+    /** Lists the elements of a JSON array as rows; a value that is not an array lists none. */
     elements: (
-      value: JSONValue | SQLJSONAsArray,
+      value: JSONValue | SQLJSONAsArray | SQLJSONKnownArray,
       options?: Readonly<{ alias?: string; valueColumn?: string }>,
     ) => SQLJSONElements;
     /** Checks that a JSON document contains the given JSON text. PostgreSQL only. */
@@ -236,6 +240,11 @@ export type SQLTag = {
     ) => SQLJSONSet;
     /** Turns an SQL value into a JSON value. */
     of: (value: SQL | SQLJSONElement) => SQLJSONOf;
+    /**
+     * Builds a JSON object from the given fields. Plain values are bound as
+     * JSON; SQL and tokens are used as they are.
+     */
+    object: (fields: Readonly<Record<string, unknown>>) => SQLJSONObject;
     /**
      * Adds a value to the end of an array, starting an array when there is
      * none. Plain values are bound as JSON; SQL and tokens are used as they are.
@@ -479,12 +488,17 @@ export const SQL: SQLTag = withProps(createSQL, {
       SQLJSONArrayLength.from({ value: jsonValue(value) }),
     asArray: (value: JSONValue): SQLJSONAsArray =>
       SQLJSONAsArray.from({ value: jsonValue(value) }),
+    knownArray: (value: JSONValue): SQLJSONKnownArray =>
+      SQLJSONKnownArray.from({ value: jsonValue(value) }),
     elements: (
-      value: JSONValue | SQLJSONAsArray,
+      value: JSONValue | SQLJSONAsArray | SQLJSONKnownArray,
       options: Readonly<{ alias?: string; valueColumn?: string }> = {},
     ): SQLJSONElements =>
       SQLJSONElements.from({
-        value: SQLJSONAsArray.check(value) ? value : jsonValue(value),
+        value:
+          SQLJSONAsArray.check(value) || SQLJSONKnownArray.check(value)
+            ? value
+            : jsonValue(value),
         alias: options.alias,
         valueColumn: options.valueColumn,
       }),
@@ -534,6 +548,8 @@ export const SQL: SQLTag = withProps(createSQL, {
           ? value
           : (value as unknown as TokenizedSQL),
       }),
+    object: (fields: Readonly<Record<string, unknown>>): SQLJSONObject =>
+      SQLJSONObject.from({ fields }),
     append: (array: JSONValue, value: unknown): SQLJSONAppend =>
       SQLJSONAppend.from({ array: jsonValue(array), value }),
     increment: (value: JSONValue, by: number | bigint): SQLJSONIncrement =>

@@ -36,6 +36,7 @@ import type {
   PongoCollectionComponent,
   PongoDbSchema,
 } from '../schema';
+import { isPosition } from '../collection/fieldPaths';
 
 export interface PongoClient<
   DriverType extends DatabaseDriverType = DatabaseDriverType,
@@ -657,8 +658,6 @@ export type ArrayParentChange = {
   padTo: number;
   unset: string[];
 };
-
-const isPosition = (segment: string): boolean => /^[0-9]+$/.test(segment);
 
 export const arrayParentsChangedByPosition = <T>(
   update: PongoUpdate<T>,

@@ -183,7 +183,23 @@ describe('SQLite JSON fields', () => {
         format(
           SQL`SELECT 1 FROM ${SQL.json.elements(tags, { alias: 'item' })} WHERE ${SQL.json.element('item')} IS NULL`,
         ),
-        "SELECT 1 FROM json_each(data, '$.tags') AS item WHERE item.value IS NULL",
+        "SELECT 1 FROM json_each(CASE WHEN json_type(data, '$.tags') = 'array' THEN data END, '$.tags') AS item WHERE item.value IS NULL",
+      );
+    });
+
+    it('lists a known array without checking its type', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.elements(SQL.json.knownArray(tags), { alias: 'item' })}`,
+        ),
+        "json_each(data, '$.tags') AS item",
+      );
+    });
+
+    it('reads a known array as its value', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.knownArray(tags)}`),
+        "json_extract(data, '$.tags')",
       );
     });
 
@@ -192,7 +208,7 @@ describe('SQLite JSON fields', () => {
         format(
           SQL`SELECT ${SQL.json.element()} FROM ${SQL.json.elements(SQL`value`)}`,
         ),
-        'SELECT value FROM json_each(value)',
+        "SELECT value FROM json_each(CASE WHEN json_type(value) = 'array' THEN value END)",
       );
     });
   });
@@ -284,8 +300,27 @@ describe('SQLite JSON fields', () => {
         format(
           SQL`SELECT json_group_array(${SQL.json.of(SQL.json.element('item'))}) FROM ${SQL.json.elements(tags, { alias: 'item' })}`,
         ),
-        "SELECT json_group_array(item.json -> item.fullkey) FROM json_each(data, '$.tags') AS item",
+        "SELECT json_group_array(item.json -> item.fullkey) FROM json_each(CASE WHEN json_type(data, '$.tags') = 'array' THEN data END, '$.tags') AS item",
       );
+    });
+
+    it('merges an object built from SQL values and plain values', () => {
+      const { query, params } = formatWithParams(
+        SQL`${SQL.json.merge(
+          'data',
+          SQL.json.object({
+            _id: SQL`_id`,
+            _version: SQL`cast(_version + 1 as TEXT)`,
+            source: 'import',
+          }),
+        )}`,
+      );
+
+      assert.strictEqual(
+        query,
+        "json_patch(data, json_object('_id', _id, '_version', cast(_version + 1 as TEXT), 'source', json(?)))",
+      );
+      assert.deepStrictEqual(params, ['"import"']);
     });
 
     it('sets a value computed in SQL', () => {

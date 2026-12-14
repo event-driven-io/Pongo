@@ -9,6 +9,7 @@ import {
   type $unset,
   type PongoUpdate,
 } from '../../../../../core';
+import { isPosition } from '../../../../../core/collection/fieldPaths';
 
 const storedValue = (path: string) =>
   SQL.json.field('data', path, { type: SQL.column.type.JSONB() });
@@ -34,8 +35,6 @@ export const buildUpdateQuery = <T>(update: PongoUpdate<T>): SQL => {
     buildParentsQuery(update, SQL`data`),
   );
 };
-
-const isPosition = (segment: string) => /^[0-9]+$/.test(segment);
 
 const isPositionUnset = (path: string) => {
   const segments = path.split('.');

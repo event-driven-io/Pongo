@@ -166,7 +166,23 @@ describe('PostgreSQL JSON fields', () => {
         format(
           SQL`SELECT 1 FROM ${SQL.json.elements(tags, { alias: 'item' })} WHERE ${SQL.json.element('item')} = 'null'::jsonb`,
         ),
-        "SELECT 1 FROM jsonb_array_elements(data -> 'tags') AS item(value) WHERE item.value = 'null'::jsonb",
+        "SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(data -> 'tags') = 'array' THEN data -> 'tags' ELSE '[]'::jsonb END) AS item(value) WHERE item.value = 'null'::jsonb",
+      );
+    });
+
+    it('lists a known array without checking its type', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.elements(SQL.json.knownArray(tags), { alias: 'item' })}`,
+        ),
+        "jsonb_array_elements(data -> 'tags') AS item(value)",
+      );
+    });
+
+    it('reads a known array as its value', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.knownArray(tags)}`),
+        "data -> 'tags'",
       );
     });
 
@@ -175,7 +191,7 @@ describe('PostgreSQL JSON fields', () => {
         format(
           SQL`${SQL.json.elements(SQL`value`, { alias: 'item', valueColumn: 'data' })}`,
         ),
-        'jsonb_array_elements(value) AS item(data)',
+        "jsonb_array_elements(CASE WHEN jsonb_typeof(value) = 'array' THEN value ELSE '[]'::jsonb END) AS item(data)",
       );
     });
   });
@@ -415,8 +431,27 @@ describe('PostgreSQL JSON fields', () => {
         format(
           SQL`SELECT jsonb_agg(${SQL.json.of(SQL.json.element('item'))}) FROM ${SQL.json.elements(tags, { alias: 'item' })}`,
         ),
-        "SELECT jsonb_agg(item.value) FROM jsonb_array_elements(data -> 'tags') AS item(value)",
+        "SELECT jsonb_agg(item.value) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(data -> 'tags') = 'array' THEN data -> 'tags' ELSE '[]'::jsonb END) AS item(value)",
       );
+    });
+
+    it('merges an object built from SQL values and plain values', () => {
+      const { query, params } = formatWithParams(
+        SQL`${SQL.json.merge(
+          'data',
+          SQL.json.object({
+            _id: SQL`_id`,
+            _version: SQL`(_version + 1)::text`,
+            source: 'import',
+          }),
+        )}`,
+      );
+
+      assert.strictEqual(
+        query,
+        "data || jsonb_build_object('_id', _id, '_version', (_version + 1)::text, 'source', $1::jsonb)",
+      );
+      assert.deepStrictEqual(params, ['"import"']);
     });
 
     it('sets a value computed in SQL', () => {
