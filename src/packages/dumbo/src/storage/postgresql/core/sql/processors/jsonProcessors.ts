@@ -9,6 +9,7 @@ import {
   SQLJSONIsType,
   type SQLJSONAppend,
   type SQLJSONAsArray,
+  type SQLJSONKnownArray,
   type SQLJSONIncrement,
   type SQLJSONCoalesce,
   type SQLJSONPadArray,
@@ -18,6 +19,7 @@ import {
   type SQLJSONArrayLength,
   type SQLJSONMerge,
   type SQLJSONOf,
+  type SQLJSONObject,
   type SQLJSONRemove,
   type SQLJSONSet,
   type SQLJSONContains,
@@ -167,7 +169,23 @@ export const PostgreSQLJSONElementsProcessor: SQLProcessor<SQLJSONElements> =
     canHandle: 'SQL_JSON_ELEMENTS',
     handle: ({ value, alias, valueColumn }, context) => {
       context.builder.addSQL('jsonb_array_elements(');
-      addJSONValue(value, context);
+      if (
+        !isTokenizedSQL(value) &&
+        value.sqlTokenType === 'SQL_JSON_KNOWN_ARRAY'
+      )
+        addJSONValue(value.value, context);
+      else if (
+        !isTokenizedSQL(value) &&
+        value.sqlTokenType === 'SQL_JSON_AS_ARRAY'
+      )
+        addJSONValue(value, context);
+      else {
+        context.builder.addSQL('CASE WHEN jsonb_typeof(');
+        addJSONValue(value, context);
+        context.builder.addSQL(") = 'array' THEN ");
+        addJSONValue(value, context);
+        context.builder.addSQL(" ELSE '[]'::jsonb END");
+      }
       context.builder.addSQL(')');
       if (alias !== undefined) addAlias(alias, valueColumn, context);
     },
@@ -243,6 +261,20 @@ export const PostgreSQLJSONSetProcessor: SQLProcessor<SQLJSONSet> =
     },
   });
 
+export const PostgreSQLJSONObjectProcessor: SQLProcessor<SQLJSONObject> =
+  SQLProcessor({
+    canHandle: 'SQL_JSON_OBJECT',
+    handle: ({ fields }, context) => {
+      context.builder.addSQL('jsonb_build_object(');
+      Object.entries(fields).forEach(([key, value], index) => {
+        if (index > 0) context.builder.addSQL(', ');
+        context.builder.addSQL(`${SQL.literal(key).value}, `);
+        addJSONArgument(value, context);
+      });
+      context.builder.addSQL(')');
+    },
+  });
+
 export const PostgreSQLJSONOfProcessor: SQLProcessor<SQLJSONOf> = SQLProcessor({
   canHandle: 'SQL_JSON_OF',
   handle: ({ value }, context) => {
@@ -261,6 +293,12 @@ const addIsType = (
   type: JSONValueTypeName,
   context: SQLProcessorContext,
 ) => processSQLToken(SQLJSONIsType.from({ value, types: [type] }), context);
+
+export const PostgreSQLJSONKnownArrayProcessor: SQLProcessor<SQLJSONKnownArray> =
+  SQLProcessor({
+    canHandle: 'SQL_JSON_KNOWN_ARRAY',
+    handle: ({ value }, context) => addJSONValue(value, context),
+  });
 
 export const PostgreSQLJSONAsArrayProcessor: SQLProcessor<SQLJSONAsArray> =
   SQLProcessor({
@@ -405,7 +443,9 @@ export const postgreSQLJSONProcessors = [
   PostgreSQLJSONRemoveProcessor,
   PostgreSQLJSONSetProcessor,
   PostgreSQLJSONOfProcessor,
+  PostgreSQLJSONObjectProcessor,
   PostgreSQLJSONAsArrayProcessor,
+  PostgreSQLJSONKnownArrayProcessor,
   PostgreSQLJSONAppendProcessor,
   PostgreSQLJSONIncrementProcessor,
   PostgreSQLJSONCoalesceProcessor,

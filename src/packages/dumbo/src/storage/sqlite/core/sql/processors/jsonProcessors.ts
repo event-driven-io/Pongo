@@ -9,6 +9,7 @@ import {
   SQLJSONIsType,
   type SQLJSONAppend,
   type SQLJSONAsArray,
+  type SQLJSONKnownArray,
   type SQLJSONIncrement,
   type SQLJSONCoalesce,
   type SQLJSONPadArray,
@@ -19,6 +20,7 @@ import {
   type SQLJSONArrayLength,
   type SQLJSONMerge,
   type SQLJSONOf,
+  type SQLJSONObject,
   type SQLJSONRemove,
   type SQLJSONSet,
   type SQLJSONTarget,
@@ -147,6 +149,34 @@ export const SQLiteJSONArrayLengthProcessor: SQLProcessor<SQLJSONArrayLength> =
     },
   });
 
+const addArrayElements = (
+  value: SQLJSONValue | SQLJSONAsArray | SQLJSONKnownArray,
+  context: SQLProcessorContext,
+) => {
+  if (!isTokenizedSQL(value) && value.sqlTokenType === 'SQL_JSON_KNOWN_ARRAY') {
+    addDocumentAndPath('json_each', value.value, context);
+    return;
+  }
+  if (!isTokenizedSQL(value) && value.sqlTokenType === 'SQL_JSON_AS_ARRAY') {
+    addDocumentAndPath('json_each', value, context);
+    return;
+  }
+  const { builder } = context;
+  builder.addSQL('json_each(CASE WHEN ');
+  addIsType(value, 'value_type:json:array', context);
+  builder.addSQL(' THEN ');
+  if (!isTokenizedSQL(value) && value.sqlTokenType === 'SQL_JSON_FIELD') {
+    const { source, path } = value;
+    processSQL(source, context);
+    builder.addSQL(' END, ');
+    SQLiteJSON.addReadPath(path, () => processSQL(source, context), context);
+  } else {
+    addJSONValue(value, context);
+    builder.addSQL(' END');
+  }
+  builder.addSQL(')');
+};
+
 export const SQLiteJSONElementsProcessor: SQLProcessor<SQLJSONElements> =
   SQLProcessor({
     canHandle: 'SQL_JSON_ELEMENTS',
@@ -155,7 +185,7 @@ export const SQLiteJSONElementsProcessor: SQLProcessor<SQLJSONElements> =
         throw new InvalidOperationError(
           `SQLite cannot rename the value column of JSON elements to "${valueColumn}"`,
         );
-      addDocumentAndPath('json_each', value, context);
+      addArrayElements(value, context);
       if (alias !== undefined) context.builder.addSQL(` AS ${alias}`);
     },
   });
@@ -195,6 +225,20 @@ export const SQLiteJSONSetProcessor: SQLProcessor<SQLJSONSet> = SQLProcessor({
   },
 });
 
+export const SQLiteJSONObjectProcessor: SQLProcessor<SQLJSONObject> =
+  SQLProcessor({
+    canHandle: 'SQL_JSON_OBJECT',
+    handle: ({ fields }, context) => {
+      context.builder.addSQL('json_object(');
+      Object.entries(fields).forEach(([key, value], index) => {
+        if (index > 0) context.builder.addSQL(', ');
+        context.builder.addSQL(`${SQL.literal(key).value}, `);
+        addJSONArgument(value, context);
+      });
+      context.builder.addSQL(')');
+    },
+  });
+
 export const SQLiteJSONOfProcessor: SQLProcessor<SQLJSONOf> = SQLProcessor({
   canHandle: 'SQL_JSON_OF',
   handle: ({ value }, context) => {
@@ -219,6 +263,12 @@ const addIsMissing = (value: SQLJSONValue, context: SQLProcessorContext) => {
   addDocumentAndPath('json_type', value, context);
   context.builder.addSQL(' IS NULL');
 };
+
+export const SQLiteJSONKnownArrayProcessor: SQLProcessor<SQLJSONKnownArray> =
+  SQLProcessor({
+    canHandle: 'SQL_JSON_KNOWN_ARRAY',
+    handle: ({ value }, context) => addJSONValue(value, context),
+  });
 
 export const SQLiteJSONAsArrayProcessor: SQLProcessor<SQLJSONAsArray> =
   SQLProcessor({
@@ -339,7 +389,7 @@ export const SQLiteJSONWithoutProcessor: SQLProcessor<SQLJSONWithout> =
     canHandle: 'SQL_JSON_WITHOUT',
     handle: ({ value, key }, context) => {
       const keyPath = SQLiteJSON.path([key]).value;
-      if (!/^[0-9]+$/.test(key)) {
+      if (!SQLiteJSON.isPosition(key)) {
         context.builder.addSQL('json_remove(');
         addJSONValue(value, context);
         context.builder.addSQL(`, ${keyPath})`);
@@ -362,7 +412,9 @@ export const sqliteJSONProcessors = [
   SQLiteJSONRemoveProcessor,
   SQLiteJSONSetProcessor,
   SQLiteJSONOfProcessor,
+  SQLiteJSONObjectProcessor,
   SQLiteJSONAsArrayProcessor,
+  SQLiteJSONKnownArrayProcessor,
   SQLiteJSONAppendProcessor,
   SQLiteJSONIncrementProcessor,
   SQLiteJSONCoalesceProcessor,

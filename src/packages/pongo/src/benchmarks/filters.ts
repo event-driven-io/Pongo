@@ -161,6 +161,12 @@ const queriesFor = (
     },
     { name: 'empty array size', filter: { tags: { $size: 0 } } },
     {
+      name: 'array containing many values (no match)',
+      filter: {
+        tags: { $all: Array.from({ length: 21 }, (_, i) => `tag-${i}`) },
+      },
+    },
+    {
       name: 'rare value negation (1% match)',
       filter: { status: { $ne: 'active' } },
     },

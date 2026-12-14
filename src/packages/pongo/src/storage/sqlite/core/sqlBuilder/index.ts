@@ -25,7 +25,8 @@ import {
   type WithoutId,
 } from '../../../../core';
 import { aggregateSQL } from '../../../../core/collection/aggregate';
-import { constructFilterQuery, lookupDocuments } from './filter';
+import { constructFilterQuery } from './filter';
+import { lookupDocuments } from './lookup';
 import { buildUpdateQuery } from './update';
 
 const versionCheckClause = (
@@ -36,6 +37,11 @@ const versionCheckClause = (
     ? SQL.EMPTY
     : SQL`AND _version = ${predicate.value}`;
 };
+
+const withMetadata = (
+  data: SQL,
+  metadata: Readonly<{ _id?: SQL; _version: SQL }>,
+): SQL => SQL`${SQL.json.merge(data, SQL.json.object(metadata))}`;
 
 export const sqliteSQLBuilder = (
   collection: PongoCollectionComponent,
@@ -75,7 +81,7 @@ export const sqliteSQLBuilder = (
       const values = SQL.merge(
         documents.map(
           (d) =>
-            SQL`(${d._id}, json_patch(${JSONParam.document(d, serializer)}, json_object('_id', ${d._id}, '_version', '1')), 1)`,
+            SQL`(${d._id}, ${withMetadata(SQL`${JSONParam.document(d, serializer)}`, { _id: SQL`${d._id}`, _version: SQL`'1'` })}, 1)`,
         ),
         ',',
       );
@@ -84,7 +90,7 @@ export const sqliteSQLBuilder = (
       INSERT INTO ${col} (_id, data, _version)
       VALUES ${values}
       ON CONFLICT(_id) DO UPDATE SET
-        data = json_patch(excluded.data, json_object('_id', ${col}._id, '_version', cast(${col}._version + 1 as TEXT))),
+        data = ${withMetadata(SQL`excluded.data`, { _id: SQL`${col}._id`, _version: SQL`cast(${col}._version + 1 as TEXT)` })},
         _version = ${col}._version + 1,
         _updated = datetime('now')
       RETURNING _id, cast(_version as TEXT) as version, (_version = 1) as inserted;`;
@@ -109,12 +115,12 @@ export const sqliteSQLBuilder = (
       INSERT INTO ${col} (_id, data, _version)
       SELECT
         target._id,
-        json_patch(${JSONParam.document(document, serializer)}, json_object('_id', target._id, '_version', '1')),
+        ${withMetadata(SQL`${JSONParam.document(document, serializer)}`, { _id: SQL`target._id`, _version: SQL`'1'` })},
         1
       FROM target
       WHERE 1 = 1
       ON CONFLICT(_id) DO UPDATE SET
-        data = json_patch(excluded.data, json_object('_id', ${col}._id, '_version', cast(${col}._version + 1 as TEXT))),
+        data = ${withMetadata(SQL`excluded.data`, { _id: SQL`${col}._id`, _version: SQL`cast(${col}._version + 1 as TEXT)` })},
         _version = ${col}._version + 1,
         _updated = datetime('now')
       RETURNING _id, cast(_version as TEXT) as version, (_version = 1) as inserted;`;
@@ -134,7 +140,7 @@ export const sqliteSQLBuilder = (
       return SQL`
       UPDATE ${tableReference}
       SET
-        data = json_patch(${updateQuery}, json_object('_id', _id, '_version', cast(_version + 1 as TEXT))),
+        data = ${withMetadata(updateQuery, { _id: SQL`_id`, _version: SQL`cast(_version + 1 as TEXT)` })},
         _version = _version + 1,
         _updated = datetime('now')
       WHERE _id = (
@@ -162,7 +168,7 @@ export const sqliteSQLBuilder = (
       return SQL`
       UPDATE ${tableReference}
       SET
-        data = json_patch(${JSONParam.document(document, serializer)}, json_object('_id', _id, '_version', cast(_version + 1 as TEXT))),
+        data = ${withMetadata(SQL`${JSONParam.document(document, serializer)}`, { _id: SQL`_id`, _version: SQL`cast(_version + 1 as TEXT)` })},
         _version = _version + 1,
         _updated = datetime('now')
       WHERE _id = (
@@ -188,7 +194,7 @@ export const sqliteSQLBuilder = (
       return SQL`
       UPDATE ${tableReference}
       SET
-        data = json_patch(${updateQuery}, json_object('_version', cast(_version + 1 as TEXT))),
+        data = ${withMetadata(updateQuery, { _version: SQL`cast(_version + 1 as TEXT)` })},
         _version = _version + 1,
         _updated = datetime('now')
       ${where(filterQuery)}
@@ -247,7 +253,7 @@ export const sqliteSQLBuilder = (
         )
         UPDATE ${col}
         SET
-          data = json_patch(r.data, json_object('_id', ${col}._id, '_version', cast(${col}._version + 1 as TEXT))),
+          data = ${withMetadata(SQL`r.data`, { _id: SQL`${col}._id`, _version: SQL`cast(${col}._version + 1 as TEXT)` })},
           _version = ${col}._version + 1,
           _updated = datetime('now')
         FROM replacements r
@@ -267,7 +273,7 @@ export const sqliteSQLBuilder = (
       )
       UPDATE ${col}
       SET
-        data = json_patch(r.data, json_object('_id', ${col}._id, '_version', cast(${col}._version + 1 as TEXT))),
+        data = ${withMetadata(SQL`r.data`, { _id: SQL`${col}._id`, _version: SQL`cast(${col}._version + 1 as TEXT)` })},
         _version = ${col}._version + 1,
         _updated = datetime('now')
       FROM replacements r

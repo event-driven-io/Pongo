@@ -26,11 +26,8 @@ import {
   type PongoSort,
 } from '../../../../core';
 import { aggregateSQL } from '../../../../core/collection/aggregate';
-import {
-  declaredIndexesOf,
-  filterQueryBuilder,
-  lookupDocuments,
-} from './filter';
+import { declaredIndexesOf, filterQueryBuilder } from './filter';
+import { lookupDocuments } from './lookup';
 import { buildUpdateQuery } from './update';
 
 const versionCheckClause = (
@@ -42,6 +39,11 @@ const versionCheckClause = (
     ? SQL.EMPTY
     : SQL`AND ${collection}._version = ${predicate.value}`;
 };
+
+const withMetadata = (
+  data: SQL,
+  metadata: Readonly<{ _id?: SQL; _version: SQL }>,
+): SQL => SQL`${SQL.json.merge(data, SQL.json.object(metadata))}`;
 
 export const postgresSQLBuilder = (
   collection: PongoCollectionComponent,
@@ -84,7 +86,7 @@ export const postgresSQLBuilder = (
       const values = SQL.merge(
         documents.map(
           (d) =>
-            SQL`(${d._id}::text, ${JSONParam.document(d, serializer)}::jsonb || jsonb_build_object('_id', ${d._id}::text) || jsonb_build_object('_version', '1'::text), 1::bigint)`,
+            SQL`(${d._id}::text, ${withMetadata(SQL`${JSONParam.document(d, serializer)}::jsonb`, { _id: SQL`${d._id}::text`, _version: SQL`'1'::text` })}, 1::bigint)`,
         ),
         ',',
       );
@@ -93,9 +95,7 @@ export const postgresSQLBuilder = (
       INSERT INTO ${col} (_id, data, _version)
       VALUES ${values}
       ON CONFLICT(_id) DO UPDATE SET
-        data = EXCLUDED.data
-          || jsonb_build_object('_id', ${col}._id)
-          || jsonb_build_object('_version', (${col}._version + 1)::text),
+        data = ${withMetadata(SQL`EXCLUDED.data`, { _id: SQL`${col}._id`, _version: SQL`(${col}._version + 1)::text` })},
         _version = ${col}._version + 1
       RETURNING _id, _version AS version, (xmax = 0) AS inserted;`;
     },
@@ -119,15 +119,11 @@ export const postgresSQLBuilder = (
       INSERT INTO ${col} (_id, data, _version)
       SELECT
         target._id,
-        ${JSONParam.document(document, serializer)}::jsonb
-          || jsonb_build_object('_id', target._id)
-          || jsonb_build_object('_version', '1'::text),
+        ${withMetadata(SQL`${JSONParam.document(document, serializer)}::jsonb`, { _id: SQL`target._id`, _version: SQL`'1'::text` })},
         1::bigint
       FROM target
       ON CONFLICT(_id) DO UPDATE SET
-        data = EXCLUDED.data
-          || jsonb_build_object('_id', ${col}._id)
-          || jsonb_build_object('_version', (${col}._version + 1)::text),
+        data = ${withMetadata(SQL`EXCLUDED.data`, { _id: SQL`${col}._id`, _version: SQL`(${col}._version + 1)::text` })},
         _version = ${col}._version + 1
       RETURNING _id, _version AS version, (xmax = 0) AS inserted;`;
     },
@@ -155,7 +151,7 @@ export const postgresSQLBuilder = (
       updated AS (
         UPDATE ${tableReference}
         SET
-          data = ${updateQuery} || jsonb_build_object('_id', ${tableReference}._id) || jsonb_build_object('_version', (_version + 1)::text),
+          data = ${withMetadata(updateQuery, { _id: SQL`${tableReference}._id`, _version: SQL`(_version + 1)::text` })},
           _version = _version + 1
         FROM existing
         WHERE ${tableReference}._id = existing._id ${expectedVersionUpdate}
@@ -193,7 +189,7 @@ export const postgresSQLBuilder = (
       updated AS (
         UPDATE ${tableReference}
         SET
-          data = ${JSONParam.document(document, serializer)} || jsonb_build_object('_id', ${tableReference}._id) || jsonb_build_object('_version', (_version + 1)::text),
+          data = ${withMetadata(SQL`${JSONParam.document(document, serializer)}`, { _id: SQL`${tableReference}._id`, _version: SQL`(_version + 1)::text` })},
           _version = _version + 1
         FROM existing
         WHERE ${tableReference}._id = existing._id ${expectedVersionUpdate}
@@ -220,7 +216,7 @@ export const postgresSQLBuilder = (
       return SQL`
       UPDATE ${tableReference}
       SET
-        data = ${updateQuery} || jsonb_build_object('_version', (_version + 1)::text),
+        data = ${withMetadata(updateQuery, { _version: SQL`(_version + 1)::text` })},
         _version = _version + 1
       ${where(filterQuery)};`;
     },
@@ -287,9 +283,7 @@ export const postgresSQLBuilder = (
         )
         UPDATE ${tableReference} t
         SET
-          data = r.data
-            || jsonb_build_object('_id', t._id)
-            || jsonb_build_object('_version', (t._version + 1)::text),
+          data = ${withMetadata(SQL`r.data`, { _id: SQL`t._id`, _version: SQL`(t._version + 1)::text` })},
           _version = t._version + 1
         FROM replacements r
         WHERE t._id = r._id AND (r.expected_version IS NULL OR t._version = r.expected_version)
@@ -309,9 +303,7 @@ export const postgresSQLBuilder = (
       )
       UPDATE ${tableReference} t
       SET
-        data = r.data
-          || jsonb_build_object('_id', t._id)
-          || jsonb_build_object('_version', (t._version + 1)::text),
+        data = ${withMetadata(SQL`r.data`, { _id: SQL`t._id`, _version: SQL`(t._version + 1)::text` })},
         _version = t._version + 1
       FROM replacements r
       WHERE t._id = r._id

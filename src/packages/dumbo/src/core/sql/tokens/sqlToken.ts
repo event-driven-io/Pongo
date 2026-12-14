@@ -181,10 +181,18 @@ export type SQLJSONAsArray = SQLToken<
 >;
 export const SQLJSONAsArray = sqlToken<SQLJSONAsArray>('SQL_JSON_AS_ARRAY');
 
+export type SQLJSONKnownArray = SQLToken<
+  'SQL_JSON_KNOWN_ARRAY',
+  { value: SQLJSONValue }
+>;
+export const SQLJSONKnownArray = sqlToken<SQLJSONKnownArray>(
+  'SQL_JSON_KNOWN_ARRAY',
+);
+
 export type SQLJSONElements = SQLToken<
   'SQL_JSON_ELEMENTS',
   {
-    value: SQLJSONValue | SQLJSONAsArray;
+    value: SQLJSONValue | SQLJSONAsArray | SQLJSONKnownArray;
     alias?: string | undefined;
     valueColumn?: string | undefined;
   }
@@ -264,6 +272,12 @@ export type SQLJSONOf = SQLToken<
   { value: TokenizedSQL | SQLJSONElement }
 >;
 export const SQLJSONOf = sqlToken<SQLJSONOf>('SQL_JSON_OF');
+
+export type SQLJSONObject = SQLToken<
+  'SQL_JSON_OBJECT',
+  { fields: Readonly<Record<string, unknown>> }
+>;
+export const SQLJSONObject = sqlToken<SQLJSONObject>('SQL_JSON_OBJECT');
 
 export type SQLJSONAppend = SQLToken<
   'SQL_JSON_APPEND',
