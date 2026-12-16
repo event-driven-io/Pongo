@@ -135,8 +135,7 @@ const indexTargetSQL = (
   if (target?.targetType === 'jsonPath')
     return SQL`${SQLJSONPathTarget.from({
       columnName: target.columnName,
-      path:
-        typeof target.path === 'string' ? target.path.split('.') : target.path,
+      path: SQL.json.pathParts(target.path),
       type: target.type,
       collation: target.collation,
     })}`;

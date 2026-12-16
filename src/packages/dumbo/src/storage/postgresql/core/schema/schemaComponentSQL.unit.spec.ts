@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'vitest';
 import {
   createIndexSQL,
+  DataError,
   databaseComponent,
   databaseSchemaComponent,
   DefaultDatabaseSchemaName,
@@ -120,6 +121,26 @@ describe('using Dumbo components in PostgreSQL schemas', () => {
     assert.strictEqual(
       format(createIndexSQL(index, identifier)),
       'CREATE INDEX IF NOT EXISTS users_email_idx ON audit.users (email, tenant)',
+    );
+  });
+
+  it('refuses to build index SQL for a JSON path with more than 100 parts', () => {
+    const index = indexComponent({
+      indexName: 'users_deep_idx',
+      columnNames: ['data'],
+      isUnique: false,
+      target: jsonPathIndexTarget(
+        'data',
+        Array.from({ length: 101 }, () => 'a'),
+      ),
+    });
+
+    assert.throws(
+      () => format(createIndexSQL(index, identifier)),
+      (error: unknown) =>
+        DataError.isInstanceOf(error) &&
+        error.message ===
+          'Field path has 101 parts, more than the limit of 100',
     );
   });
 

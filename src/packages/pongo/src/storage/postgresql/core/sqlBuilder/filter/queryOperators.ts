@@ -63,7 +63,7 @@ export type DocumentField = Readonly<{
 }>;
 
 export const documentField = (path: string): DocumentField => {
-  const parts = path.split('.');
+  const parts = SQL.json.pathParts(path);
   const isNested = parts.length > 1;
   const hasArrayIndex = parts.some(isPosition);
   const jsonField = SQL.json.field('data', path, {
@@ -745,7 +745,7 @@ const containmentCandidates = (
   leaves: unknown[],
   serializer: JSONSerializer,
 ): SQL | undefined => {
-  const parts = path.split('.');
+  const parts = SQL.json.pathParts(path);
   let shapes = leaves;
   for (let i = parts.length - 1; i >= 0; i--) {
     const part = parts[i]!;
@@ -775,8 +775,8 @@ const documentAtPath = (
   serializer: JSONSerializer,
 ) =>
   JSONParam.value(
-    path
-      .split('.')
+    SQL.json
+      .pathParts(path)
       .reduceRight<unknown>((nested, key) => ({ [key]: nested }), value),
     serializer,
   );

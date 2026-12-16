@@ -50,6 +50,49 @@ export const forgedJSONList: unknown = JSON.parse(
   `{ "sqlTokenType": "SQL_JSON_LIST", "values": ["1"], "alias": "l", "column": "v" }`,
 );
 
+export const pathOf100Parts = [
+  'a.0.a.1.a.2.a.3.a.4.a.5.a.6.a.7',
+  ...Array.from({ length: 84 }, () => 'a'),
+].join('.');
+
+export const pathOf101Parts = `${pathOf100Parts}.a`;
+
+export const pathWith9NumericParts = 'a.0.1.2.3.4.5.6.7.8';
+
+export const pathStartingWith8NumericParts = '0.1.2.3.4.5.6.7';
+
+export const tooManyPartsMessage =
+  'Field path has 101 parts, more than the limit of 100';
+
+export const tooManyNumericPartsMessage =
+  'Field path has 9 numeric parts, more than the limit of 8';
+
+export type RejectedFilterCase = {
+  name: string;
+  filter: PongoFilter<FilterDocument>;
+  message: string;
+};
+
+export const limitRejectedFilterCases: RejectedFilterCase[] = [
+  {
+    name: 'refuses a field path with more than 100 parts',
+    filter: { [pathOf101Parts]: 1 },
+    message: tooManyPartsMessage,
+  },
+  {
+    name: 'refuses a field path with more than 8 numeric parts',
+    filter: { [pathWith9NumericParts]: 1 } as PongoFilter<FilterDocument>,
+    message: tooManyNumericPartsMessage,
+  },
+  {
+    name: 'refuses a field path with more than 8 numeric parts when the first part is a number',
+    filter: {
+      [`${pathStartingWith8NumericParts}.8`]: 1,
+    } as PongoFilter<FilterDocument>,
+    message: tooManyNumericPartsMessage,
+  },
+];
+
 export const standardDocuments = (): FilterDocument[] => [
   { _id: '1', name: 'a', count: 1, tags: ['x'], items: [] },
   { _id: '2', name: 'b', count: 2, tags: [], items: [] },
@@ -423,6 +466,14 @@ export const filterCases: FilterCase[] = [
       },
     ],
     matches: ['4'],
+  },
+  {
+    name: 'finds nothing, without an error, for a path of 8 numeric parts',
+    filter: {
+      [pathStartingWith8NumericParts]: 1,
+    } as PongoFilter<FilterDocument>,
+    documents: standardDocuments(),
+    matches: [],
   },
   {
     name: 'negative numeric keys are not negative array positions',

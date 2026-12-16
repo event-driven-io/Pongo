@@ -4,8 +4,8 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { afterEach, describe, it } from 'vitest';
 import { sqlite3Pool } from '..';
-import { SQL } from '../../../../core';
-import { InMemorySQLiteDatabase } from '../../core';
+import { DataError, SQL } from '../../../../core';
+import { InMemorySQLiteDatabase, type SQLiteTransactionMode } from '../../core';
 
 describe('SQLite3 Transactions', () => {
   const inMemoryfileName: string = InMemorySQLiteDatabase;
@@ -389,6 +389,33 @@ describe('SQLite3 Transactions', () => {
           assert.strictEqual(rows.rows[0]?.count, 0);
         } finally {
           await connection.close();
+          await pool.close();
+        }
+      });
+
+      it('refuses a transaction mode SQLite does not have, so it cannot add SQL', async () => {
+        const pool = sqlite3Pool({ fileName });
+        try {
+          await pool.execute.command(
+            SQL`CREATE TABLE test_mode_refused (id INTEGER PRIMARY KEY)`,
+          );
+
+          await assert.rejects(
+            () =>
+              pool.withTransaction<void>(
+                () => Promise.resolve({ success: true, result: undefined }),
+                {
+                  mode: 'IMMEDIATE TRANSACTION; DROP TABLE test_mode_refused; --' as SQLiteTransactionMode,
+                },
+              ),
+            (error: unknown) => DataError.isInstanceOf(error),
+          );
+
+          const tables = await pool.execute.query<{ name: string }>(
+            SQL`SELECT name FROM sqlite_master WHERE name = 'test_mode_refused'`,
+          );
+          assert.strictEqual(tables.rows.length, 1);
+        } finally {
           await pool.close();
         }
       });

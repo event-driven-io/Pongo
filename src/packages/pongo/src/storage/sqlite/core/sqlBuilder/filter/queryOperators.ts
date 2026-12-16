@@ -188,7 +188,7 @@ export const positionalFieldQuery = (
   path: string,
   match: (value: JSONValue) => SQL,
 ): SQL => {
-  const [first, ...parts] = path.split('.');
+  const [first, ...parts] = SQL.json.pathParts(path);
   let aliases = 0;
   const nextAlias = () => `path_${aliases++}`;
   const missingMatches = match(SQL.json.field(SQL`'{}'`, [first!]));
@@ -268,7 +268,7 @@ export const fieldQuery = (
         WHERE ${match(SQL.json.element('element'))})))`;
   };
   const direct = valuesAt(SQL`data`, path);
-  const parts = path.split('.');
+  const parts = SQL.json.pathParts(path);
   if (parts.length === 1 || hasPosition(path)) return direct;
 
   const traverse = (source: SQL, level: number): SQL => {

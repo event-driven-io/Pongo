@@ -1,7 +1,7 @@
 import { SQL } from '../../../../core';
 
-const pathParts = (path: string | readonly string[]): string[] =>
-  typeof path === 'string' ? path.split('.') : [...path];
+const pathParts = (path: string | readonly string[]): readonly string[] =>
+  SQL.json.pathParts(path);
 
 const canUseUnquotedArrayElement = (value: string): boolean =>
   /^[A-Za-z0-9_$]+$/.test(value);
@@ -11,7 +11,7 @@ const arrayElement = (value: string): string =>
     ? value
     : `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 
-const pathArrayLiteral = (values: string[]): string => {
+const pathArrayLiteral = (values: readonly string[]): string => {
   const arrayValue = `{${values.map(arrayElement).join(',')}}`;
   return SQL.literal(arrayValue).value;
 };

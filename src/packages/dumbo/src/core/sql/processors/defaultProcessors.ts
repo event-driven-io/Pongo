@@ -44,7 +44,7 @@ export const ExpandSQLInProcessor: SQLProcessor<SQLIn> = SQLProcessor({
     }
 
     if (SQLIdentifier.check(column))
-      builder.addSQL(mapper.mapValue(column.value, serializer) as string);
+      builder.addSQL(mapper.mapIdentifier(column.value));
     else processSQLToken(column, context);
     builder.addSQL(` IN (`);
 

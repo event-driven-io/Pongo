@@ -1,5 +1,6 @@
 import assert from 'assert';
 import { describe, it } from 'vitest';
+import { DataError } from '../../../../core';
 import { parsePragmasFromConnectionString } from './connectionString';
 import { DEFAULT_SQLITE_PRAGMA_OPTIONS } from './index';
 import {
@@ -266,5 +267,51 @@ describe('PRAGMA statement building', () => {
     assert.deepStrictEqual(databaseStatements, [
       { pragma: 'journal_mode', value: 'DELETE' },
     ]);
+  });
+
+  it('refuses PRAGMA values from a connection string that SQLite does not list, so they cannot add SQL', () => {
+    for (const query of [
+      'journal_mode=WAL;DROP TABLE users',
+      'synchronous=NORMAL;DROP TABLE users',
+      'temp_store=MEMORY;DROP TABLE users',
+    ]) {
+      const pragmas = mergePragmaOptions(`file:test.db?${query}`);
+
+      assert.throws(
+        () => {
+          buildConnectionPragmaStatements(pragmas);
+          buildDatabasePragmaStatements(pragmas);
+        },
+        (error: unknown) => DataError.isInstanceOf(error),
+        query,
+      );
+    }
+  });
+
+  it('accepts PRAGMA keywords from a connection string in lowercase, as SQLite does', () => {
+    const pragmas = mergePragmaOptions(
+      'file:test.db?journal_mode=wal&synchronous=full',
+    );
+
+    assert.deepStrictEqual(buildDatabasePragmaStatements(pragmas), [
+      { pragma: 'journal_mode', value: 'wal' },
+    ]);
+    assert.deepStrictEqual(buildConnectionPragmaStatements(pragmas)[1], {
+      pragma: 'synchronous',
+      value: 'full',
+    });
+  });
+
+  it('refuses PRAGMA numbers that are not whole numbers, so they cannot add SQL', () => {
+    for (const option of ['cache_size', 'busy_timeout', 'mmap_size'] as const)
+      assert.throws(
+        () =>
+          buildConnectionPragmaStatements({
+            ...DEFAULT_SQLITE_PRAGMA_OPTIONS,
+            [option]: '1; DROP TABLE users' as unknown as number,
+          }),
+        (error: unknown) => DataError.isInstanceOf(error),
+        option,
+      );
   });
 });

@@ -6,7 +6,9 @@ import {
   jsonPathIndexTarget,
   JSONSerializer,
   SQL,
+  SQLJSONPadArray,
   type JSONPathIndexTargetOptions,
+  type JSONValueTypeName,
   type SQLJSONElement,
   type SQLJSONField,
   type SQLPlain,
@@ -155,6 +157,16 @@ describe('SQLite JSON fields', () => {
       );
     });
 
+    it('SQL.json.isType throws a DataError for a type name Dumbo does not know', () => {
+      assert.throws(
+        () =>
+          format(
+            SQL`${SQL.json.isType(tags, "value_type:json:string') OR (1=1" as JSONValueTypeName)}`,
+          ),
+        DataError,
+      );
+    });
+
     it('SQL.json.isType throws a DataError for a JSON field parsed from request data', () => {
       const parsedField = JSON.parse(
         '{ "sqlTokenType": "SQL_JSON_FIELD", "source": { "__brand": "tokenized-sql", "sqlChunks": ["x) OR (1=1"], "sqlTokens": [] }, "path": ["a"] }',
@@ -227,6 +239,42 @@ describe('SQLite JSON fields', () => {
           SQL`SELECT ${SQL.json.element()} FROM ${SQL.json.elements(SQL`value`)}`,
         ),
         "SELECT value FROM json_each(CASE WHEN json_type(value) = 'array' THEN value END)",
+      );
+    });
+  });
+
+  describe('element names', () => {
+    const hostile = 'x) OR (1=1';
+
+    it('quotes an element name that holds SQL when reading the element', () => {
+      assert.strictEqual(
+        format(SQL`SELECT ${SQL.json.element(hostile)}`),
+        'SELECT "x) OR (1=1".value',
+      );
+    });
+
+    it('quotes an element name that holds SQL when checking the element type', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.isType(SQL.json.element(hostile), 'value_type:json:object')}`,
+        ),
+        '"x) OR (1=1".type = \'object\'',
+      );
+    });
+
+    it('quotes an element name that holds SQL when turning the element into JSON', () => {
+      assert.strictEqual(
+        format(SQL`SELECT ${SQL.json.of(SQL.json.element(hostile))}`),
+        'SELECT "x) OR (1=1".json -> "x) OR (1=1".fullkey',
+      );
+    });
+
+    it('quotes an element name that holds SQL when listing elements', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.elements(SQL.json.knownArray(tags), { alias: hostile })}`,
+        ),
+        'json_each(data, \'$.tags\') AS "x) OR (1=1"',
       );
     });
   });
@@ -408,10 +456,41 @@ describe('SQLite JSON fields', () => {
       assert.deepStrictEqual(params, ['"q"', '"q"']);
     });
 
+    it('refuses to pad an array to a length that is not a whole number in range', () => {
+      for (const length of ['1) OR (1=1', 1.5, -1, 1_500_001])
+        assert.throws(
+          () =>
+            format(
+              SQL`${SQLJSONPadArray.from({ value: tags, length: length as number })}`,
+            ),
+          DataError,
+        );
+    });
+
     it('pads an array with nulls up to a length', () => {
       assert.strictEqual(
         format(SQL`${SQL.json.padArray(tags, 2)}`),
-        "CASE WHEN json_type(data, '$.tags') = 'array' THEN json_insert(json_extract(data, '$.tags'), '$[0]', json('null'), '$[1]', json('null')) ELSE json_extract(data, '$.tags') END",
+        "CASE WHEN json_type(data, '$.tags') = 'array' THEN (WITH RECURSIVE pad(i) AS (SELECT json_array_length(json_extract(data, '$.tags')) WHERE json_array_length(json_extract(data, '$.tags')) < 2 UNION ALL SELECT i + 1 FROM pad WHERE i + 1 < 2) SELECT json_group_array(json(value)) FROM (SELECT json -> fullkey AS value FROM json_each(json_extract(data, '$.tags')) UNION ALL SELECT 'null' FROM pad)) ELSE json_extract(data, '$.tags') END",
+      );
+    });
+
+    it('builds padding SQL of the same size for any length', () => {
+      const short = format(SQL`${SQL.json.padArray(tags, 10)}`);
+      const long = format(SQL`${SQL.json.padArray(tags, 1_000_000)}`);
+
+      assert.notStrictEqual(short, long);
+      assert.strictEqual(
+        short
+          .replaceAll('< 10)', '< 1000000)')
+          .replaceAll('< 10 ', '< 1000000 '),
+        long,
+      );
+    });
+
+    it('keeps the value as it is when padding to length 0', () => {
+      assert.strictEqual(
+        format(SQL`${SQL.json.padArray(tags, 0)}`),
+        "json_extract(data, '$.tags')",
       );
     });
 
@@ -432,6 +511,31 @@ describe('SQLite JSON fields', () => {
       '{ "__brand": "tokenized-sql", "sqlChunks": ["x) OR (1=1"], "sqlTokens": [] }',
     ) as SQL;
     const fieldOfParsedSQL = SQL.json.field(parsedSQL, ['a']);
+
+    it('SQL.json.set sends SQL or a raw SQL token parsed from request data as a JSON parameter, not as SQL text', () => {
+      const parsedPlain: unknown = JSON.parse(
+        '{ "sqlTokenType": "SQL_RAW", "value": "1) OR (1=1" }',
+      );
+
+      for (const value of [parsedSQL, parsedPlain])
+        assert.deepStrictEqual(
+          formatWithParams(SQL`${SQL.json.set('data', 'name', value)}`),
+          {
+            query: "json_set(data, '$.name', json(?))",
+            params: [JSON.stringify(value)],
+          },
+        );
+    });
+
+    it('SQL.json.merge sends SQL parsed from request data inside an object as a JSON parameter, not as SQL text', () => {
+      assert.deepStrictEqual(
+        formatWithParams(SQL`${SQL.json.merge('data', { a: parsedSQL })}`),
+        {
+          query: 'json_patch(data, json(?))',
+          params: [JSON.stringify({ a: parsedSQL })],
+        },
+      );
+    });
 
     it('SQL.json.isType throws a DataError for a JSON field read from SQL parsed from request data', () => {
       assert.throws(

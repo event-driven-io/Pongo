@@ -34,6 +34,7 @@ import {
   type SQLJSONValue,
   type SQLProcessorContext,
 } from '../../../../../core';
+import { jsonArrayPadLength } from '../../../../../core/sql/jsonPathLimits';
 import { SQLiteJSON } from '../json';
 
 const addJSONValue = (
@@ -86,7 +87,11 @@ const typeNames: Record<JSONValueTypeName, string[]> = {
 
 const typeCheck = (types: readonly JSONValueTypeName[]): string => {
   const names = types
-    .flatMap((type) => typeNames[type])
+    .flatMap((type) => {
+      if (!Object.hasOwn(typeNames, type))
+        throw new DataError(`Unknown JSON value type: ${type}`);
+      return typeNames[type];
+    })
     .map((name) => `'${name}'`);
   return names.length === 1 ? `= ${names[0]}` : `IN (${names.join(', ')})`;
 };
@@ -104,8 +109,10 @@ const addJSONArgument = (value: unknown, context: SQLProcessorContext) => {
 export const SQLiteJSONElementProcessor: SQLProcessor<SQLJSONElement> =
   SQLProcessor({
     canHandle: 'SQL_JSON_ELEMENT',
-    handle: ({ alias }, { builder }) =>
-      builder.addSQL(alias !== undefined ? `${alias}.value` : 'value'),
+    handle: ({ alias }, { builder, mapper }) =>
+      builder.addSQL(
+        alias !== undefined ? `${mapper.mapIdentifier(alias)}.value` : 'value',
+      ),
   });
 
 export const SQLiteJSONIsTypeProcessor: SQLProcessor<SQLJSONIsType> =
@@ -114,7 +121,9 @@ export const SQLiteJSONIsTypeProcessor: SQLProcessor<SQLJSONIsType> =
     handle: ({ value, types }, context) => {
       if (SQLJSONElement.check(value))
         context.builder.addSQL(
-          value.alias !== undefined ? `${value.alias}.type` : 'type',
+          value.alias !== undefined
+            ? `${context.mapper.mapIdentifier(value.alias)}.type`
+            : 'type',
         );
       else addDocumentAndPath('json_type', value, context);
       context.builder.addSQL(` ${typeCheck(types)}`);
@@ -190,7 +199,8 @@ export const SQLiteJSONElementsProcessor: SQLProcessor<SQLJSONElements> =
           `SQLite cannot rename the value column of JSON elements to "${valueColumn}"`,
         );
       addArrayElements(value, context);
-      if (alias !== undefined) context.builder.addSQL(` AS ${alias}`);
+      if (alias !== undefined)
+        context.builder.addSQL(` AS ${context.mapper.mapIdentifier(alias)}`);
     },
   });
 
@@ -247,7 +257,10 @@ export const SQLiteJSONOfProcessor: SQLProcessor<SQLJSONOf> = SQLProcessor({
   canHandle: 'SQL_JSON_OF',
   handle: ({ value }, context) => {
     if (SQLJSONElement.check(value)) {
-      const element = value.alias !== undefined ? `${value.alias}.` : '';
+      const element =
+        value.alias !== undefined
+          ? `${context.mapper.mapIdentifier(value.alias)}.`
+          : '';
       context.builder.addSQL(`${element}json -> ${element}fullkey`);
       return;
     }
@@ -371,18 +384,25 @@ export const SQLiteJSONReplaceProcessor: SQLProcessor<SQLJSONReplace> =
 export const SQLiteJSONPadArrayProcessor: SQLProcessor<SQLJSONPadArray> =
   SQLProcessor({
     canHandle: 'SQL_JSON_PAD_ARRAY',
-    handle: ({ value, length }, context) => {
+    handle: ({ value, length: unchecked }, context) => {
+      const length = jsonArrayPadLength(unchecked);
       if (length === 0) {
         addJSONValue(value, context);
         return;
       }
       context.builder.addSQL('CASE WHEN ');
       addIsType(value, 'value_type:json:array', context);
-      context.builder.addSQL(' THEN json_insert(');
+      context.builder.addSQL(
+        ' THEN (WITH RECURSIVE pad(i) AS (SELECT json_array_length(',
+      );
       addJSONValue(value, context);
-      for (let position = 0; position < length; position++)
-        context.builder.addSQL(`, '$[${position}]', json('null')`);
-      context.builder.addSQL(') ELSE ');
+      context.builder.addSQL(') WHERE json_array_length(');
+      addJSONValue(value, context);
+      context.builder.addSQL(
+        `) < ${length} UNION ALL SELECT i + 1 FROM pad WHERE i + 1 < ${length}) SELECT json_group_array(json(value)) FROM (SELECT json -> fullkey AS value FROM json_each(`,
+      );
+      addJSONValue(value, context);
+      context.builder.addSQL(") UNION ALL SELECT 'null' FROM pad)) ELSE ");
       addJSONValue(value, context);
       context.builder.addSQL(' END');
     },

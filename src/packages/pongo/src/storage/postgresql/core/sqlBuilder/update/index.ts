@@ -37,7 +37,7 @@ export const buildUpdateQuery = <T>(update: PongoUpdate<T>): SQL => {
 };
 
 const isPositionUnset = (path: string) => {
-  const segments = path.split('.');
+  const segments = SQL.json.pathParts(path);
   return segments.length > 1 && isPosition(segments.at(-1)!);
 };
 
@@ -55,15 +55,15 @@ export const buildParentsQuery = <T>(
     [update.$set, update.$inc, update.$push]
       .flatMap((fields) => Object.keys(fields ?? {}))
       .flatMap((path) =>
-        path
-          .split('.')
+        SQL.json
+          .pathParts(path)
           .slice(0, -1)
           .map((_, index, segments) => segments.slice(0, index + 1).join('.')),
       ),
   );
 
   return [...new Set([...ancestors, ...arrayChanges.keys()])]
-    .sort((a, b) => a.split('.').length - b.split('.').length)
+    .sort((a, b) => SQL.json.pathParts(a).length - SQL.json.pathParts(b).length)
     .reduce<SQL>((query, parent) => {
       const { padTo = 0, unset = [] } = arrayChanges.get(parent) ?? {};
       const padded =

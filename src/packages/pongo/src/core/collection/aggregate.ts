@@ -362,7 +362,7 @@ export const aggregateSQL = (
   })};`;
 };
 
-const valueAt = (document: PongoDocument, path: string[]): unknown =>
+const valueAt = (document: PongoDocument, path: readonly string[]): unknown =>
   path.reduce<unknown>(
     (value, key) => (isObject(value) ? value[key] : undefined),
     document,
@@ -370,7 +370,7 @@ const valueAt = (document: PongoDocument, path: string[]): unknown =>
 
 const withValueAt = (
   document: PongoDocument,
-  [key, ...rest]: string[],
+  [key, ...rest]: readonly string[],
   value: unknown,
 ): PongoDocument => ({
   ...document,
@@ -387,7 +387,7 @@ export const withJoinedVersions = <Document extends PongoDocument>(
   stages: PongoAggregationStage[],
 ): Document =>
   lookupsOf(stages).reduce<PongoDocument>((result, { as }) => {
-    const path = as.split('.');
+    const path = SQL.json.pathParts(as);
     const joined = valueAt(result, path);
     return Array.isArray(joined)
       ? withValueAt(result, path, joined.map(withVersion))

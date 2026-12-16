@@ -3,6 +3,7 @@ import { JSONSerializer } from '../serializer';
 import { withProps } from '../utils/withProps';
 import type { SQLFormatter } from './formatters';
 import { describeSQL, formatSQL, type FormatSQLOptions } from './formatters';
+import { jsonArrayPadLength, jsonPathParts } from './jsonPathLimits';
 import type { ParametrizedSQL } from './parametrizedSQL';
 import { isTokenizedSQL, TokenizedSQL } from './tokenizedSQL';
 import { TokenizedSQLTypeId } from './tokenizedSQL/tokenizedSQLTypeId';
@@ -218,6 +219,11 @@ export type SQLTag = {
       jsonPath: string,
       options: Readonly<{ alias: string; valueColumn?: string }>,
     ) => SQLJSONPathValues;
+    /**
+     * Splits a dotted field path into its parts; an array of parts is taken as
+     * it is. Throws a `DataError` for a path past `JSONPathLimits`.
+     */
+    pathParts: (path: string | readonly string[]) => readonly string[];
     /** Writes a field path as SQL/JSON path text, such as `$."a"."b"`. */
     path: (path: string | readonly string[]) => string;
     /**
@@ -271,7 +277,10 @@ export type SQLTag = {
       path: string | readonly string[],
       value: unknown,
     ) => SQLJSONReplace;
-    /** Adds nulls to the end of an array until it has the given length. Other values are kept as they are. */
+    /**
+     * Adds nulls to the end of an array until it has the given length, at most
+     * `JSONPathLimits.maxArrayPosition`. Other values are kept as they are.
+     */
     padArray: (value: JSONValue, length: number) => SQLJSONPadArray;
     /** Drops a field from an object; in an array, the element at that position becomes null. */
     without: (value: JSONValue, key: string) => SQLJSONWithout;
@@ -389,9 +398,6 @@ const jsonSource = (
 const jsonTarget = (target: string | JSONTarget): SQLJSONTarget =>
   SQLToken.check(target) ? target : jsonSource(target);
 
-const jsonPath = (path: string | readonly string[]): readonly string[] =>
-  typeof path === 'string' ? path.split('.') : path;
-
 const columnFactory = withProps(
   (input: Parameters<typeof SQLColumnToken.from>[0]): SQLColumnToken =>
     SQLColumnToken.from(input),
@@ -471,7 +477,7 @@ export const SQL: SQLTag = withProps(createSQL, {
         source: (typeof source === 'string'
           ? createSQL`${SQLIdentifier.from(source)}`
           : source) as unknown as TokenizedSQL,
-        path: jsonPath(path),
+        path: jsonPathParts(path),
         type: options.type,
         collation: options.collation,
       }),
@@ -529,9 +535,10 @@ export const SQL: SQLTag = withProps(createSQL, {
         alias: options.alias,
         valueColumn: options.valueColumn,
       }),
+    pathParts: jsonPathParts,
     path: (path: string | readonly string[]): string =>
       '$' +
-      jsonPath(path)
+      jsonPathParts(path)
         .map((part) => `.${JSON.stringify(part)}`)
         .join(''),
     merge: (target: string | JSONTarget, value: unknown): SQLJSONMerge =>
@@ -540,7 +547,10 @@ export const SQL: SQLTag = withProps(createSQL, {
       target: string | JSONTarget,
       path: string | readonly string[],
     ): SQLJSONRemove =>
-      SQLJSONRemove.from({ target: jsonTarget(target), path: jsonPath(path) }),
+      SQLJSONRemove.from({
+        target: jsonTarget(target),
+        path: jsonPathParts(path),
+      }),
     set: (
       target: string | JSONTarget,
       path: string | readonly string[],
@@ -548,7 +558,7 @@ export const SQL: SQLTag = withProps(createSQL, {
     ): SQLJSONSet =>
       SQLJSONSet.from({
         target: jsonTarget(target),
-        path: jsonPath(path),
+        path: jsonPathParts(path),
         value,
       }),
     of: (value: SQL | SQLJSONElement): SQLJSONOf =>
@@ -572,7 +582,7 @@ export const SQL: SQLTag = withProps(createSQL, {
     ): SQLJSONReplace =>
       SQLJSONReplace.from({
         target: jsonTarget(target),
-        path: jsonPath(path),
+        path: jsonPathParts(path),
         value,
       }),
     padArray: (value: JSONValue, length: number): SQLJSONPadArray => {
@@ -580,7 +590,10 @@ export const SQL: SQLTag = withProps(createSQL, {
         throw new InvalidOperationError(
           `Array length must be a non-negative integer, got ${length}`,
         );
-      return SQLJSONPadArray.from({ value: jsonValue(value), length });
+      return SQLJSONPadArray.from({
+        value: jsonValue(value),
+        length: jsonArrayPadLength(length),
+      });
     },
     without: (value: JSONValue, key: string): SQLJSONWithout =>
       SQLJSONWithout.from({ value: jsonValue(value), key }),
