@@ -15,6 +15,10 @@ import {
 } from '../../../../../core';
 import { sqliteFormatter } from '../formatter';
 
+const refusedAsNotBuiltByDumbo = (error: unknown): boolean =>
+  error instanceof DataError &&
+  /^Expected (SQL|an SQL token) built by Dumbo$/.test(error.message);
+
 const format = (sql: SQL): string =>
   sqliteFormatter.format(sql, { serializer: JSONSerializer }).query;
 
@@ -167,7 +171,7 @@ describe('SQLite JSON fields', () => {
       );
     });
 
-    it('SQL.json.isType throws a DataError for a JSON field parsed from request data', () => {
+    it('formatting SQL.json.isType throws a DataError for a JSON field parsed from request data', () => {
       const parsedField = JSON.parse(
         '{ "sqlTokenType": "SQL_JSON_FIELD", "source": { "__brand": "tokenized-sql", "sqlChunks": ["x) OR (1=1"], "sqlTokens": [] }, "path": ["a"] }',
       ) as SQLJSONField;
@@ -177,7 +181,7 @@ describe('SQLite JSON fields', () => {
           format(
             SQL`${SQL.json.isType(parsedField, 'value_type:json:string')}`,
           ),
-        DataError,
+        refusedAsNotBuiltByDumbo,
       );
     });
   });
@@ -537,46 +541,49 @@ describe('SQLite JSON fields', () => {
       );
     });
 
-    it('SQL.json.isType throws a DataError for a JSON field read from SQL parsed from request data', () => {
+    it('formatting SQL.json.isType throws a DataError for a JSON field read from SQL parsed from request data', () => {
       assert.throws(
         () =>
           format(
             SQL`${SQL.json.isType(fieldOfParsedSQL, 'value_type:json:string')}`,
           ),
-        DataError,
+        refusedAsNotBuiltByDumbo,
       );
     });
 
-    it('SQL.json.field throws a DataError when read from SQL parsed from request data', () => {
-      assert.throws(() => format(SQL`SELECT ${fieldOfParsedSQL}`), DataError);
+    it('formatting SQL.json.field throws a DataError when read from SQL parsed from request data', () => {
+      assert.throws(
+        () => format(SQL`SELECT ${fieldOfParsedSQL}`),
+        refusedAsNotBuiltByDumbo,
+      );
     });
 
-    it('SQL.json.arrayLength throws a DataError for a JSON field read from SQL parsed from request data', () => {
+    it('formatting SQL.json.arrayLength throws a DataError for a JSON field read from SQL parsed from request data', () => {
       assert.throws(
         () => format(SQL`${SQL.json.arrayLength(fieldOfParsedSQL)}`),
-        DataError,
+        refusedAsNotBuiltByDumbo,
       );
     });
 
-    it('SQL.json.value throws a DataError for raw SQL parsed from request data', () => {
+    it('formatting SQL.json.value throws a DataError for raw SQL parsed from request data', () => {
       const parsedPlain = JSON.parse(
         '{ "sqlTokenType": "SQL_RAW", "value": "1) OR (1=1" }',
       ) as SQLPlain;
 
       assert.throws(
         () => format(SQL`SELECT ${SQL.json.value(parsedPlain)}`),
-        DataError,
+        refusedAsNotBuiltByDumbo,
       );
     });
 
-    it('SQL.json.of throws a DataError for a JSON element parsed from request data', () => {
+    it('formatting SQL.json.of throws a DataError for a JSON element parsed from request data', () => {
       const parsedElement = JSON.parse(
         '{ "sqlTokenType": "SQL_JSON_ELEMENT", "alias": "x) OR (1=1" }',
       ) as SQLJSONElement;
 
       assert.throws(
         () => format(SQL`SELECT ${SQL.json.of(parsedElement)}`),
-        DataError,
+        refusedAsNotBuiltByDumbo,
       );
     });
   });

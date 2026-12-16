@@ -270,10 +270,22 @@ describe('PRAGMA statement building', () => {
   });
 
   it('refuses PRAGMA values from a connection string that SQLite does not list, so they cannot add SQL', () => {
-    for (const query of [
-      'journal_mode=WAL;DROP TABLE users',
-      'synchronous=NORMAL;DROP TABLE users',
-      'temp_store=MEMORY;DROP TABLE users',
+    for (const { query, message } of [
+      {
+        query: 'journal_mode=WAL;DROP TABLE users',
+        message:
+          'PRAGMA journal_mode must be one of DELETE, TRUNCATE, PERSIST, MEMORY, WAL, OFF, got WAL;DROP TABLE users',
+      },
+      {
+        query: 'synchronous=NORMAL;DROP TABLE users',
+        message:
+          'PRAGMA synchronous must be one of OFF, NORMAL, FULL, EXTRA, got NORMAL;DROP TABLE users',
+      },
+      {
+        query: 'temp_store=MEMORY;DROP TABLE users',
+        message:
+          'PRAGMA temp_store must be one of DEFAULT, FILE, MEMORY, got MEMORY;DROP TABLE USERS',
+      },
     ]) {
       const pragmas = mergePragmaOptions(`file:test.db?${query}`);
 
@@ -282,7 +294,8 @@ describe('PRAGMA statement building', () => {
           buildConnectionPragmaStatements(pragmas);
           buildDatabasePragmaStatements(pragmas);
         },
-        (error: unknown) => DataError.isInstanceOf(error),
+        (error: unknown) =>
+          error instanceof DataError && error.message === message,
         query,
       );
     }
@@ -310,7 +323,10 @@ describe('PRAGMA statement building', () => {
             ...DEFAULT_SQLITE_PRAGMA_OPTIONS,
             [option]: '1; DROP TABLE users' as unknown as number,
           }),
-        (error: unknown) => DataError.isInstanceOf(error),
+        (error: unknown) =>
+          error instanceof DataError &&
+          error.message ===
+            `PRAGMA ${option} must be a whole number, got 1; DROP TABLE users`,
         option,
       );
   });

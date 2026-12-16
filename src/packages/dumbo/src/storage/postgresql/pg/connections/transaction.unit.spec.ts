@@ -161,7 +161,10 @@ describe('pg transaction', () => {
 
     await assert.rejects(
       () => transaction.begin(),
-      (error: unknown) => DataError.isInstanceOf(error),
+      (error: unknown) =>
+        error instanceof DataError &&
+        error.message ===
+          'Unknown PostgreSQL isolation level: SERIALIZABLE; DROP TABLE users; --',
     );
     assert.deepStrictEqual(calls, []);
   });

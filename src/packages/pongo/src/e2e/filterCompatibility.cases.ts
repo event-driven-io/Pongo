@@ -62,7 +62,7 @@ export const pathWith9NumericParts = 'a.0.1.2.3.4.5.6.7.8';
 export const pathStartingWith8NumericParts = '0.1.2.3.4.5.6.7';
 
 export const tooManyPartsMessage =
-  'Field path has 101 parts, more than the limit of 100';
+  'Field path has more than the limit of 100 parts';
 
 export const tooManyNumericPartsMessage =
   'Field path has 9 numeric parts, more than the limit of 8';
@@ -466,14 +466,6 @@ export const filterCases: FilterCase[] = [
       },
     ],
     matches: ['4'],
-  },
-  {
-    name: 'finds nothing, without an error, for a path of 8 numeric parts',
-    filter: {
-      [pathStartingWith8NumericParts]: 1,
-    } as PongoFilter<FilterDocument>,
-    documents: standardDocuments(),
-    matches: [],
   },
   {
     name: 'negative numeric keys are not negative array positions',

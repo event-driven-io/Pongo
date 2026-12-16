@@ -1098,3 +1098,23 @@ describe('sqliteSQLBuilder', () => {
     });
   });
 });
+
+describe('sqliteSQLBuilder field path limits', () => {
+  const builder = builderFor(collectionInSchema(defaultSchema, 'limits'));
+  const pathWith8NumericParts: string = '0.1.2.3.4.5.6.7';
+  const lastPosition: string = 'items.1500000';
+
+  it('builds a find for a field path with 8 numeric parts, the most the limit allows', () => {
+    const { query } = formatSQL(builder.find({ [pathWith8NumericParts]: 1 }));
+
+    assert.ok(query.startsWith('SELECT'), query);
+  });
+
+  it('builds an update that pads an array up to position 1,500,000, the most the limit allows', () => {
+    const { query } = formatSQL(
+      builder.updateOne({ _id: '1' }, { $set: { [lastPosition]: 1 } }),
+    );
+
+    assert.ok(query.includes('1500000'), query);
+  });
+});

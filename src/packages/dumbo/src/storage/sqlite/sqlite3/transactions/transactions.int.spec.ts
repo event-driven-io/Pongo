@@ -408,7 +408,10 @@ describe('SQLite3 Transactions', () => {
                   mode: 'IMMEDIATE TRANSACTION; DROP TABLE test_mode_refused; --' as SQLiteTransactionMode,
                 },
               ),
-            (error: unknown) => DataError.isInstanceOf(error),
+            (error: unknown) =>
+              error instanceof DataError &&
+              error.message ===
+                'Unknown SQLite transaction mode: IMMEDIATE TRANSACTION; DROP TABLE test_mode_refused; --',
           );
 
           const tables = await pool.execute.query<{ name: string }>(

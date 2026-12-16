@@ -479,7 +479,7 @@ describe('SQL template', () => {
     const tooManyParts = {
       errorType: 'DataError',
       errorCode: 400,
-      message: 'Field path has 101 parts, more than the limit of 100',
+      message: 'Field path has more than the limit of 100 parts',
     };
     const tooManyNumericParts = {
       errorType: 'DataError',
@@ -487,7 +487,7 @@ describe('SQL template', () => {
       message: 'Field path has 9 numeric parts, more than the limit of 8',
     };
 
-    it('keeps the limits in one exported object', () => {
+    it('exports the limits as JSONPathLimits: 100 parts, 8 numeric parts and array position 1,500,000', () => {
       assert.deepStrictEqual(JSONPathLimits, {
         maxParts: 100,
         maxNumericParts: 8,
@@ -518,6 +518,10 @@ describe('SQL template', () => {
     it('refuses a path with more than 100 parts', () => {
       assertThrowsDumboError(() => SQL.json.pathParts(p101), tooManyParts);
       assertThrowsDumboError(
+        () => SQL.json.pathParts('a.'.repeat(1_000_000)),
+        tooManyParts,
+      );
+      assertThrowsDumboError(
         () => SQL.json.pathParts(p101.split('.')),
         tooManyParts,
       );
@@ -545,7 +549,7 @@ describe('SQL template', () => {
       assertThrowsDumboError(() => SQL.json.path(p101), tooManyParts);
     });
 
-    it('pads an array up to position 1,500,000', () => {
+    it('accepts padding an array up to position 1,500,000', () => {
       assert.doesNotThrow(() =>
         SQL.json.padArray(SQL`items`, JSONPathLimits.maxArrayPosition),
       );
