@@ -228,6 +228,62 @@ describe('SQL typed errors', () => {
       );
     });
 
+    it('quotes a SQL.in column name that holds SQL on SQLite, so it cannot change the statement', () => {
+      assert.strictEqual(
+        sqliteFormatter.format(SQL`${SQL.in('id) OR (1=1', [1, 2])}`, {
+          serializer: JSONSerializer,
+        }).query,
+        '"id) OR (1=1" IN (?, ?)',
+      );
+    });
+
+    it('writes a plain SQL.in column name and its values on SQLite as before', () => {
+      assert.deepStrictEqual(
+        sqliteFormatter.format(SQL`${SQL.in('id', [1, 2])}`, {
+          serializer: JSONSerializer,
+        }),
+        { query: 'id IN (?, ?)', params: [1, 2] },
+      );
+    });
+
+    it('matches nothing for an empty SQL.in list on SQLite, as before', () => {
+      assert.deepStrictEqual(
+        sqliteFormatter.format(SQL`${SQL.in('id', [])}`, {
+          serializer: JSONSerializer,
+        }),
+        { query: '?', params: [false] },
+      );
+    });
+
+    it('writes a mixed-case SQL.in column name on SQLite the same way as SQL.identifier', () => {
+      const format = (sql: SQL) =>
+        sqliteFormatter.format(sql, { serializer: JSONSerializer }).query;
+
+      assert.strictEqual(
+        format(SQL`${SQL.in('userId', [1])}`),
+        `${format(SQL`${SQL.identifier('userId')}`)} IN (?)`,
+      );
+      assert.strictEqual(
+        format(SQL`${SQL.in('userId', [1])}`),
+        '"userId" IN (?)',
+      );
+    });
+
+    it('SQL.in with a JSON list built by Dumbo is not supported on SQLite, as before', () => {
+      assertThrowsDumboError(
+        () =>
+          sqliteFormatter.format(
+            SQL`${SQL.in('id', SQL.json.list([1], { alias: 'l', column: 'v' }))}`,
+            { serializer: JSONSerializer },
+          ),
+        {
+          errorType: 'NotRegisteredError',
+          errorCode: 500,
+          message: 'No SQL processor registered for token type: SQL_JSON_LIST',
+        },
+      );
+    });
+
     it('formatting SQLIn.from on SQLite throws a DataError for a JSON list parsed from request data', () => {
       assertThrowsDumboError(
         () =>

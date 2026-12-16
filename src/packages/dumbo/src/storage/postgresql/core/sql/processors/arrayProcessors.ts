@@ -79,11 +79,11 @@ export const PostgreSQLExpandSQLInProcessor: SQLProcessor<SQLIn> = SQLProcessor(
 
       if (SQLJSONList.check(inValues)) {
         if (SQLIdentifier.check(column))
-          builder.addSQL(
-            mapper.mapValue(column.value, context.serializer) as string,
-          );
+          builder.addSQL(mapper.mapIdentifier(column.value));
         else processSQLToken(column, context);
-        builder.addSQL(` = ANY (${inValues.alias}.${inValues.column})`);
+        builder.addSQL(
+          ` = ANY (${mapper.mapIdentifier(inValues.alias)}.${mapper.mapIdentifier(inValues.column)})`,
+        );
         return;
       }
 
@@ -102,9 +102,7 @@ export const PostgreSQLExpandSQLInProcessor: SQLProcessor<SQLIn> = SQLProcessor(
         return;
       }
 
-      builder.addSQL(
-        mapper.mapValue(column.value, context.serializer) as string,
-      );
+      builder.addSQL(mapper.mapIdentifier(column.value));
       const arrayProcessor = processorsRegistry.get(SQLArray.type);
 
       if (!arrayProcessor) {

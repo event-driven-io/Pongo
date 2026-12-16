@@ -1,4 +1,5 @@
 import {
+  DataError,
   exists,
   SQL,
   type SQLExecutor,
@@ -95,12 +96,23 @@ export const functionExists = async (
 ): Promise<boolean> =>
   exists(execute.query(functionExistsSQL(functionName, options), options));
 
+const assertPlainName = (kind: string, name: string): void => {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
+    throw new DataError(
+      `${kind} name "${name}" must contain only letters, digits and underscores, and must not start with a digit`,
+    );
+};
+
 export const createFunctionIfDoesNotExistSQL = (
   functionName: string,
   functionDefinition: SQL,
   options?: { databaseSchemaName?: string | undefined },
-): SQL =>
-  SQL`
+): SQL => {
+  assertPlainName('Function', functionName);
+  if (options?.databaseSchemaName !== undefined)
+    assertPlainName('Schema', options.databaseSchemaName);
+
+  return SQL`
 DO $$
 BEGIN
 IF NOT EXISTS (
@@ -114,6 +126,7 @@ IF NOT EXISTS (
 END IF;
 END $$;
 `;
+};
 
 export const indexExistsSQL = (
   indexName: string,

@@ -1,12 +1,17 @@
 import assert from 'assert';
 import { describe, it } from 'vitest';
 import {
+  DataError,
   InvalidOperationError,
   JSONSerializer,
   type AnyConnection,
 } from '../../../../core';
 import type { PgClient } from './connection';
-import { pgTransaction, type PgTransactionOptions } from './transaction';
+import {
+  pgTransaction,
+  type PgIsolationLevel,
+  type PgTransactionOptions,
+} from './transaction';
 
 const fakePgClient = (shownStatementTimeout = '5s') => {
   const calls: string[] = [];
@@ -146,5 +151,18 @@ describe('pg transaction', () => {
         assert.deepStrictEqual(calls, []);
       },
     );
+  });
+
+  it('refuses an isolation level PostgreSQL does not have, so it cannot add SQL', async () => {
+    const { client, calls } = fakePgClient();
+    const transaction = transactionFor(client, {
+      isolationLevel: 'SERIALIZABLE; DROP TABLE users; --' as PgIsolationLevel,
+    });
+
+    await assert.rejects(
+      () => transaction.begin(),
+      (error: unknown) => DataError.isInstanceOf(error),
+    );
+    assert.deepStrictEqual(calls, []);
   });
 });

@@ -1,3 +1,4 @@
+import { SQL } from '@event-driven-io/dumbo';
 import { isPosition } from '../../../../../core/collection/fieldPaths';
 
 type PathSegment = Readonly<{
@@ -12,7 +13,7 @@ export const pathBranches = (
     numericFieldsInArrays: true,
   },
 ): PathSegment[][] =>
-  path.split('.').reduce<PathSegment[][]>(
+  SQL.json.pathParts(path).reduce<PathSegment[][]>(
     (branches, part, index) =>
       branches.flatMap((segments) => {
         const byName = [...segments, { name: part, positions: [] }];

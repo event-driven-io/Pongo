@@ -1,4 +1,5 @@
 import {
+  DataError,
   databaseTransaction,
   executeInNestedTransaction,
   SQL,
@@ -39,14 +40,29 @@ export type PgTransactionOptions = DatabaseTransactionOptions<PgTimeouts> & {
   lockTimeoutMS?: number | undefined;
 };
 
-const beginSQL = (options: PgTransactionOptions): SQL =>
-  SQL.merge([
+const pgIsolationLevels: readonly string[] = [
+  'READ UNCOMMITTED',
+  'READ COMMITTED',
+  'REPEATABLE READ',
+  'SERIALIZABLE',
+] satisfies PgIsolationLevel[];
+
+const beginSQL = (options: PgTransactionOptions): SQL => {
+  if (
+    options.isolationLevel !== undefined &&
+    !pgIsolationLevels.includes(options.isolationLevel)
+  )
+    throw new DataError(
+      `Unknown PostgreSQL isolation level: ${options.isolationLevel}`,
+    );
+  return SQL.merge([
     SQL`BEGIN`,
     options.isolationLevel
       ? SQL`ISOLATION LEVEL ${SQL.plain(options.isolationLevel)}`
       : SQL.EMPTY,
     options.readonly ? SQL`READ ONLY` : SQL.EMPTY,
   ]);
+};
 
 const commitSQL = (
   previousTimeouts: Awaited<ReturnType<typeof setTimeouts>>,

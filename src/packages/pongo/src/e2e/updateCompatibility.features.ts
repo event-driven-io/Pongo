@@ -1,8 +1,10 @@
+import { DataError, DumboError } from '@event-driven-io/dumbo';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { MaybePromise, PongoCollection, PongoUpdate } from '../core';
 import { PongoError } from '../core';
 import { standardDocuments } from './filterCompatibility.cases';
 import {
+  arrayPaddingCases,
   bigintDocument,
   bigintUpdateCases,
   conflictingUpdateCases,
@@ -10,6 +12,7 @@ import {
   incrementedNumberDocument,
   incrementedNumberFilterCases,
   knownDifferenceUpdateCases,
+  limitRejectedUpdateCases,
   positionalUpdateCases,
   updateCases,
   updateDocument,
@@ -92,6 +95,58 @@ export const testUpdateCompatibility = (
             .sort((a, b) => a._id.localeCompare(b._id)),
         ).toEqual(others);
       });
+    });
+
+    const givenStandardCollection = async (items: unknown[] = []) => {
+      const [document, ...others] = standardDocuments();
+      const first = { ...document!, items };
+      await fixture.collection.deleteMany({});
+      await fixture.collection.insertMany([first, ...others]);
+      return { first, others };
+    };
+
+    const otherDocuments = async () =>
+      (await fixture.collection.find({ _id: { $ne: '1' } }))
+        .map(({ _version, ...fields }) => fields)
+        .sort((a, b) => a._id.localeCompare(b._id));
+
+    describe('padding arrays', () => {
+      it.each(arrayPaddingCases)(
+        '$name',
+        async ({ items, update, expectedItems }) => {
+          const { first, others } = await givenStandardCollection(items);
+          const { _id, ...expected } = { ...first, items: expectedItems };
+          if (options.reference)
+            expect(await options.reference(first, update)).toEqual(expected);
+
+          await fixture.collection.updateOne({ _id: first._id }, update);
+
+          expect(await storedDocument()).toEqual(expected);
+          expect(await otherDocuments()).toEqual(others);
+        },
+      );
+    });
+
+    describe("rejected by Pongo's limits", () => {
+      it.each(limitRejectedUpdateCases)(
+        '$name',
+        async ({ update, message }) => {
+          const { first, others } = await givenStandardCollection();
+          const { _id, ...unchanged } = first;
+
+          await expect(
+            fixture.collection.updateOne({ _id: first._id }, update),
+          ).rejects.toSatisfy(
+            (error) =>
+              error instanceof DataError &&
+              DumboError.isInstanceOf(error, { code: 'DMB_ERR_DATA' }) &&
+              error.message === message,
+          );
+
+          expect(await storedDocument()).toEqual(unchanged);
+          expect(await otherDocuments()).toEqual(others);
+        },
+      );
     });
 
     describe('rejected conflicting updates', () => {

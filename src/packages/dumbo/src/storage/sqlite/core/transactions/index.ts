@@ -3,6 +3,7 @@ import type {
   JSONSerializer,
 } from '../../../../core';
 import {
+  DataError,
   databaseTransaction,
   rejectSQLTimeouts,
   executeInNestedTransaction,
@@ -26,6 +27,12 @@ export type SQLiteTransaction<
 > = DatabaseTransaction<ConnectionType, TransactionOptions>;
 
 export type SQLiteTransactionMode = 'DEFERRED' | 'IMMEDIATE' | 'EXCLUSIVE';
+
+const sqliteTransactionModes: readonly string[] = [
+  'DEFERRED',
+  'IMMEDIATE',
+  'EXCLUSIVE',
+] satisfies SQLiteTransactionMode[];
 
 export type SQLiteTransactionOptions = DatabaseTransactionOptions & {
   mode?: SQLiteTransactionMode;
@@ -54,6 +61,8 @@ export const sqliteTransaction =
           const client = (await getClient) as SQLiteClientOrPoolClient;
           rejectSQLTimeouts(options.timeouts);
           const mode = options.mode ?? 'IMMEDIATE';
+          if (!sqliteTransactionModes.includes(mode))
+            throw new DataError(`Unknown SQLite transaction mode: ${mode}`);
           await client.command(SQL`BEGIN ${SQL.plain(mode)} TRANSACTION`);
         },
         commit: async () => {

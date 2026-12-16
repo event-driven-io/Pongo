@@ -6,7 +6,9 @@ import {
   jsonPathIndexTarget,
   JSONSerializer,
   SQL,
+  SQLJSONPadArray,
   type JSONPathIndexTargetOptions,
+  type JSONValueTypeName,
   type SQLJSONElement,
   type SQLJSONField,
   type SQLPlain,
@@ -146,6 +148,16 @@ describe('PostgreSQL JSON fields', () => {
           SQL`${SQL.json.isType(SQL.json.element('item'), 'value_type:json:object')}`,
         ),
         "jsonb_typeof(item.value) = 'object'",
+      );
+    });
+
+    it('SQL.json.isType throws a DataError for a type name Dumbo does not know', () => {
+      assert.throws(
+        () =>
+          format(
+            SQL`${SQL.json.isType(tags, "value_type:json:string') OR (1=1" as JSONValueTypeName)}`,
+          ),
+        DataError,
       );
     });
 
@@ -396,6 +408,74 @@ describe('PostgreSQL JSON fields', () => {
       );
       assert.deepStrictEqual(params, [['1', '"a"']]);
     });
+
+    it('quotes a list name that holds SQL where the list is defined and where SQL.in uses it', () => {
+      const list = SQL.json.list([1], { alias: 't) OR (1=1', column: 'data' });
+
+      assert.strictEqual(
+        format(SQL`SELECT 1 FROM ${list} WHERE ${SQL.in('id', list)}`),
+        'SELECT 1 FROM (VALUES ($1::jsonb[])) AS "t) OR (1=1"(data) WHERE id = ANY ("t) OR (1=1".data)',
+      );
+    });
+
+    it('quotes a list column name that holds SQL where the list is defined and where SQL.in uses it', () => {
+      const list = SQL.json.list([1], { alias: 'lst', column: 'v) OR (1=1' });
+
+      assert.strictEqual(
+        format(SQL`SELECT 1 FROM ${list} WHERE ${SQL.in('id', list)}`),
+        'SELECT 1 FROM (VALUES ($1::jsonb[])) AS lst("v) OR (1=1") WHERE id = ANY (lst."v) OR (1=1")',
+      );
+    });
+
+    it('writes plain list names as before', () => {
+      const list = SQL.json.list([1], { alias: 'lst', column: 'data' });
+
+      assert.strictEqual(
+        format(SQL`SELECT 1 FROM ${list} WHERE ${SQL.in('id', list)}`),
+        'SELECT 1 FROM (VALUES ($1::jsonb[])) AS lst(data) WHERE id = ANY (lst.data)',
+      );
+    });
+  });
+
+  describe('element names', () => {
+    const hostile = 'x) OR (1=1';
+
+    it('quotes an element name that holds SQL when reading the element', () => {
+      assert.strictEqual(
+        format(SQL`SELECT ${SQL.json.element(hostile)}`),
+        'SELECT "x) OR (1=1".value',
+      );
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.isType(SQL.json.element(hostile), 'value_type:json:object')}`,
+        ),
+        'jsonb_typeof("x) OR (1=1".value) = \'object\'',
+      );
+    });
+
+    it('quotes element and column names that hold SQL when listing elements', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.elements(SQL.json.knownArray(tags), { alias: hostile })}`,
+        ),
+        'jsonb_array_elements(data -> \'tags\') AS "x) OR (1=1"(value)',
+      );
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.elements(SQL.json.knownArray(tags), { alias: 'item', valueColumn: hostile })}`,
+        ),
+        'jsonb_array_elements(data -> \'tags\') AS item("x) OR (1=1")',
+      );
+    });
+
+    it('quotes element and column names that hold SQL when listing the values a JSON path finds', () => {
+      assert.strictEqual(
+        format(
+          SQL`${SQL.json.pathValues('data', '$."a"', { alias: hostile, valueColumn: hostile })}`,
+        ),
+        'jsonb_path_query(data, $1::jsonpath) AS "x) OR (1=1"("x) OR (1=1")',
+      );
+    });
   });
 
   describe('JSON document changes', () => {
@@ -544,6 +624,17 @@ describe('PostgreSQL JSON fields', () => {
       assert.deepStrictEqual(params, ['"q"']);
     });
 
+    it('refuses to pad an array to a length that is not a whole number in range', () => {
+      for (const length of ['1) OR (1=1', 1.5, -1, 1_500_001])
+        assert.throws(
+          () =>
+            format(
+              SQL`${SQLJSONPadArray.from({ value: tags, length: length as number })}`,
+            ),
+          DataError,
+        );
+    });
+
     it('pads an array with nulls up to a length', () => {
       assert.strictEqual(
         format(SQL`${SQL.json.padArray(tags, 3)}`),
@@ -568,6 +659,31 @@ describe('PostgreSQL JSON fields', () => {
       '{ "__brand": "tokenized-sql", "sqlChunks": ["x) OR (1=1"], "sqlTokens": [] }',
     ) as SQL;
     const fieldOfParsedSQL = SQL.json.field(parsedSQL, ['a']);
+
+    it('SQL.json.set sends SQL or a raw SQL token parsed from request data as a JSON parameter, not as SQL text', () => {
+      const parsedPlain: unknown = JSON.parse(
+        '{ "sqlTokenType": "SQL_RAW", "value": "1) OR (1=1" }',
+      );
+
+      for (const value of [parsedSQL, parsedPlain])
+        assert.deepStrictEqual(
+          formatWithParams(SQL`${SQL.json.set('data', 'name', value)}`),
+          {
+            query: "jsonb_set(data, '{name}', $1::jsonb, true)",
+            params: [JSON.stringify(value)],
+          },
+        );
+    });
+
+    it('SQL.json.merge sends SQL parsed from request data inside an object as a JSON parameter, not as SQL text', () => {
+      assert.deepStrictEqual(
+        formatWithParams(SQL`${SQL.json.merge('data', { a: parsedSQL })}`),
+        {
+          query: 'data || $1::jsonb',
+          params: [JSON.stringify({ a: parsedSQL })],
+        },
+      );
+    });
 
     it('SQL.json.isType throws a DataError for a JSON field read from SQL parsed from request data', () => {
       assert.throws(

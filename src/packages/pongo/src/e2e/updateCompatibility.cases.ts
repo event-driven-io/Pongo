@@ -1,5 +1,11 @@
 import type { PongoFilter, PongoUpdate } from '../core';
-import { forgedSubquery } from './filterCompatibility.cases';
+import {
+  forgedSubquery,
+  pathOf101Parts,
+  pathWith9NumericParts,
+  tooManyNumericPartsMessage,
+  tooManyPartsMessage,
+} from './filterCompatibility.cases';
 
 export type UpdateDocument = { _id: string } & Record<string, unknown>;
 
@@ -348,4 +354,100 @@ export const incrementedNumberFilterCases: IncrementedNumberFilterCase[] = [
   { name: 'exclusion', filter: { count: { $nin: [3, 7] } }, found: false },
   { name: 'not equal', filter: { count: { $ne: 3 } }, found: false },
   { name: 'range', filter: { count: { $gte: 3, $lt: 4 } }, found: true },
+];
+
+export type ArrayPaddingCase = {
+  name: string;
+  items: unknown[];
+  update: PongoUpdate<UpdateDocument>;
+  expectedItems: unknown[];
+};
+
+const nulls = (count: number): null[] =>
+  Array.from({ length: count }, () => null);
+
+export const arrayPaddingCases: ArrayPaddingCase[] = [
+  {
+    name: 'pads an empty array with nulls past 499 elements',
+    items: [],
+    update: { $set: { 'items.500': 1 } },
+    expectedItems: [...nulls(500), 1],
+  },
+  {
+    name: 'keeps numbers, text, objects and arrays already in the array when padding it',
+    items: [1, 'a', { x: 1 }, [2]],
+    update: { $set: { 'items.6': 9 } },
+    expectedItems: [1, 'a', { x: 1 }, [2], null, null, 9],
+  },
+  {
+    name: 'keeps true, false and null already in the array when padding it',
+    items: [true, false, null],
+    update: { $set: { 'items.4': 1 } },
+    expectedItems: [true, false, null, null, 1],
+  },
+  {
+    name: 'sets an element inside an array without padding it',
+    items: [1, 2, 3],
+    update: { $set: { 'items.1': 9 } },
+    expectedItems: [1, 9, 3],
+  },
+  {
+    name: 'pads an empty array up to position 1,500,000',
+    items: [],
+    update: { $set: { 'items.1500000': 1 } },
+    expectedItems: [...nulls(1_500_000), 1],
+  },
+];
+
+export type LimitRejectedUpdateCase = {
+  name: string;
+  update: PongoUpdate<UpdateDocument>;
+  message: string;
+};
+
+const arrayPositionMessage = (position: number) =>
+  `Array position ${position} is above the limit of 1500000`;
+
+export const limitRejectedUpdateCases: LimitRejectedUpdateCase[] = [
+  ...(
+    [
+      ['more than 100 parts', pathOf101Parts, tooManyPartsMessage],
+      [
+        'more than 8 numeric parts',
+        pathWith9NumericParts,
+        tooManyNumericPartsMessage,
+      ],
+    ] as const
+  ).flatMap(([limit, path, message]): LimitRejectedUpdateCase[] => [
+    {
+      name: `refuses $set on a field path with ${limit}`,
+      update: { $set: { [path]: 1 } },
+      message,
+    },
+    {
+      name: `refuses $inc on a field path with ${limit}`,
+      update: { $inc: { [path]: 1 } },
+      message,
+    },
+    {
+      name: `refuses $unset on a field path with ${limit}`,
+      update: { $unset: { [path]: '' as const } },
+      message,
+    },
+    {
+      name: `refuses $push on a field path with ${limit}`,
+      update: { $push: { [path]: 1 } },
+      message,
+    },
+  ]),
+  {
+    name: 'refuses to pad an array past position 1,500,000',
+    update: { $set: { 'items.1500001': 1 } },
+    message: arrayPositionMessage(1_500_001),
+  },
+  {
+    name: 'refuses to pad an array to position 50,000,000',
+    update: { $set: { 'items.50000000': 1 } },
+    message: arrayPositionMessage(50_000_000),
+  },
 ];

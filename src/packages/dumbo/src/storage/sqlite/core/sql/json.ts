@@ -8,8 +8,8 @@ const pathSegment = (segment: string): string =>
 const path = (path: string | readonly string[]) =>
   SQL.literal(
     typeof path === 'string'
-      ? `$.${path}`
-      : `$.${path.map(pathSegment).join('.')}`,
+      ? `$.${SQL.json.pathParts(path).join('.')}`
+      : `$.${SQL.json.pathParts(path).map(pathSegment).join('.')}`,
   );
 
 const isPosition = (segment: string): boolean => /^[0-9]+$/.test(segment);
@@ -20,7 +20,8 @@ const keys = (segments: readonly string[]): string =>
 const literal = (value: string): string => SQL.literal(value).value;
 
 const writePaths = (path: readonly string[]): string[] =>
-  path
+  SQL.json
+    .pathParts(path)
     .reduce<string[]>(
       (prefixes, segment) =>
         isPosition(segment)
@@ -39,7 +40,7 @@ const addReadPath = (
   context: SQLProcessorContext,
 ): void => {
   const { builder } = context;
-  const last = path.findLastIndex(isPosition);
+  const last = SQL.json.pathParts(path).findLastIndex(isPosition);
   if (last === -1) {
     builder.addSQL(literal(`$${keys(path)}`));
     return;

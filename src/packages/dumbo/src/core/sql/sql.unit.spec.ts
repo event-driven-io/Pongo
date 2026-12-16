@@ -4,6 +4,8 @@ import { TypeId } from '../..';
 import { pgFormatter } from '../../storage/postgresql/core/sql';
 import { sqliteFormatter } from '../../storage/sqlite/core/sql';
 import { registerFormatter, SQLFormatter } from './formatters';
+import { assertThrowsDumboError } from '../../testing/errorAssertions';
+import { JSONPathLimits } from './jsonPathLimits';
 import { isSQL, RawSQL, SQL } from './sql';
 import { isTokenizedSQL, type TokenizedSQL } from './tokenizedSQL';
 import { SQLPlain, SQLToken } from './tokens';
@@ -463,6 +465,111 @@ describe('SQL template', () => {
         JSON.stringify(query),
         '{"__brand":"tokenized-sql","sqlChunks":["SELECT 1"],"sqlTokens":[]}',
       );
+    });
+  });
+
+  describe('JSON path limits', () => {
+    const p100 = [
+      'a.0.a.1.a.2.a.3.a.4.a.5.a.6.a.7',
+      ...Array.from({ length: 84 }, () => 'a'),
+    ].join('.');
+    const p101 = `${p100}.a`;
+    const n9 = 'a.0.1.2.3.4.5.6.7.8';
+
+    const tooManyParts = {
+      errorType: 'DataError',
+      errorCode: 400,
+      message: 'Field path has 101 parts, more than the limit of 100',
+    };
+    const tooManyNumericParts = {
+      errorType: 'DataError',
+      errorCode: 400,
+      message: 'Field path has 9 numeric parts, more than the limit of 8',
+    };
+
+    it('keeps the limits in one exported object', () => {
+      assert.deepStrictEqual(JSONPathLimits, {
+        maxParts: 100,
+        maxNumericParts: 8,
+        maxArrayPosition: 1_500_000,
+      });
+    });
+
+    it('splits a dotted path and takes an array of parts as it is', () => {
+      assert.deepStrictEqual(SQL.json.pathParts('a.0.b'), ['a', '0', 'b']);
+      assert.deepStrictEqual(SQL.json.pathParts(['a', '0', 'b']), [
+        'a',
+        '0',
+        'b',
+      ]);
+    });
+
+    it('accepts a path with 100 parts of which 8 are numbers', () => {
+      assert.strictEqual(SQL.json.pathParts(p100).length, 100);
+    });
+
+    it('accepts parts that mix letters and digits, as they are not numbers', () => {
+      assert.strictEqual(
+        SQL.json.pathParts('k.a1.a1.a1.a1.a1.a1.a1.a1.a1').length,
+        10,
+      );
+    });
+
+    it('refuses a path with more than 100 parts', () => {
+      assertThrowsDumboError(() => SQL.json.pathParts(p101), tooManyParts);
+      assertThrowsDumboError(
+        () => SQL.json.pathParts(p101.split('.')),
+        tooManyParts,
+      );
+    });
+
+    it('refuses a path with more than 8 numeric parts, counting the first part', () => {
+      assertThrowsDumboError(() => SQL.json.pathParts(n9), tooManyNumericParts);
+      assertThrowsDumboError(
+        () => SQL.json.pathParts('0.1.2.3.4.5.6.7.8'),
+        tooManyNumericParts,
+      );
+    });
+
+    it('SQL.json helpers refuse a path past the limits', () => {
+      assertThrowsDumboError(() => SQL.json.field('data', p101), tooManyParts);
+      assertThrowsDumboError(
+        () => SQL.json.set('data', n9, 1),
+        tooManyNumericParts,
+      );
+      assertThrowsDumboError(() => SQL.json.remove('data', p101), tooManyParts);
+      assertThrowsDumboError(
+        () => SQL.json.replace('data', n9, 1),
+        tooManyNumericParts,
+      );
+      assertThrowsDumboError(() => SQL.json.path(p101), tooManyParts);
+    });
+
+    it('pads an array up to position 1,500,000', () => {
+      assert.doesNotThrow(() =>
+        SQL.json.padArray(SQL`items`, JSONPathLimits.maxArrayPosition),
+      );
+    });
+
+    it('refuses to pad an array past position 1,500,000', () => {
+      assertThrowsDumboError(() => SQL.json.padArray(SQL`items`, 1_500_001), {
+        errorType: 'DataError',
+        errorCode: 400,
+        message: 'Array position 1500001 is above the limit of 1500000',
+      });
+    });
+
+    it('keeps refusing negative and fractional array lengths', () => {
+      assertThrowsDumboError(() => SQL.json.padArray(SQL`items`, -1), {
+        errorType: 'InvalidOperationError',
+        errorCode: 400,
+        message: 'Array length must be a non-negative integer, got -1',
+      });
+      assertThrowsDumboError(() => SQL.json.padArray(SQL`items`, 1.5), {
+        errorType: 'InvalidOperationError',
+        errorCode: 400,
+        message: 'Array length must be a non-negative integer, got 1.5',
+      });
     });
   });
 

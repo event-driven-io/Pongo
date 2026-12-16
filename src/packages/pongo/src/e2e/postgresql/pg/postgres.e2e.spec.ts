@@ -2891,4 +2891,76 @@ describe('MongoDB Compatibility Tests', () => {
       );
     });
   });
+
+  describe('Field paths past the limits', () => {
+    const pathOf = (count: number) =>
+      Array.from({ length: count }, (_, i) => `f${i}`).join('.');
+    const p100 = pathOf(100);
+    const p101 = pathOf(101);
+    const n9 = 'a.0.1.2.3.4.5.6.7.8';
+    const digitParts: string = 'k.a1.a1.a1.a1.a1.a1.a1.a1.a1';
+
+    const rejectsWithDataError = (operation: Promise<unknown>, limit: string) =>
+      assert.rejects(operation, (error: unknown) => {
+        assert.ok(error instanceof DataError);
+        assert.equal(error.code, 'DMB_ERR_DATA');
+        assert.ok(
+          error.message.includes(`more than the limit of ${limit}`),
+          error.message,
+        );
+        return true;
+      });
+
+    it('sets and finds a value at a field path of 100 parts', async () => {
+      const collection = await givenStandardCollection('path_of_100_parts');
+
+      await collection.updateOne({ _id: '1' }, { $set: { [p100]: 'deep' } });
+
+      assert.deepEqual(idsOf(await collection.find({ [p100]: 'deep' })), ['1']);
+    });
+
+    it('sets a value at a field path whose 9 parts contain digits but are not numbers', async () => {
+      const collection = await givenStandardCollection('path_of_digit_parts');
+
+      const result = await collection.updateOne(
+        { _id: '1' },
+        { $set: { [digitParts]: 1 } },
+      );
+
+      assert.equal(result.modifiedCount, 1);
+    });
+
+    it('throws a DataError when sorting by a field path with more than 100 parts or 8 numeric parts', async () => {
+      const collection = await givenStandardCollection('sort_past_limits');
+
+      await rejectsWithDataError(
+        collection.find({}, { sort: { [p101]: 1 } }),
+        '100',
+      );
+      await rejectsWithDataError(
+        collection.find({}, { sort: { [n9]: 1 } }),
+        '8',
+      );
+    });
+
+    it('throws a DataError when $lookup joins on a field path with more than 100 parts or 8 numeric parts', async () => {
+      const collection = await givenStandardCollection('lookup_past_limits');
+      const lookup = (localField: string, foreignField: string) =>
+        collection.aggregate([
+          {
+            $lookup: {
+              from: 'lookup_past_limits',
+              localField,
+              foreignField,
+              as: 'joined',
+            },
+          },
+        ]);
+
+      await rejectsWithDataError(lookup(p101, '_id'), '100');
+      await rejectsWithDataError(lookup('_id', p101), '100');
+      await rejectsWithDataError(lookup(n9, '_id'), '8');
+      await rejectsWithDataError(lookup('_id', n9), '8');
+    });
+  });
 });

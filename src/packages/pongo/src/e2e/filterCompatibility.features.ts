@@ -1,9 +1,12 @@
+import { DataError, DumboError } from '@event-driven-io/dumbo';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { MaybePromise, PongoCollection, PongoFilter } from '../core';
 import {
   filterCases,
   knownDifferenceCases,
+  limitRejectedFilterCases,
   positionalFilterCases,
+  standardDocuments,
   traversalFilterCases,
   type FilterCase,
   type FilterDatabase,
@@ -105,6 +108,21 @@ export const testFilterCompatibility = (
           expect(Number(result.deletedCount)).toBe(matches.length);
           expect(idsOf(await fixture.collection.find({}))).toEqual(
             idsOf(documents).filter((id) => !matches.includes(id)),
+          );
+        },
+      );
+    });
+
+    describe("rejected by Pongo's limits", () => {
+      it.each(limitRejectedFilterCases)(
+        '$name',
+        async ({ filter, message }) => {
+          await given(standardDocuments());
+          await expect(fixture.collection.find(filter)).rejects.toSatisfy(
+            (error) =>
+              error instanceof DataError &&
+              DumboError.isInstanceOf(error, { code: 'DMB_ERR_DATA' }) &&
+              error.message === message,
           );
         },
       );

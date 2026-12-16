@@ -14,13 +14,13 @@ import type {
   QueryResult,
   QueryResultRow,
   RunSQLMigrationsResult,
-  SQL,
   SQLCommandOptions,
   SQLExecutor,
   SQLExplain,
   SQLQueryOptions,
   WithDatabaseTransactionFactory,
 } from '@event-driven-io/dumbo';
+import { SQL } from '@event-driven-io/dumbo';
 import { v7 as uuid } from 'uuid';
 import type { MaybePromise } from '.';
 import type { CacheConfig, PongoCache, PongoTransactionCache } from '../cache';
@@ -672,7 +672,7 @@ export const arrayParentsChangedByPosition = <T>(
   for (const path of [update.$set, update.$inc, update.$push].flatMap(
     (fields) => Object.keys(fields ?? {}),
   )) {
-    const segments = path.split('.');
+    const segments = SQL.json.pathParts(path);
     segments.forEach((segment, index) => {
       if (index === 0 || !isPosition(segment)) return;
       const change = parentOf(segments.slice(0, index).join('.'));
@@ -681,7 +681,7 @@ export const arrayParentsChangedByPosition = <T>(
   }
 
   for (const path of Object.keys(update.$unset ?? {})) {
-    const segments = path.split('.');
+    const segments = SQL.json.pathParts(path);
     const last = segments.at(-1)!;
     if (segments.length > 1 && isPosition(last))
       parentOf(segments.slice(0, -1).join('.')).unset.push(last);

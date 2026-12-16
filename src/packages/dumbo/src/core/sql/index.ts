@@ -1,5 +1,6 @@
 export * from './defaultDatabaseSchemaName';
 export * from './formatters';
+export { JSONPathLimits } from './jsonPathLimits';
 export * from './parametrizedSQL';
 export * from './parameters';
 export * from './processors';

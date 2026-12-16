@@ -44,7 +44,7 @@ export const lookupDocuments = (
   const foreign = named(`${alias}_from`);
 
   const withJoined = (value: SQL, from: SQL) =>
-    SQL`SELECT ${source}._id, ${withValueAt(SQL`${source}.data`, as.split('.'), value)} AS data, ${source}._version${carried ? SQL`, ${source}._order` : SQL.EMPTY}
+    SQL`SELECT ${source}._id, ${withValueAt(SQL`${source}.data`, SQL.json.pathParts(as), value)} AS data, ${source}._version${carried ? SQL`, ${source}._order` : SQL.EMPTY}
     FROM ${from}${orderBy ? SQL` ORDER BY ${orderBy}` : SQL.EMPTY}`;
 
   const joinPairs = (...tables: SQL[]): SQL =>
@@ -268,7 +268,7 @@ const joinedDocument = (foreign: SQL): SQL =>
 
 const withValueAt = (
   document: SQL,
-  [key, ...rest]: string[],
+  [key, ...rest]: readonly string[],
   value: SQL,
 ): SQL =>
   SQL`${SQL.json.set(

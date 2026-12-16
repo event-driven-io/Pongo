@@ -37,6 +37,7 @@ import {
   type SQLJSONTarget,
   type SQLProcessorContext,
 } from '../../../../../core';
+import { jsonArrayPadLength } from '../../../../../core/sql/jsonPathLimits';
 import { PostgreSQLJSON } from '../json';
 
 const addJSONValue = (
@@ -51,8 +52,11 @@ const addJSONValue = (
 const addAlias = (
   alias: string,
   valueColumn: string | undefined,
-  context: SQLProcessorContext,
-) => context.builder.addSQL(` AS ${alias}(${valueColumn ?? 'value'})`);
+  { builder, mapper }: SQLProcessorContext,
+) =>
+  builder.addSQL(
+    ` AS ${mapper.mapIdentifier(alias)}(${valueColumn !== undefined ? mapper.mapIdentifier(valueColumn) : 'value'})`,
+  );
 
 const addJSONArgument = (value: unknown, context: SQLProcessorContext) => {
   if (isTokenizedSQL(value) || SQLToken.check(value)) {
@@ -66,12 +70,26 @@ const addJSONArgument = (value: unknown, context: SQLProcessorContext) => {
 export const PostgreSQLJSONElementProcessor: SQLProcessor<SQLJSONElement> =
   SQLProcessor({
     canHandle: 'SQL_JSON_ELEMENT',
-    handle: ({ alias }, { builder }) =>
-      builder.addSQL(alias !== undefined ? `${alias}.value` : 'value'),
+    handle: ({ alias }, { builder, mapper }) =>
+      builder.addSQL(
+        alias !== undefined ? `${mapper.mapIdentifier(alias)}.value` : 'value',
+      ),
   });
 
-const typeName = (type: JSONValueTypeName): string =>
-  `'${type.split(':').at(-1)}'`;
+const typeNames: Record<JSONValueTypeName, string> = {
+  'value_type:json:object': "'object'",
+  'value_type:json:array': "'array'",
+  'value_type:json:string': "'string'",
+  'value_type:json:number': "'number'",
+  'value_type:json:boolean': "'boolean'",
+  'value_type:json:null': "'null'",
+};
+
+const typeName = (type: JSONValueTypeName): string => {
+  if (!Object.hasOwn(typeNames, type))
+    throw new DataError(`Unknown JSON value type: ${type}`);
+  return typeNames[type];
+};
 
 const sameTypes = (
   types: readonly JSONValueTypeName[],
@@ -150,10 +168,12 @@ export const PostgreSQLJSONMayBeArrayProcessor: SQLProcessor<SQLJSONMayBeArray> 
 export const PostgreSQLJSONListProcessor: SQLProcessor<SQLJSONList> =
   SQLProcessor({
     canHandle: 'SQL_JSON_LIST',
-    handle: ({ values, alias, column }, { builder, serializer }) => {
+    handle: ({ values, alias, column }, { builder, mapper, serializer }) => {
       builder.addSQL('(VALUES (');
       builder.addParam(values.map((value) => serializer.serialize(value)));
-      builder.addSQL(`::jsonb[])) AS ${alias}(${column})`);
+      builder.addSQL(
+        `::jsonb[])) AS ${mapper.mapIdentifier(alias)}(${mapper.mapIdentifier(column)})`,
+      );
     },
   });
 
@@ -386,7 +406,9 @@ export const PostgreSQLJSONReplaceProcessor: SQLProcessor<SQLJSONReplace> =
 export const PostgreSQLJSONPadArrayProcessor: SQLProcessor<SQLJSONPadArray> =
   SQLProcessor({
     canHandle: 'SQL_JSON_PAD_ARRAY',
-    handle: ({ value, length }, context) => {
+    handle: (token, context) => {
+      const { value } = token;
+      const length = jsonArrayPadLength(token.length);
       context.builder.addSQL('CASE WHEN ');
       addIsType(value, 'value_type:json:array', context);
       context.builder.addSQL(' AND jsonb_array_length(');
