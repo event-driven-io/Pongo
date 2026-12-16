@@ -26,6 +26,10 @@ import {
 } from './tokens';
 import { SQLValueMapper } from './valueMappers';
 
+const refusedAsNotBuiltByDumbo = (error: unknown): boolean =>
+  error instanceof DataError &&
+  /^Expected (SQL|an SQL token) built by Dumbo$/.test(error.message);
+
 const columnProcessors = mapDefaultSQLColumnProcessors((token, { builder }) => {
   builder.addSQL(token.sqlTokenType);
 });
@@ -302,8 +306,14 @@ describe('SQL typed errors', () => {
     ) as SQL;
 
     it('SQL.merge and SQL.concat throw a DataError for SQL parsed from request data', () => {
-      assert.throws(() => SQL.merge([SQL`SELECT 1`, parsedSQL]), DataError);
-      assert.throws(() => SQL.concat(SQL`SELECT 1`, parsedSQL), DataError);
+      assert.throws(
+        () => SQL.merge([SQL`SELECT 1`, parsedSQL]),
+        refusedAsNotBuiltByDumbo,
+      );
+      assert.throws(
+        () => SQL.concat(SQL`SELECT 1`, parsedSQL),
+        refusedAsNotBuiltByDumbo,
+      );
     });
 
     it.each([
@@ -322,7 +332,7 @@ describe('SQL typed errors', () => {
               SQL`CREATE TABLE t (${SQL.column({ name: 'a', type: parsedType })})`,
               { serializer: JSONSerializer },
             ),
-          DataError,
+          refusedAsNotBuiltByDumbo,
         );
       },
     );

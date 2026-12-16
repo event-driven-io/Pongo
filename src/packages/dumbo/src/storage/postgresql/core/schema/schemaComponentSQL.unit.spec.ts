@@ -139,8 +139,7 @@ describe('using Dumbo components in PostgreSQL schemas', () => {
       () => format(createIndexSQL(index, identifier)),
       (error: unknown) =>
         DataError.isInstanceOf(error) &&
-        error.message ===
-          'Field path has 101 parts, more than the limit of 100',
+        error.message === 'Field path has more than the limit of 100 parts',
     );
   });
 

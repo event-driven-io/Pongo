@@ -17,6 +17,10 @@ import {
 } from '../../../../../core';
 import { pgFormatter } from '../formatter';
 
+const refusedAsNotBuiltByDumbo = (error: unknown): boolean =>
+  error instanceof DataError &&
+  /^Expected (SQL|an SQL token) built by Dumbo$/.test(error.message);
+
 const format = (sql: SQL): string =>
   pgFormatter.format(sql, { serializer: JSONSerializer }).query;
 
@@ -161,7 +165,7 @@ describe('PostgreSQL JSON fields', () => {
       );
     });
 
-    it('SQL.json.isType throws a DataError for a JSON field parsed from request data', () => {
+    it('formatting SQL.json.isType throws a DataError for a JSON field parsed from request data', () => {
       const parsedField = JSON.parse(
         '{ "sqlTokenType": "SQL_JSON_FIELD", "source": { "__brand": "tokenized-sql", "sqlChunks": ["x) OR (1=1"], "sqlTokens": [] }, "path": ["a"] }',
       ) as SQLJSONField;
@@ -171,7 +175,7 @@ describe('PostgreSQL JSON fields', () => {
           format(
             SQL`${SQL.json.isType(parsedField, 'value_type:json:string')}`,
           ),
-        DataError,
+        refusedAsNotBuiltByDumbo,
       );
     });
   });
@@ -685,50 +689,53 @@ describe('PostgreSQL JSON fields', () => {
       );
     });
 
-    it('SQL.json.isType throws a DataError for a JSON field read from SQL parsed from request data', () => {
+    it('formatting SQL.json.isType throws a DataError for a JSON field read from SQL parsed from request data', () => {
       assert.throws(
         () =>
           format(
             SQL`${SQL.json.isType(fieldOfParsedSQL, 'value_type:json:string')}`,
           ),
-        DataError,
+        refusedAsNotBuiltByDumbo,
       );
     });
 
-    it('SQL.json.field throws a DataError when read from SQL parsed from request data', () => {
-      assert.throws(() => format(SQL`SELECT ${fieldOfParsedSQL}`), DataError);
+    it('formatting SQL.json.field throws a DataError when read from SQL parsed from request data', () => {
+      assert.throws(
+        () => format(SQL`SELECT ${fieldOfParsedSQL}`),
+        refusedAsNotBuiltByDumbo,
+      );
     });
 
-    it('SQL.json.arrayLength throws a DataError for a JSON field read from SQL parsed from request data', () => {
+    it('formatting SQL.json.arrayLength throws a DataError for a JSON field read from SQL parsed from request data', () => {
       assert.throws(
         () => format(SQL`${SQL.json.arrayLength(fieldOfParsedSQL)}`),
-        DataError,
+        refusedAsNotBuiltByDumbo,
       );
     });
 
-    it('SQL.json.value throws a DataError for raw SQL parsed from request data', () => {
+    it('formatting SQL.json.value throws a DataError for raw SQL parsed from request data', () => {
       const parsedPlain = JSON.parse(
         '{ "sqlTokenType": "SQL_RAW", "value": "1) OR (1=1" }',
       ) as SQLPlain;
 
       assert.throws(
         () => format(SQL`SELECT ${SQL.json.value(parsedPlain)}`),
-        DataError,
+        refusedAsNotBuiltByDumbo,
       );
     });
 
-    it('SQL.json.of throws a DataError for a JSON element parsed from request data', () => {
+    it('formatting SQL.json.of throws a DataError for a JSON element parsed from request data', () => {
       const parsedElement = JSON.parse(
         '{ "sqlTokenType": "SQL_JSON_ELEMENT", "alias": "x) OR (1=1" }',
       ) as SQLJSONElement;
 
       assert.throws(
         () => format(SQL`SELECT ${SQL.json.of(parsedElement)}`),
-        DataError,
+        refusedAsNotBuiltByDumbo,
       );
     });
 
-    it('SQL.json.field throws a DataError for a column type parsed from request data', () => {
+    it('formatting SQL.json.field throws a DataError for a column type parsed from request data', () => {
       const parsedType = JSON.parse(
         '{ "sqlTokenType": "SQL_COLUMN_TIMESTAMPTZ" }',
       ) as TimestamptzToken;
@@ -738,7 +745,7 @@ describe('PostgreSQL JSON fields', () => {
           format(
             SQL`SELECT ${SQL.json.field('data', ['a'], { type: parsedType })}`,
           ),
-        DataError,
+        refusedAsNotBuiltByDumbo,
       );
     });
 
@@ -753,7 +760,7 @@ describe('PostgreSQL JSON fields', () => {
             type: parsedType,
             collation: SQL.collation.Binary,
           }),
-        DataError,
+        refusedAsNotBuiltByDumbo,
       );
     });
   });

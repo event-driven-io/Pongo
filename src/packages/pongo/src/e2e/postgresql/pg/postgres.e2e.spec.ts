@@ -20,7 +20,12 @@ import {
   forgedJSONList,
   forgedRawToken,
   forgedSQL,
+  pathOf100Parts,
+  pathOf101Parts,
+  pathWith9NumericParts,
   standardDocuments,
+  tooManyNumericPartsMessage,
+  tooManyPartsMessage,
   type FilterDocument,
 } from '../../filterCompatibility.cases';
 import {
@@ -2893,30 +2898,31 @@ describe('MongoDB Compatibility Tests', () => {
   });
 
   describe('Field paths past the limits', () => {
-    const pathOf = (count: number) =>
-      Array.from({ length: count }, (_, i) => `f${i}`).join('.');
-    const p100 = pathOf(100);
-    const p101 = pathOf(101);
-    const n9 = 'a.0.1.2.3.4.5.6.7.8';
     const digitParts: string = 'k.a1.a1.a1.a1.a1.a1.a1.a1.a1';
 
-    const rejectsWithDataError = (operation: Promise<unknown>, limit: string) =>
+    const rejectsWithDataError = (
+      operation: Promise<unknown>,
+      message: string,
+    ) =>
       assert.rejects(operation, (error: unknown) => {
         assert.ok(error instanceof DataError);
         assert.equal(error.code, 'DMB_ERR_DATA');
-        assert.ok(
-          error.message.includes(`more than the limit of ${limit}`),
-          error.message,
-        );
+        assert.equal(error.message, message);
         return true;
       });
 
     it('sets and finds a value at a field path of 100 parts', async () => {
       const collection = await givenStandardCollection('path_of_100_parts');
 
-      await collection.updateOne({ _id: '1' }, { $set: { [p100]: 'deep' } });
+      await collection.updateOne(
+        { _id: '1' },
+        { $set: { [pathOf100Parts]: 'deep' } },
+      );
 
-      assert.deepEqual(idsOf(await collection.find({ [p100]: 'deep' })), ['1']);
+      assert.deepEqual(
+        idsOf(await collection.find({ [pathOf100Parts]: 'deep' })),
+        ['1'],
+      );
     });
 
     it('sets a value at a field path whose 9 parts contain digits but are not numbers', async () => {
@@ -2934,12 +2940,12 @@ describe('MongoDB Compatibility Tests', () => {
       const collection = await givenStandardCollection('sort_past_limits');
 
       await rejectsWithDataError(
-        collection.find({}, { sort: { [p101]: 1 } }),
-        '100',
+        collection.find({}, { sort: { [pathOf101Parts]: 1 } }),
+        tooManyPartsMessage,
       );
       await rejectsWithDataError(
-        collection.find({}, { sort: { [n9]: 1 } }),
-        '8',
+        collection.find({}, { sort: { [pathWith9NumericParts]: 1 } }),
+        tooManyNumericPartsMessage,
       );
     });
 
@@ -2957,10 +2963,22 @@ describe('MongoDB Compatibility Tests', () => {
           },
         ]);
 
-      await rejectsWithDataError(lookup(p101, '_id'), '100');
-      await rejectsWithDataError(lookup('_id', p101), '100');
-      await rejectsWithDataError(lookup(n9, '_id'), '8');
-      await rejectsWithDataError(lookup('_id', n9), '8');
+      await rejectsWithDataError(
+        lookup(pathOf101Parts, '_id'),
+        tooManyPartsMessage,
+      );
+      await rejectsWithDataError(
+        lookup('_id', pathOf101Parts),
+        tooManyPartsMessage,
+      );
+      await rejectsWithDataError(
+        lookup(pathWith9NumericParts, '_id'),
+        tooManyNumericPartsMessage,
+      );
+      await rejectsWithDataError(
+        lookup('_id', pathWith9NumericParts),
+        tooManyNumericPartsMessage,
+      );
     });
   });
 });

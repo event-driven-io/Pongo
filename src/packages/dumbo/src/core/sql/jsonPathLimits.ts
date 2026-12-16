@@ -11,10 +11,13 @@ const isNumericPart = (part: string): boolean => /^[0-9]+$/.test(part);
 export const jsonPathParts = (
   path: string | readonly string[],
 ): readonly string[] => {
-  const parts = typeof path === 'string' ? path.split('.') : path;
+  const parts =
+    typeof path === 'string'
+      ? path.split('.', JSONPathLimits.maxParts + 1)
+      : path;
   if (parts.length > JSONPathLimits.maxParts)
     throw new DataError(
-      `Field path has ${parts.length} parts, more than the limit of ${JSONPathLimits.maxParts}`,
+      `Field path has more than the limit of ${JSONPathLimits.maxParts} parts`,
     );
   const numericParts = parts.filter(isNumericPart).length;
   if (numericParts > JSONPathLimits.maxNumericParts)

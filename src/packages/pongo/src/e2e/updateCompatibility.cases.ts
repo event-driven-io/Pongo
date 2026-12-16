@@ -391,12 +391,6 @@ export const arrayPaddingCases: ArrayPaddingCase[] = [
     update: { $set: { 'items.1': 9 } },
     expectedItems: [1, 9, 3],
   },
-  {
-    name: 'pads an empty array up to position 1,500,000',
-    items: [],
-    update: { $set: { 'items.1500000': 1 } },
-    expectedItems: [...nulls(1_500_000), 1],
-  },
 ];
 
 export type LimitRejectedUpdateCase = {

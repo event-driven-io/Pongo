@@ -352,6 +352,25 @@ describe('dumbo package error compatibility', () => {
   );
 });
 
+describe('dumbo package copies', () => {
+  it.each([
+    { builder: 'CommonJS', reader: 'ESM' },
+    { builder: 'ESM', reader: 'CommonJS' },
+  ] as const)(
+    'recognises a schema component, SQL and an error built by the $builder copy in the $reader copy',
+    (scenario) => {
+      // Given
+      const consumer = dumboCopiesConsumer(scenario.builder);
+
+      // When
+      const result = runNodeConsumer('js', consumer);
+
+      // Then
+      expect(result.status, result.stderr).toBe(0);
+    },
+  );
+});
+
 function bundleBoundaryScenarios() {
   const allowedSources = {
     dumbo: {
@@ -603,6 +622,53 @@ function dumboErrorConsumer(
 
     if (!recognised) {
       throw new Error('The driver error was not recognised by the root entry');
+    }
+  `;
+}
+
+function dumboCopiesConsumer(builder: 'CommonJS' | 'ESM'): string {
+  const dumboDist = path.resolve('packages/dumbo/dist');
+  const entry = (name: string, format: ModuleFormat) =>
+    JSON.stringify(path.join(dumboDist, `${name}.${format}`));
+  const esmEntry = (name: string) =>
+    JSON.stringify(pathToFileURL(path.join(dumboDist, `${name}.js`)).href);
+
+  return `
+    import { createRequire } from 'node:module';
+
+    const require = createRequire(import.meta.url);
+    const commonJS = {
+      dumbo: require(${entry('index', 'cjs')}),
+      postgresql: require(${entry('postgresql', 'cjs')}),
+    };
+    const esm = {
+      dumbo: await import(${esmEntry('index')}),
+      postgresql: await import(${esmEntry('postgresql')}),
+    };
+    const [builder, reader] =
+      ${JSON.stringify(builder)} === 'CommonJS' ? [commonJS, esm] : [esm, commonJS];
+
+    if (builder.dumbo.SQL === reader.dumbo.SQL) {
+      throw new Error('Both copies are the same module');
+    }
+
+    const component = builder.dumbo.schemaComponent('emt:custom');
+    if (!reader.dumbo.isSchemaComponent(component)) {
+      throw new Error('The schema component was not recognised');
+    }
+
+    const columns = builder.dumbo.SQL\`SELECT \${builder.dumbo.SQL.identifier('Total')}, \${builder.dumbo.SQL.plain('1')} FROM t\`;
+    const { query, params } = reader.postgresql.pgFormatter.format(
+      reader.dumbo.SQL\`\${columns} WHERE id = \${42}\`,
+      { serializer: reader.dumbo.JSONSerializer },
+    );
+    if (query !== 'SELECT "Total", 1 FROM t WHERE id = $1' || params.length !== 1) {
+      throw new Error(\`The SQL was not written as SQL: \${query}\`);
+    }
+
+    const error = new builder.dumbo.DataError('Wrong value');
+    if (!reader.dumbo.DumboError.isInstanceOf(error, { code: 'DMB_ERR_DATA' })) {
+      throw new Error('The error was not recognised');
     }
   `;
 }
