@@ -1,9 +1,11 @@
+import { TypeId, typeIdKey } from '../typeId';
+
 const isNumber = (val: unknown): val is number =>
   typeof val === 'number' && val === val;
 
 const isString = (val: unknown): val is string => typeof val === 'string';
 
-export const DumboErrorTypeId = Symbol.for('@event-driven-io/dumbo/DumboError');
+export const DumboErrorTypeId = TypeId<DumboError>('dumbo:DumboError');
 
 export type DumboErrorOptions = {
   status: number;
@@ -16,6 +18,8 @@ export type DumboErrorOptions = {
 export class DumboError extends Error {
   static readonly ErrorCode: number = 500;
   static readonly ErrorType: string = 'DumboError';
+
+  declare readonly [typeIdKey]: 'dumbo:DumboError';
 
   public status: number;
   public code: string;
@@ -78,7 +82,7 @@ export class DumboError extends Error {
     this.details = details;
     this.errorType = errorType;
     this.innerError = cause as Error | undefined;
-    Object.defineProperty(this, DumboErrorTypeId, { value: true });
+    Object.defineProperty(this, typeIdKey, { value: DumboErrorTypeId.name });
 
     // 👇️ because we are extending a built-in class
     Object.setPrototypeOf(this, DumboError.prototype);
@@ -93,12 +97,7 @@ export class DumboError extends Error {
       errorType?: string;
     },
   ): error is ErrorType {
-    if (
-      typeof error !== 'object' ||
-      error === null ||
-      !(DumboErrorTypeId in error)
-    )
-      return false;
+    if (!DumboErrorTypeId.check(error)) return false;
 
     if (!options) return true;
 

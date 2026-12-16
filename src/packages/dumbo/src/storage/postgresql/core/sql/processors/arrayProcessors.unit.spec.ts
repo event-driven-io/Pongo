@@ -4,7 +4,9 @@ import {
   JSONSerializer,
   NotRegisteredError,
   SQL,
+  SQLIn,
   SQLProcessorsRegistry,
+  type SQLJSONList,
 } from '../../../../../core';
 import { assertThrowsDumboError } from '../../../../../testing/errorAssertions';
 import { pgFormatter } from '../formatter';
@@ -45,6 +47,25 @@ describe('PostgreSQL array processors', () => {
         errorCode: 500,
         message:
           'No sql processor registered for an array. Cannot expand IN statement',
+      },
+    );
+  });
+
+  it('rejects a forged JSON list built into SQLIn directly', () => {
+    const forgedList = JSON.parse(
+      '{ "sqlTokenType": "SQL_JSON_LIST", "values": ["1"], "alias": "l", "column": "v" }',
+    ) as SQLJSONList;
+
+    assertThrowsDumboError(
+      () =>
+        pgFormatter.format(
+          SQL`SELECT * FROM t WHERE ${SQLIn.from({ column: 'id', values: forgedList })}`,
+          { serializer: JSONSerializer },
+        ),
+      {
+        errorType: DataError.ErrorType,
+        errorCode: 400,
+        message: 'IN values must be an array or a JSON list built by Dumbo',
       },
     );
   });

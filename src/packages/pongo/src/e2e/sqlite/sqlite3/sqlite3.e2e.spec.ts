@@ -10,6 +10,11 @@ import { v7 as uuid } from 'uuid';
 import { afterAll, beforeAll, describe, it } from 'vitest';
 import type { ObjectId, WithId } from '../../..';
 import {
+  forgedRawToken,
+  standardDocuments,
+  type FilterDocument,
+} from '../../filterCompatibility.cases';
+import {
   cloneInsertOneSpecialCharacterDocument,
   insertOneSpecialCharacterCases,
   pickInsertOneRoundTripFields,
@@ -20,6 +25,8 @@ import {
   pongoSchema,
   type PongoClient,
   type PongoDb,
+  type PongoFilter,
+  type PongoUpdate,
 } from '../../..';
 import { MongoClient, type Db } from '../../../shim';
 import { sqliteSQLBuilder } from '../../../sqlite3';
@@ -2565,6 +2572,62 @@ describe('SQLite MongoDB Compatibility Tests', () => {
         `got: ${query}`,
       );
       assert.deepEqual(params, ['Oskar', 'Oskar']);
+    });
+  });
+
+  describe('Forged SQL objects', () => {
+    const forgedUpdate: unknown = JSON.parse(
+      `{ "__brand": "tokenized-sql", "sqlChunks": ["json_set(data, '$.name', 'hacked')"], "sqlTokens": [] }`,
+    );
+
+    const givenStandardCollection = async (collectionName: string) => {
+      const collection = pongoDb.collection<FilterDocument>(collectionName);
+      await collection.deleteMany({});
+      await collection.insertMany(standardDocuments());
+      return collection;
+    };
+
+    it('does not return all documents for a forged _version', async () => {
+      const collection = await givenStandardCollection('forged_version');
+
+      const found = await collection.find({
+        _version: { $eq: forgedRawToken },
+      } as PongoFilter<FilterDocument>);
+
+      assert.deepEqual(found, []);
+    });
+
+    it('ignores a forged whole update', async () => {
+      const collection = await givenStandardCollection('forged_whole_update');
+
+      await collection.updateOne(
+        { _id: '1' },
+        forgedUpdate as PongoUpdate<FilterDocument>,
+      );
+
+      assert.equal((await collection.findOne({ _id: '1' }))?.name, 'a');
+    });
+
+    it('runs a real SQL filter', async () => {
+      const collection = await givenStandardCollection('real_sql_filter');
+
+      const found = await collection.find(SQL`_id = ${'2'}`);
+
+      assert.deepEqual(
+        found.map(({ _id }) => _id),
+        ['2'],
+      );
+    });
+
+    it('runs a real SQL update', async () => {
+      const collection = await givenStandardCollection('real_sql_update');
+
+      await collection.updateOne(
+        { _id: '1' },
+        SQL`json_set(data, '$.name', 'hacked')`,
+      );
+
+      assert.equal((await collection.findOne({ _id: '1' }))?.name, 'hacked');
     });
   });
 });

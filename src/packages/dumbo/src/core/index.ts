@@ -17,6 +17,7 @@ export * from './sql';
 export * from './taskProcessing/abort';
 export * from './testing';
 export * from './tracing';
+export { TypeId, type TypeIdName } from './typeId';
 
 export type Dumbo<ConnectionType extends AnyConnection = AnyConnection> =
   ConnectionPool<ConnectionType>;

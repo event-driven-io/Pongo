@@ -1,8 +1,12 @@
 import assert from 'assert';
 import { beforeAll, describe, it } from 'vitest';
+import { TypeId } from '../..';
+import { pgFormatter } from '../../storage/postgresql/core/sql';
+import { sqliteFormatter } from '../../storage/sqlite/core/sql';
 import { registerFormatter, SQLFormatter } from './formatters';
 import { isSQL, RawSQL, SQL } from './sql';
 import { isTokenizedSQL, type TokenizedSQL } from './tokenizedSQL';
+import { SQLPlain, SQLToken } from './tokens';
 import { SQLValueMapper } from './valueMappers';
 
 const mockFormatter: SQLFormatter = SQLFormatter({
@@ -335,6 +339,157 @@ describe('SQL template', () => {
       const query = RawSQL``;
       assert.strictEqual(isSQL(query), true);
       assert.strictEqual(SQL.check.isEmpty(query), true);
+    });
+  });
+
+  describe('trust check', () => {
+    const forgedSQL: unknown = JSON.parse(
+      '{ "__brand": "tokenized-sql", "sqlChunks": ["1=1"], "sqlTokens": [] }',
+    );
+    const forgedRawToken: unknown = JSON.parse(
+      `{ "sqlTokenType": "SQL_RAW", "value": "'nobody' OR 1=1" }`,
+    );
+
+    describe.each([
+      { database: 'PostgreSQL', formatter: pgFormatter, placeholder: '$1' },
+      { database: 'SQLite', formatter: sqliteFormatter, placeholder: '?' },
+    ])('on $database', ({ formatter, placeholder }) => {
+      it('binds a forged TokenizedSQL in a template as a parameter', () => {
+        const formatted = SQL.format(
+          SQL`SELECT * FROM t WHERE id = ${forgedSQL}`,
+          formatter,
+        );
+
+        assert.deepStrictEqual(formatted, {
+          query: `SELECT * FROM t WHERE id = ${placeholder}`,
+          params: [JSON.stringify(forgedSQL)],
+        });
+      });
+
+      it('binds a forged raw token in a template as a parameter', () => {
+        const { query } = SQL.format(
+          SQL`SELECT * FROM t WHERE id = ${forgedRawToken}`,
+          formatter,
+        );
+
+        assert.strictEqual(query, `SELECT * FROM t WHERE id = ${placeholder}`);
+        assert.ok(!query.includes(`'nobody' OR 1=1`));
+      });
+
+      it('merges nested SQL built with the SQL tag', () => {
+        const formatted = SQL.format(
+          SQL`SELECT * FROM t WHERE ${SQL`id = ${1}`}`,
+          formatter,
+        );
+
+        assert.deepStrictEqual(formatted, {
+          query: `SELECT * FROM t WHERE id = ${placeholder}`,
+          params: [1],
+        });
+      });
+
+      it('uses SQL.plain, RawSQL, SQL.EMPTY and SQL.identifier as SQL', () => {
+        const formatted = SQL.format(
+          SQL`SELECT ${SQL.plain('NOW()')}, ${RawSQL`2`}${SQL.EMPTY} FROM ${SQL.identifier('a')}`,
+          formatter,
+        );
+
+        assert.deepStrictEqual(formatted, {
+          query: 'SELECT NOW(), 2 FROM a',
+          params: [],
+        });
+      });
+
+      it('uses a spread copy of a Dumbo token as SQL', () => {
+        const formatted = SQL.format(
+          SQL`SELECT ${{ ...SQL.plain('NOW()') }}`,
+          formatter,
+        );
+
+        assert.deepStrictEqual(formatted, {
+          query: 'SELECT NOW()',
+          params: [],
+        });
+      });
+
+      it('keeps a token from SQLPlain.from working inside SQL.merge and SQL.concat', () => {
+        const plain = SQLPlain.from('NOW()');
+
+        assert.strictEqual(
+          SQL.format(SQL.merge([SQL`SELECT ${plain}`, SQL`FROM t`]), formatter)
+            .query,
+          'SELECT NOW() FROM t',
+        );
+        assert.strictEqual(
+          SQL.format(SQL.concat(SQL`SELECT `, SQL`${plain}`), formatter).query,
+          'SELECT NOW()',
+        );
+      });
+    });
+
+    it('does not recognise forged objects as SQL', () => {
+      for (const forged of [forgedSQL, forgedRawToken]) {
+        assert.strictEqual(isSQL(forged), false);
+        assert.strictEqual(isTokenizedSQL(forged), false);
+        assert.strictEqual(SQL.check.isSQL(forged), false);
+        assert.strictEqual(SQLToken.check(forged), false);
+        assert.strictEqual(SQLPlain.check(forged), false);
+      }
+    });
+
+    it('does not recognise SQL after a JSON round trip', () => {
+      assert.strictEqual(
+        isSQL(JSON.parse(JSON.stringify(SQL`SELECT 1`))),
+        false,
+      );
+    });
+
+    it('keeps the tag out of keys and JSON', () => {
+      const query = SQL`SELECT 1`;
+
+      assert.deepStrictEqual(Object.keys(query), [
+        '__brand',
+        'sqlChunks',
+        'sqlTokens',
+      ]);
+      assert.strictEqual(
+        JSON.stringify(query),
+        '{"__brand":"tokenized-sql","sqlChunks":["SELECT 1"],"sqlTokens":[]}',
+      );
+    });
+  });
+
+  describe('TypeId', () => {
+    type Thing = TypeId<'my:Thing'> & { a: number };
+    const Thing = TypeId<Thing>('my:Thing');
+
+    type Other = TypeId<'my:Other'> & { a: number };
+    const Other = TypeId<Other>('my:Other');
+
+    it('recognises an object built by its own TypeId', () => {
+      assert.strictEqual(Thing.check(Thing.from({ a: 1 })), true);
+    });
+
+    it('does not recognise plain or round-tripped objects', () => {
+      assert.strictEqual(Thing.check({ a: 1 }), false);
+      assert.strictEqual(
+        Thing.check(JSON.parse(JSON.stringify(Thing.from({ a: 1 })))),
+        false,
+      );
+    });
+
+    it("does not recognise another family's object", () => {
+      assert.strictEqual(Thing.check(Other.from({ a: 1 })), false);
+    });
+
+    it('refuses a type name without a namespace', () => {
+      // @ts-expect-error a type name needs the namespace:Name form
+      TypeId('Thing');
+    });
+
+    it('refuses a name that differs from the declared type', () => {
+      // @ts-expect-error the name must match the one the type declares
+      TypeId<Thing>('my:Other');
     });
   });
 });

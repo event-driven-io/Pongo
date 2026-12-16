@@ -6,10 +6,10 @@ import {
   SQLProcessor,
   SQLToken,
   SQL,
+  SQLJSONAsArray,
   SQLJSONIsType,
+  SQLJSONKnownArray,
   type SQLJSONAppend,
-  type SQLJSONAsArray,
-  type SQLJSONKnownArray,
   type SQLJSONIncrement,
   type SQLJSONCoalesce,
   type SQLJSONPadArray,
@@ -169,16 +169,8 @@ export const PostgreSQLJSONElementsProcessor: SQLProcessor<SQLJSONElements> =
     canHandle: 'SQL_JSON_ELEMENTS',
     handle: ({ value, alias, valueColumn }, context) => {
       context.builder.addSQL('jsonb_array_elements(');
-      if (
-        !isTokenizedSQL(value) &&
-        value.sqlTokenType === 'SQL_JSON_KNOWN_ARRAY'
-      )
-        addJSONValue(value.value, context);
-      else if (
-        !isTokenizedSQL(value) &&
-        value.sqlTokenType === 'SQL_JSON_AS_ARRAY'
-      )
-        addJSONValue(value, context);
+      if (SQLJSONKnownArray.check(value)) addJSONValue(value.value, context);
+      else if (SQLJSONAsArray.check(value)) addJSONValue(value, context);
       else {
         context.builder.addSQL('CASE WHEN jsonb_typeof(');
         addJSONValue(value, context);

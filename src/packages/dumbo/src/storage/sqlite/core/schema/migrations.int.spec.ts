@@ -11,6 +11,7 @@ import {
   single,
   SQL,
   SQLCreateSchema,
+  SQLToken,
   type Dumbo,
 } from '../../../..';
 import {
@@ -312,7 +313,7 @@ describe('Migration Integration Tests', () => {
             SQL`CREATE TABLE error_order_result (id TEXT PRIMARY KEY);`,
           ]);
           const later = sqlMigration('error-order:second', [
-            SQL`SELECT ${{ sqlTokenType: 'UNREGISTERED_MIGRATION_TEST_TOKEN' }}`,
+            SQL`SELECT ${SQLToken<SQLToken<'UNREGISTERED_MIGRATION_TEST_TOKEN'>>('UNREGISTERED_MIGRATION_TEST_TOKEN').from()}`,
           ]);
           const check =
             operation === 'running' ? runSQLMigrations : ensureSQLMigrations;

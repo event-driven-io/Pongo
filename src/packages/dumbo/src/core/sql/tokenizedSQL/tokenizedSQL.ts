@@ -5,13 +5,16 @@ import {
   SQLToken,
   type AnySQLToken,
 } from '../tokens';
+import type { TypeId } from '../../typeId';
 import { withProps } from '../../utils/withProps';
+import { TokenizedSQLTypeId } from './tokenizedSQLTypeId';
 
 export type TokenizedSQL = Readonly<{
   __brand: 'tokenized-sql';
   sqlChunks: ReadonlyArray<string>;
   sqlTokens: ReadonlyArray<AnySQLToken>;
-}>;
+}> &
+  TypeId<'dumbo:TokenizedSQL'>;
 
 const TokenizedSQLBuilder = () => {
   const sqlChunks: string[] = [];
@@ -32,11 +35,11 @@ const TokenizedSQLBuilder = () => {
     },
     build(): TokenizedSQL {
       return sqlChunks.length > 0
-        ? {
+        ? TokenizedSQLTypeId.from({
             __brand: 'tokenized-sql',
             sqlChunks,
             sqlTokens,
-          }
+          })
         : TokenizedSQL.empty;
     },
   };
@@ -75,20 +78,14 @@ const tokenizedSQL = (
   return builder.build();
 };
 
-export const isTokenizedSQL = (value: unknown): value is TokenizedSQL => {
-  return (
-    value !== null &&
-    typeof value === 'object' &&
-    '__brand' in value &&
-    value.__brand === 'tokenized-sql'
-  );
-};
+export const isTokenizedSQL = (value: unknown): value is TokenizedSQL =>
+  TokenizedSQLTypeId.check(value);
 
 export const TokenizedSQL = withProps(tokenizedSQL, {
   paramPlaceholder: `__P__`,
-  empty: {
+  empty: TokenizedSQLTypeId.from({
     __brand: 'tokenized-sql',
     sqlChunks: [''],
     sqlTokens: [],
-  } satisfies TokenizedSQL,
+  }),
 });

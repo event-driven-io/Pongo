@@ -58,6 +58,27 @@ describe('creating a table from a Dumbo declaration in PostgreSQL', () => {
     assert.deepStrictEqual(result.params, []);
   });
 
+  it('writes column definitions in CREATE TABLE', () => {
+    const table = dumboSchema.table('people', {
+      columns: {
+        id: dumboSchema.column('id', SQL.column.type.Text, {
+          primaryKey: true,
+        }),
+        name: dumboSchema.column('name', SQL.column.type.Text),
+      },
+    });
+
+    const result = pgFormatter.format(createTableSQL(table), {
+      serializer: JSONSerializer,
+    });
+
+    assert.strictEqual(
+      result.query,
+      'CREATE TABLE IF NOT EXISTS people (id TEXT PRIMARY KEY, name TEXT)',
+    );
+    assert.deepStrictEqual(result.params, []);
+  });
+
   it('creates an unbounded VARCHAR column for the max length', () => {
     const table = dumboSchema.table('accounts', {
       columns: {

@@ -1,6 +1,6 @@
 import { DataError, NotRegisteredError } from '../../errors';
-import type { SQLIdentifier, SQLIn, SQLLiteral } from '../tokens';
-import { SQLArray } from '../tokens';
+import type { SQLIn, SQLLiteral } from '../tokens';
+import { SQLArray, SQLIdentifier, SQLJSONList } from '../tokens';
 import {
   processSQLToken,
   SQLProcessor,
@@ -28,9 +28,14 @@ export const ExpandSQLInProcessor: SQLProcessor<SQLIn> = SQLProcessor({
     const { builder, mapper, processorsRegistry, serializer } = context;
     const { values: inValues, column } = token;
 
-    if (inValues.sqlTokenType === 'SQL_JSON_LIST')
+    if (SQLJSONList.check(inValues))
       throw new NotRegisteredError(
         'No SQL processor registered for token type: SQL_JSON_LIST',
+      );
+
+    if (!SQLArray.check(inValues))
+      throw new DataError(
+        'IN values must be an array or a JSON list built by Dumbo',
       );
 
     if (inValues.value.length === 0) {
@@ -38,7 +43,7 @@ export const ExpandSQLInProcessor: SQLProcessor<SQLIn> = SQLProcessor({
       return;
     }
 
-    if (column.sqlTokenType === 'SQL_IDENTIFIER')
+    if (SQLIdentifier.check(column))
       builder.addSQL(mapper.mapValue(column.value, serializer) as string);
     else processSQLToken(column, context);
     builder.addSQL(` IN (`);

@@ -1,26 +1,34 @@
 import { DataError } from '../../errors';
+import { TypeId, type typeIdKey } from '../../typeId';
 import type { AnySQLToken } from './sqlToken';
+
+export const SQLTokenTypeId = TypeId<AnySQLToken>('dumbo:SQLToken');
+
+type SQLTokenProps<SQLTokenType extends AnySQLToken> = Omit<
+  SQLTokenType,
+  'sqlTokenType' | typeof typeIdKey
+>;
 
 /* @__NO_SIDE_EFFECTS__ */
 export const sqlToken = <
   SQLTokenType extends AnySQLToken,
-  TInput = keyof Omit<SQLTokenType, 'sqlTokenType'> extends never
+  TInput = keyof SQLTokenProps<SQLTokenType> extends never
     ? void
-    : Omit<SQLTokenType, 'sqlTokenType'>,
+    : SQLTokenProps<SQLTokenType>,
 >(
   sqlTokenType: SQLTokenType['sqlTokenType'],
-  map?: (input: TInput) => Omit<SQLTokenType, 'sqlTokenType'>,
+  map?: (input: TInput) => SQLTokenProps<SQLTokenType>,
 ) => {
   const factory = (input: TInput): SQLTokenType => {
-    let props: Omit<SQLTokenType, 'sqlTokenType'>;
+    let props: SQLTokenProps<SQLTokenType>;
 
     if (map !== undefined) {
       props = map(input);
     } else if (input === undefined || input === null) {
-      props = {} as Omit<SQLTokenType, 'sqlTokenType'>;
+      props = {} as SQLTokenProps<SQLTokenType>;
     } else if (typeof input === 'object' && !Array.isArray(input)) {
       // If input is already an object (but not array), spread it
-      props = input as Omit<SQLTokenType, 'sqlTokenType'>;
+      props = input as SQLTokenProps<SQLTokenType>;
     } else {
       throw new DataError(
         // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
@@ -28,11 +36,11 @@ export const sqlToken = <
       );
     }
 
-    return {
+    return SQLTokenTypeId.from({
       sqlTokenType: sqlTokenType,
       [sqlTokenType]: true,
       ...props,
-    } as unknown as SQLTokenType;
+    }) as SQLTokenType;
   };
 
   const check = (token: unknown): token is SQLTokenType =>
@@ -43,5 +51,4 @@ export const sqlToken = <
 
 export const isSQLToken = <SQLTokenType extends AnySQLToken>(
   token: unknown,
-): token is SQLTokenType =>
-  token !== null && typeof token === 'object' && 'sqlTokenType' in token;
+): token is SQLTokenType => SQLTokenTypeId.check(token);

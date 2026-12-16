@@ -17,7 +17,7 @@ const assertNativeName = (
 };
 
 export const sqliteTableName = (
-  identifier: Omit<SQLTableReference, 'sqlTokenType'>,
+  identifier: Pick<SQLTableReference, 'databaseSchemaName' | 'tableName'>,
 ): string => {
   const { databaseSchemaName, tableName } = identifier;
   assertNativeName('table', tableName);

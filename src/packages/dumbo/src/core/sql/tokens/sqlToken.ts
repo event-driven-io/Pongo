@@ -1,3 +1,4 @@
+import type { TypeId } from '../../typeId';
 import { withProps } from '../../utils/withProps';
 import type { TokenizedSQL } from '../tokenizedSQL';
 import type { AnyColumnTypeToken, JSONValueTypeName } from './columnTokens';
@@ -9,7 +10,8 @@ export type SQLToken<
     Omit<Record<string, unknown>, 'sqlTokenType'> | undefined,
 > = {
   sqlTokenType: TSymbol;
-} & (TProps extends undefined ? void : Omit<TProps, 'sqlTokenType'>);
+} & TypeId<'dumbo:SQLToken'> &
+  (TProps extends undefined ? void : Omit<TProps, 'sqlTokenType'>);
 
 export type ExtractSQLTokenType<T> = T extends (...args: never[]) => infer R
   ? R extends SQLToken

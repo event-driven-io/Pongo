@@ -8,6 +8,8 @@ import {
   SQLJSONPathTarget,
   SQLRenameIndex,
   SQLTableReference,
+  TimestampToken,
+  TimestamptzToken,
 } from '../../../sql';
 import { migrationName, schemaSegments } from '../../migrators/migrationName';
 import { immutableTimestampFunctionsMigration } from '../../migrators/systemMigrations';
@@ -110,7 +112,10 @@ export type IndexComponentOptions<
     | undefined;
 }>;
 
-type IndexIdentifier = Omit<SQLIndexReference, 'sqlTokenType'>;
+type IndexIdentifier = Pick<
+  SQLIndexReference,
+  'databaseSchemaName' | 'tableName' | 'indexName'
+>;
 
 const indexTargetSQL = (
   index: Readonly<{
@@ -211,8 +216,7 @@ const generatedIndexMigrations = (
 
 const usesTimestampType = (target: IndexTarget | undefined): boolean =>
   target?.targetType === 'jsonPath' &&
-  (target.type?.sqlTokenType === 'SQL_COLUMN_TIMESTAMP' ||
-    target.type?.sqlTokenType === 'SQL_COLUMN_TIMESTAMPTZ');
+  (TimestampToken.check(target.type) || TimestamptzToken.check(target.type));
 
 export const indexComponent = <
   const IndexName extends string,

@@ -1,4 +1,5 @@
 import { InvalidOperationError } from '../errors';
+import { TypeId } from '../typeId';
 import { haveSameSQL, type SQLMigration } from './sqlMigration';
 
 export type SchemaComponent<
@@ -11,6 +12,10 @@ export type SchemaComponent<
 }>;
 
 export type AnySchemaComponent = SchemaComponent<string, string | undefined>;
+
+const SchemaComponentTypeId = TypeId<
+  AnySchemaComponent & TypeId<'dumbo:SchemaComponent'>
+>('dumbo:SchemaComponent');
 
 export type SchemaComponentMap<
   Component extends AnySchemaComponent = AnySchemaComponent,
@@ -82,14 +87,16 @@ export const schemaComponent = <
       ]),
   };
 
-  return component;
+  return SchemaComponentTypeId.from(component) as unknown as SchemaComponent<
+    ComponentType,
+    Kind
+  >;
 };
 
 export const isSchemaComponent = (
   value: unknown,
 ): value is AnySchemaComponent =>
-  typeof value === 'object' &&
-  value !== null &&
+  SchemaComponentTypeId.check(value) &&
   'componentType' in value &&
   typeof value.componentType === 'string' &&
   'kind' in value &&

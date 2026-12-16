@@ -1,10 +1,17 @@
-import type { SQLIn, SQLJSONElement, SQLJSONField } from '../../../../../core';
+import type { SQLIn, SQLJSONField } from '../../../../../core';
 import {
   DataError,
+  JSONBToken,
+  JSONToken,
   NotRegisteredError,
   processSQLToken,
   SQLArray,
+  SQLIdentifier,
+  SQLJSONElement,
+  SQLJSONList,
   SQLProcessor,
+  TextToken,
+  VarcharToken,
   type SQLProcessorContext,
 } from '../../../../../core';
 
@@ -30,14 +37,14 @@ export const PostgreSQLArrayProcessor: SQLProcessor<SQLArray> = SQLProcessor({
 });
 
 const isJSONColumn = (column: SQLJSONField | SQLJSONElement): boolean =>
-  column.sqlTokenType === 'SQL_JSON_ELEMENT' ||
-  column.type?.sqlTokenType === 'SQL_COLUMN_JSON' ||
-  column.type?.sqlTokenType === 'SQL_COLUMN_JSONB';
+  SQLJSONElement.check(column) ||
+  JSONToken.check(column.type) ||
+  JSONBToken.check(column.type);
 
 const isTextColumn = (column: SQLJSONField): boolean =>
   column.type === undefined ||
-  column.type.sqlTokenType === 'SQL_COLUMN_TEXT' ||
-  column.type.sqlTokenType === 'SQL_COLUMN_VARCHAR';
+  TextToken.check(column.type) ||
+  VarcharToken.check(column.type);
 
 const jsonMembership = (
   values: SQLArray,
@@ -70,8 +77,8 @@ export const PostgreSQLExpandSQLInProcessor: SQLProcessor<SQLIn> = SQLProcessor(
       const { builder, mapper, processorsRegistry } = context;
       const { values: inValues, column, mode } = token;
 
-      if (inValues.sqlTokenType === 'SQL_JSON_LIST') {
-        if (column.sqlTokenType === 'SQL_IDENTIFIER')
+      if (SQLJSONList.check(inValues)) {
+        if (SQLIdentifier.check(column))
           builder.addSQL(
             mapper.mapValue(column.value, context.serializer) as string,
           );
@@ -80,12 +87,17 @@ export const PostgreSQLExpandSQLInProcessor: SQLProcessor<SQLIn> = SQLProcessor(
         return;
       }
 
+      if (!SQLArray.check(inValues))
+        throw new DataError(
+          'IN values must be an array or a JSON list built by Dumbo',
+        );
+
       if (inValues.value.length === 0) {
         builder.addParam(mapper.mapValue(false, context.serializer));
         return;
       }
 
-      if (column.sqlTokenType !== 'SQL_IDENTIFIER') {
+      if (!SQLIdentifier.check(column)) {
         jsonMembership(inValues, column, context);
         return;
       }

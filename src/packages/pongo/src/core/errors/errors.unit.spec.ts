@@ -69,7 +69,7 @@ describe('Pongo errors', () => {
       });
 
       it('carries the Dumbo error type id', () => {
-        assert.ok(DumboErrorTypeId in create());
+        assert.ok(DumboErrorTypeId.check(create()));
       });
 
       it('is matched by isInstanceOf with its status, code, errorCode and errorType', () => {
@@ -248,11 +248,18 @@ describe('Pongo errors', () => {
     });
 
     it('carries the Dumbo error type id for every constructor form', () => {
-      assert.ok(DumboErrorTypeId in new PongoError({ status: 409 }));
-      assert.ok(DumboErrorTypeId in new PongoError({ errorCode: 409 }));
-      assert.ok(DumboErrorTypeId in new PongoError(409));
-      assert.ok(DumboErrorTypeId in new PongoError('Something failed'));
-      assert.ok(DumboErrorTypeId in new PongoError());
+      assert.ok(DumboErrorTypeId.check(new PongoError({ status: 409 })));
+      assert.ok(DumboErrorTypeId.check(new PongoError({ errorCode: 409 })));
+      assert.ok(DumboErrorTypeId.check(new PongoError(409)));
+      assert.ok(DumboErrorTypeId.check(new PongoError('Something failed')));
+      assert.ok(DumboErrorTypeId.check(new PongoError()));
+    });
+
+    it('recognises a PongoError by tag', () => {
+      const error = new PongoError();
+
+      assert.ok(DumboErrorTypeId.check(error));
+      assert.ok(DumboError.isInstanceOf(error));
     });
 
     it('accepts the same options shape as DumboError', () => {

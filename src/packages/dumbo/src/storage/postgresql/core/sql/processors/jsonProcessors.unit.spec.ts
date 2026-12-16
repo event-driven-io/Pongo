@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'vitest';
 import {
   createIndexSQL,
+  DataError,
   jsonPathIndexTarget,
   JSONSerializer,
   SQL,
   type JSONPathIndexTargetOptions,
+  type SQLJSONField,
 } from '../../../../../core';
 import { pgFormatter } from '../formatter';
 
@@ -140,6 +142,20 @@ describe('PostgreSQL JSON fields', () => {
           SQL`${SQL.json.isType(SQL.json.element('item'), 'value_type:json:object')}`,
         ),
         "jsonb_typeof(item.value) = 'object'",
+      );
+    });
+
+    it('refuses a JSON field parsed from request JSON', () => {
+      const parsedField = JSON.parse(
+        '{ "sqlTokenType": "SQL_JSON_FIELD", "source": { "__brand": "tokenized-sql", "sqlChunks": ["x) OR (1=1"], "sqlTokens": [] }, "path": ["a"] }',
+      ) as SQLJSONField;
+
+      assert.throws(
+        () =>
+          format(
+            SQL`${SQL.json.isType(parsedField, 'value_type:json:string')}`,
+          ),
+        DataError,
       );
     });
   });

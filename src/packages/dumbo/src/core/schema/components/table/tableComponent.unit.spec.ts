@@ -3,7 +3,11 @@ import { describe, it } from 'vitest';
 import { DefaultDatabaseSchemaName, SQL } from '../../../sql';
 import { dumboSchema } from '../../dumboSchema';
 import { indexComponent } from '../tableIndex';
-import { tableComponent, type AnyTableComponent } from './tableComponent';
+import {
+  isTableComponent,
+  tableComponent,
+  type AnyTableComponent,
+} from './tableComponent';
 
 const columns = {
   email: dumboSchema.column('email', SQL.column.type.Text, { notNull: true }),
@@ -90,6 +94,10 @@ describe('declaring a table in a database schema', () => {
         'index:crm:archived_users:users_email_idx:create',
       ],
     );
+  });
+
+  it('recognises a table component', () => {
+    assert.strictEqual(isTableComponent(usersTable()), true);
   });
 
   it('places the indexes it declares in itself', () => {

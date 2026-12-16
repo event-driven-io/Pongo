@@ -1,10 +1,11 @@
-import { InvalidOperationError } from '../errors';
+import { DataError, InvalidOperationError } from '../errors';
 import { JSONSerializer } from '../serializer';
 import { withProps } from '../utils/withProps';
 import type { SQLFormatter } from './formatters';
 import { describeSQL, formatSQL, type FormatSQLOptions } from './formatters';
 import type { ParametrizedSQL } from './parametrizedSQL';
 import { isTokenizedSQL, TokenizedSQL } from './tokenizedSQL';
+import { TokenizedSQLTypeId } from './tokenizedSQL/tokenizedSQLTypeId';
 import {
   SQLArray,
   SQLCollation,
@@ -309,11 +310,11 @@ export function RawSQL(
     }
   }
 
-  return {
+  return TokenizedSQLTypeId.from({
     __brand: 'tokenized-sql',
     sqlChunks: [result],
     sqlTokens: [],
-  } as unknown as SQL;
+  }) as unknown as SQL;
 }
 
 /** Returns true when the value is a tokenized SQL statement. */
@@ -325,11 +326,11 @@ export const isSQL = (value: unknown): value is SQL => {
   return isTokenizedSQL(value);
 };
 
-const emptySQL = {
+const emptySQL = TokenizedSQLTypeId.from({
   __brand: 'tokenized-sql',
   sqlChunks: [''],
   sqlTokens: [],
-} satisfies TokenizedSQL as unknown as SQL;
+}) as unknown as SQL;
 
 const mergeSQL = (sqls: SQL[], separator: string = ' '): SQL => {
   const parametrized = sqls
@@ -345,11 +346,11 @@ const mergeSQL = (sqls: SQL[], separator: string = ' '): SQL => {
 
   const merged: TokenizedSQL =
     sqlChunks.length > 0
-      ? {
+      ? TokenizedSQLTypeId.from({
           __brand: 'tokenized-sql',
           sqlChunks: sqlChunks,
           sqlTokens: params,
-        }
+        })
       : TokenizedSQL.empty;
 
   return merged as unknown as SQL;
@@ -389,7 +390,7 @@ const jsonPath = (path: string | readonly string[]): readonly string[] =>
   typeof path === 'string' ? path.split('.') : path;
 
 const columnFactory = withProps(
-  (input: Omit<SQLColumnToken, 'sqlTokenType'>): SQLColumnToken =>
+  (input: Parameters<typeof SQLColumnToken.from>[0]): SQLColumnToken =>
     SQLColumnToken.from(input),
   { type: SQLColumnTypeTokensFactory },
 );
@@ -414,10 +415,15 @@ export const SQL: SQLTag = withProps(createSQL, {
     column: string | SQLJSONField | SQLJSONElement,
     values: unknown[] | SQLJSONList,
     options?: { mode?: SQLArrayMode },
-  ): SQLIn =>
-    options?.mode
+  ): SQLIn => {
+    if (!Array.isArray(values) && !SQLJSONList.check(values))
+      throw new DataError(
+        'IN values must be an array or a JSON list built by Dumbo',
+      );
+    return options?.mode
       ? SQLIn.from({ column, values, mode: options.mode })
-      : SQLIn.from({ column, values }),
+      : SQLIn.from({ column, values });
+  },
   array: (values: unknown[], options?: { mode?: SQLArrayMode }): SQLArray =>
     SQLArray.from(
       options?.mode ? { value: values, mode: options.mode } : values,
