@@ -68,7 +68,7 @@ describe('Pongo errors', () => {
         assert.strictEqual(error.details, undefined);
       });
 
-      it('carries the Dumbo error type id', () => {
+      it('is recognised by DumboErrorTypeId.check', () => {
         assert.ok(DumboErrorTypeId.check(create()));
       });
 
@@ -247,7 +247,7 @@ describe('Pongo errors', () => {
       assert.strictEqual(error.code, 'USER_NOT_FOUND');
     });
 
-    it('carries the Dumbo error type id for every constructor form', () => {
+    it('is recognised by DumboErrorTypeId.check for every constructor form', () => {
       assert.ok(DumboErrorTypeId.check(new PongoError({ status: 409 })));
       assert.ok(DumboErrorTypeId.check(new PongoError({ errorCode: 409 })));
       assert.ok(DumboErrorTypeId.check(new PongoError(409)));
@@ -255,7 +255,7 @@ describe('Pongo errors', () => {
       assert.ok(DumboErrorTypeId.check(new PongoError()));
     });
 
-    it('recognises a PongoError by tag', () => {
+    it('DumboErrorTypeId.check and DumboError.isInstanceOf recognise a PongoError', () => {
       const error = new PongoError();
 
       assert.ok(DumboErrorTypeId.check(error));

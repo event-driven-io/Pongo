@@ -4,10 +4,12 @@ import {
   jsonPathIndexOf,
   JSONParam,
   SQL,
+  SQLLiteral,
   type SQLJSONElement,
   type SQLJSONField,
 } from '@event-driven-io/dumbo';
 import {
+  nonNegativeInteger,
   NotImplementedError,
   OperatorMap,
   type PongoCollectionComponent,
@@ -158,13 +160,13 @@ const handleMetadataOperator = (
 ): SQL => {
   switch (operator) {
     case '$eq':
-      return SQL`${SQL.plain(fieldName)} = ${value}`;
+      return SQL`${SQL.plain(fieldName)} = ${SQLLiteral.from(value)}`;
     case '$gt':
     case '$gte':
     case '$lt':
     case '$lte':
     case '$ne':
-      return SQL`${SQL.plain(fieldName)} ${SQL.plain(OperatorMap[operator])} ${value}`;
+      return SQL`${SQL.plain(fieldName)} ${SQL.plain(OperatorMap[operator])} ${SQLLiteral.from(value)}`;
     case '$in':
       return SQL`${SQL.in(fieldName, value as unknown[])}`;
     case '$nin':
@@ -205,7 +207,7 @@ const handleDocumentOperator = (
     case '$all':
       return allQuery(field, value as unknown[], serializer);
     case '$size':
-      return SQL`CASE WHEN ${SQL.json.isType(field.json, 'value_type:json:array')} THEN ${SQL.json.arrayLength(field.json)} END = ${value}`;
+      return SQL`CASE WHEN ${SQL.json.isType(field.json, 'value_type:json:array')} THEN ${SQL.json.arrayLength(field.json)} END = ${SQLLiteral.from(nonNegativeInteger('$size', value))}`;
     default:
       throw new NotImplementedError(`Unsupported operator: ${operator}`);
   }
@@ -255,7 +257,9 @@ const equalityQuery = (
       : valueOrNonScalar,
   ];
   if (typeof value === 'string')
-    candidates.push(SQL`(${field.text} = ${value} OR ${nonScalarText(field)})`);
+    candidates.push(
+      SQL`(${field.text} = ${SQLLiteral.from(value)} OR ${nonScalarText(field)})`,
+    );
   if (value !== null && typeof value !== 'object' && field.hasArrayIndex) {
     const positional = containmentCandidates(
       field.path,
@@ -331,7 +335,7 @@ const stringRange = (field: DocumentField, bounds: RangeBound[]): SQL =>
     [
       ...bounds.map(
         ({ operator, value }) =>
-          SQL`${field.text} ${SQL.plain(OperatorMap[operator])} ${value}`,
+          SQL`${field.text} ${SQL.plain(OperatorMap[operator])} ${SQLLiteral.from(value)}`,
       ),
       SQL`${SQL.json.isType(field.json, 'value_type:json:string')}`,
     ],

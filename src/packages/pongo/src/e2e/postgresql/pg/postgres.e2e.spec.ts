@@ -1,4 +1,9 @@
-import { DumboError, QueryCanceledError, SQL } from '@event-driven-io/dumbo';
+import {
+  DataError,
+  DumboError,
+  QueryCanceledError,
+  SQL,
+} from '@event-driven-io/dumbo';
 import { PostgreSQLConnectionString } from '@event-driven-io/dumbo/pg';
 import {
   sharedPostgreSQLDatabase,
@@ -12,7 +17,9 @@ import { v7 as uuid } from 'uuid';
 import { afterAll, beforeAll, describe, it } from 'vitest';
 import {
   forgedNumberSubquery,
+  forgedJSONList,
   forgedRawToken,
+  forgedSQL,
   standardDocuments,
   type FilterDocument,
 } from '../../filterCompatibility.cases';
@@ -26,6 +33,9 @@ import {
   pongoClient,
   type ObjectId,
   type PongoClient,
+  PongoError,
+  type FindOptions,
+  type PongoCollection,
   type PongoDb,
   type PongoFilter,
   type PongoUpdate,
@@ -2584,19 +2594,29 @@ describe('MongoDB Compatibility Tests', () => {
     });
   });
 
-  describe('Forged SQL objects', () => {
+  const givenStandardCollection = async (collectionName: string) => {
+    const collection = pongoDb.collection<FilterDocument>(collectionName);
+    await collection.deleteMany({});
+    await collection.insertMany(standardDocuments());
+    return collection;
+  };
+
+  const idsOf = (documents: { _id: string }[]): string[] =>
+    documents.map(({ _id }) => _id).sort();
+
+  const namesById = async (
+    collection: PongoCollection<FilterDocument>,
+  ): Promise<Record<string, unknown>> =>
+    Object.fromEntries(
+      (await collection.find({})).map(({ _id, name }) => [_id, name]),
+    );
+
+  describe('Request data that looks like SQL', () => {
     const forgedUpdate: unknown = JSON.parse(
       `{ "__brand": "tokenized-sql", "sqlChunks": ["jsonb_set(data, '{name}', '\\"hacked\\"')"], "sqlTokens": [] }`,
     );
 
-    const givenStandardCollection = async (collectionName: string) => {
-      const collection = pongoDb.collection<FilterDocument>(collectionName);
-      await collection.deleteMany({});
-      await collection.insertMany(standardDocuments());
-      return collection;
-    };
-
-    it('does not return all documents for a forged _version', async () => {
+    it('throws a database error when _version is an object that looks like SQL', async () => {
       const collection = await givenStandardCollection('forged_version');
 
       await assert.rejects(
@@ -2609,7 +2629,7 @@ describe('MongoDB Compatibility Tests', () => {
       );
     });
 
-    it('ignores a forged whole update', async () => {
+    it('leaves documents unchanged when the whole update is an object that looks like SQL', async () => {
       const collection = await givenStandardCollection('forged_whole_update');
 
       await collection.updateOne(
@@ -2620,7 +2640,7 @@ describe('MongoDB Compatibility Tests', () => {
       assert.equal((await collection.findOne({ _id: '1' }))?.name, 'a');
     });
 
-    it('does not run a forged number in $inc', async () => {
+    it('throws and keeps the count when the $inc amount is an object that looks like SQL', async () => {
       const collection = await givenStandardCollection('forged_inc');
 
       await assert.rejects(
@@ -2635,7 +2655,7 @@ describe('MongoDB Compatibility Tests', () => {
       assert.equal((await collection.findOne({ _id: '1' }))?.count, 1);
     });
 
-    it('runs a real SQL filter', async () => {
+    it('still runs a filter written with the SQL helper', async () => {
       const collection = await givenStandardCollection('real_sql_filter');
 
       const found = await collection.find(SQL`_id = ${'2'}`);
@@ -2646,7 +2666,7 @@ describe('MongoDB Compatibility Tests', () => {
       );
     });
 
-    it('runs a real SQL update', async () => {
+    it('still runs an update written with the SQL helper', async () => {
       const collection = await givenStandardCollection('real_sql_update');
 
       await collection.updateOne(
@@ -2655,6 +2675,187 @@ describe('MongoDB Compatibility Tests', () => {
       );
 
       assert.equal((await collection.findOne({ _id: '1' }))?.name, 'hacked');
+    });
+  });
+
+  describe('Ids and values that contain SQL', () => {
+    it('throws a DataError when _id $in or $nin gets an object instead of a list', async () => {
+      const collection = await givenStandardCollection('forged_json_list');
+
+      for (const operator of ['$in', '$nin']) {
+        await assert.rejects(
+          collection.find({
+            _id: { [operator]: forgedJSONList },
+          }),
+          (error) =>
+            error instanceof DataError &&
+            DumboError.isInstanceOf(error, { code: 'DMB_ERR_DATA' }),
+        );
+      }
+    });
+
+    it('treats a filter value that contains a quote as plain text', async () => {
+      const collection = await givenStandardCollection('quoted_filter_value');
+
+      assert.deepEqual(await collection.find({ name: "a' OR '1'='1" }), []);
+      assert.deepEqual(
+        idsOf(await collection.find({ name: { $gt: "a' OR '1'='1" } })),
+        ['2', '3'],
+      );
+    });
+
+    it('handle updates only the document whose _id contains a quote', async () => {
+      const collection = await givenStandardCollection('quoted_handle_replace');
+      const id = "10' OR '1'='1";
+      await collection.insertOne({ _id: id, name: 'h' });
+
+      await collection.handle(id, (document) => ({
+        ...document!,
+        name: "z' --",
+      }));
+
+      assert.deepEqual(await namesById(collection), {
+        '1': 'a',
+        '2': 'b',
+        '3': 'c',
+        [id]: "z' --",
+      });
+    });
+
+    it('handle deletes only the document whose _id contains a quote', async () => {
+      const collection = await givenStandardCollection('quoted_handle_delete');
+      const id = "11' OR '1'='1";
+      await collection.insertOne({ _id: id, name: 'k' });
+
+      await collection.handle(id, () => null);
+
+      assert.deepEqual(await namesById(collection), {
+        '1': 'a',
+        '2': 'b',
+        '3': 'c',
+      });
+    });
+
+    it('inserts a document whose _id contains a quote', async () => {
+      const collection = await givenStandardCollection('quoted_insert_one');
+      const id = "4', 'x') --";
+
+      await collection.insertOne({ _id: id, name: 'd' });
+
+      assert.equal((await collection.findOne({ _id: id }))?.name, 'd');
+      assert.equal((await collection.find({})).length, 4);
+    });
+
+    it('inserts many documents whose _ids contain quotes', async () => {
+      const collection = await givenStandardCollection('quoted_insert_many');
+
+      await collection.insertMany([
+        { _id: "5' OR '1'='1", name: 'e' },
+        { _id: '6', name: 'f' },
+      ]);
+
+      assert.deepEqual(await namesById(collection), {
+        '1': 'a',
+        '2': 'b',
+        '3': 'c',
+        "5' OR '1'='1": 'e',
+        '6': 'f',
+      });
+    });
+
+    it('replaces a document with a value that contains a quote', async () => {
+      const collection = await givenStandardCollection('quoted_replace_one');
+
+      await collection.replaceOne({ _id: '1' }, { name: "z' --" });
+
+      assert.deepEqual(await namesById(collection), {
+        '1': "z' --",
+        '2': 'b',
+        '3': 'c',
+      });
+    });
+
+    it('upserts a document whose _id contains a quote', async () => {
+      const collection = await givenStandardCollection('quoted_upsert');
+      const id = "7' OR '1'='1";
+
+      await collection.insertOne({ _id: id, name: 'g' }, { upsert: true });
+
+      assert.deepEqual(await namesById(collection), {
+        '1': 'a',
+        '2': 'b',
+        '3': 'c',
+        [id]: 'g',
+      });
+    });
+
+    it('deletes only the document whose _id contains a quote', async () => {
+      const collection = await givenStandardCollection('quoted_delete_many');
+      await collection.insertMany([
+        { _id: "8' OR '1'='1", name: 'i' },
+        { _id: '9', name: 'j' },
+      ]);
+
+      await collection.deleteMany({ _id: { $in: ["8' OR '1'='1"] } });
+
+      assert.deepEqual(idsOf(await collection.find({})), ['1', '2', '3', '9']);
+    });
+  });
+
+  describe('$size, limit and skip values', () => {
+    const invalidCounts: unknown[] = [forgedSQL, -1, 1.5, '1'];
+
+    it('throws a PongoError when $size is not a whole number of 0 or more', async () => {
+      const collection = await givenStandardCollection('invalid_size');
+
+      for (const size of invalidCounts)
+        await assert.rejects(
+          collection.find({
+            tags: { $size: size },
+          }),
+          PongoError,
+        );
+    });
+
+    it('finds documents by array size', async () => {
+      const collection = await givenStandardCollection('valid_size');
+
+      assert.deepEqual(idsOf(await collection.find({ tags: { $size: 1 } })), [
+        '1',
+      ]);
+    });
+
+    it('throws a PongoError when limit or skip is not a whole number of 0 or more', async () => {
+      const collection = await givenStandardCollection('invalid_paging');
+
+      for (const value of invalidCounts) {
+        await assert.rejects(
+          collection.find({}, { limit: value } as FindOptions),
+          PongoError,
+        );
+        await assert.rejects(
+          collection.find({}, { skip: value } as FindOptions),
+          PongoError,
+        );
+      }
+    });
+
+    it('returns one page of documents for limit and skip', async () => {
+      const collection = await givenStandardCollection('valid_paging');
+
+      assert.equal(
+        (await collection.find({}, { limit: 2, skip: 1 })).length,
+        2,
+      );
+    });
+
+    it('returns all documents when limit and skip are 0', async () => {
+      const collection = await givenStandardCollection('zero_paging');
+
+      assert.equal(
+        (await collection.find({}, { limit: 0, skip: 0 })).length,
+        3,
+      );
     });
   });
 });

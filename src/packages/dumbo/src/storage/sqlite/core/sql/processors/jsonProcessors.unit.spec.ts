@@ -153,7 +153,7 @@ describe('SQLite JSON fields', () => {
       );
     });
 
-    it('refuses a JSON field parsed from request JSON', () => {
+    it('SQL.json.isType throws a DataError for a JSON field parsed from request data', () => {
       const parsedField = JSON.parse(
         '{ "sqlTokenType": "SQL_JSON_FIELD", "source": { "__brand": "tokenized-sql", "sqlChunks": ["x) OR (1=1"], "sqlTokens": [] }, "path": ["a"] }',
       ) as SQLJSONField;

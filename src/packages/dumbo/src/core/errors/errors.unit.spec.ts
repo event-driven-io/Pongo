@@ -229,7 +229,7 @@ describe('Database errors', () => {
         );
       });
 
-      it('carries the Dumbo error type id', () => {
+      it('is recognised by DumboErrorTypeId.check', () => {
         assert.ok(DumboErrorTypeId.check(create()));
       });
 
@@ -440,7 +440,7 @@ describe('DumboError', () => {
     assert.strictEqual(error.code, 'ORDER_NOT_FOUND');
   });
 
-  it('carries the Dumbo error type id for every constructor form', () => {
+  it('is recognised by DumboErrorTypeId.check for every constructor form', () => {
     assert.ok(DumboErrorTypeId.check(new DumboError({ status: 409 })));
     assert.ok(DumboErrorTypeId.check(new DumboError({ errorCode: 409 })));
     assert.ok(DumboErrorTypeId.check(new DumboError(409)));
@@ -448,7 +448,7 @@ describe('DumboError', () => {
     assert.ok(DumboErrorTypeId.check(new DumboError()));
   });
 
-  it('uses the shared Dumbo error type id symbol', () => {
+  it("names its type 'dumbo:DumboError' in DumboErrorTypeId", () => {
     assert.strictEqual(DumboErrorTypeId.name, 'dumbo:DumboError');
   });
 
@@ -464,7 +464,7 @@ describe('DumboError', () => {
     assert.ok(!DumboErrorTypeId.check({ ...error }));
   });
 
-  it('no longer sets the old error symbol', () => {
+  it('cannot be recognised by the symbol older Dumbo versions checked', () => {
     assert.ok(
       !(Symbol.for('@event-driven-io/dumbo/DumboError') in new DataError()),
     );
@@ -554,7 +554,7 @@ describe('IllegalStateError', () => {
     assert.deepStrictEqual(error.details, { processorId: 'processor-1' });
   });
 
-  it('carries the Dumbo error type id', () => {
+  it('is recognised by DumboErrorTypeId.check', () => {
     assert.ok(DumboErrorTypeId.check(new IllegalStateError()));
   });
 });
@@ -607,7 +607,7 @@ describe('DumboError.isInstanceOf', () => {
     assert.ok(DumboError.isInstanceOf(new IllegalStateError()));
   });
 
-  it('recognises a DataError by tag and by code', () => {
+  it('DumboErrorTypeId.check and isInstanceOf recognise a DataError, also by its code', () => {
     const error = new DataError();
 
     assert.ok(DumboErrorTypeId.check(error));
@@ -615,7 +615,7 @@ describe('DumboError.isInstanceOf', () => {
     assert.ok(DumboError.isInstanceOf(error, { code: 'DMB_ERR_DATA' }));
   });
 
-  it('does not match a DataError by a wrong code', () => {
+  it('isInstanceOf returns false for a DataError checked with another code', () => {
     assert.ok(
       !DumboError.isInstanceOf(new DataError(), {
         code: 'DMB_ERR_CONCURRENCY',
@@ -623,7 +623,7 @@ describe('DumboError.isInstanceOf', () => {
     );
   });
 
-  it('recognises any object carrying the tag', () => {
+  it('isInstanceOf recognises a plain object marked with the dumbo:DumboError type id', () => {
     const error = {
       status: 400,
       code: 'DMB_ERR_DATA',
@@ -633,7 +633,7 @@ describe('DumboError.isInstanceOf', () => {
     assert.ok(DumboError.isInstanceOf(error, { code: 'DMB_ERR_DATA' }));
   });
 
-  it('does not recognise the old error symbol', () => {
+  it('isInstanceOf returns false for an object marked only with the symbol older Dumbo versions used', () => {
     const error = {
       code: 'DMB_ERR_DATA',
       [Symbol.for('@event-driven-io/dumbo/DumboError')]: true,
@@ -642,7 +642,7 @@ describe('DumboError.isInstanceOf', () => {
     assert.ok(!DumboError.isInstanceOf(error));
   });
 
-  it('does not recognise an error shape from JSON', () => {
+  it('isInstanceOf returns false for an error parsed from JSON', () => {
     const error: unknown = JSON.parse(
       '{ "status": 400, "code": "DMB_ERR_DATA", "errorType": "DataError" }',
     );

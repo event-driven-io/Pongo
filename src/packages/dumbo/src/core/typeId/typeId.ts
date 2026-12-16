@@ -4,6 +4,7 @@ export type TypeIdName = `${string}:${string}`;
 
 export type TypeId<Name extends TypeIdName> = { readonly [typeIdKey]: Name };
 
+/* @__NO_SIDE_EFFECTS__ */
 export const TypeId = <T extends TypeId<TypeIdName>>(
   name: T[typeof typeIdKey],
 ) => ({

@@ -3,10 +3,12 @@ import {
   isSQL,
   JSONParam,
   SQL,
+  SQLLiteral,
   type JSONSerializer,
 } from '@event-driven-io/dumbo';
 import {
   expectedVersionPredicate,
+  nonNegativeInteger,
   type PongoAggregationStage,
   type PongoLookupTargets,
   type PongoSort,
@@ -35,7 +37,7 @@ const versionCheckClause = (
   const predicate = expectedVersionPredicate(expectedVersion);
   return predicate.operator === 'none'
     ? SQL.EMPTY
-    : SQL`AND _version = ${predicate.value}`;
+    : SQL`AND _version = ${SQLLiteral.from(predicate.value)}`;
 };
 
 const withMetadata = (
@@ -58,7 +60,7 @@ export const sqliteSQLBuilder = (
 
       return SQL`
       INSERT OR IGNORE INTO ${tableReference} (_id, data, _version)
-      VALUES (${id}, ${serialized}, ${version})
+      VALUES (${SQLLiteral.from(id)}, ${serialized}, ${SQLLiteral.from(version)})
       RETURNING _id;`;
     },
     insertMany: <T>(
@@ -67,7 +69,7 @@ export const sqliteSQLBuilder = (
       const values = SQL.merge(
         documents.map(
           (doc) =>
-            SQL`(${doc._id}, ${JSONParam.document(doc, serializer)}, ${doc._version ?? 1n})`,
+            SQL`(${SQLLiteral.from(doc._id)}, ${JSONParam.document(doc, serializer)}, ${SQLLiteral.from(doc._version ?? 1n)})`,
         ),
         ',',
       );
@@ -81,7 +83,7 @@ export const sqliteSQLBuilder = (
       const values = SQL.merge(
         documents.map(
           (d) =>
-            SQL`(${d._id}, ${withMetadata(SQL`${JSONParam.document(d, serializer)}`, { _id: SQL`${d._id}`, _version: SQL`'1'` })}, 1)`,
+            SQL`(${SQLLiteral.from(d._id)}, ${withMetadata(SQL`${JSONParam.document(d, serializer)}`, { _id: SQL`${SQLLiteral.from(d._id)}`, _version: SQL`'1'` })}, 1)`,
         ),
         ',',
       );
@@ -242,8 +244,8 @@ export const sqliteSQLBuilder = (
           documents.map((d) => {
             const expectedVersion = (d as WithIdAndVersion<T>)._version;
             return expectedVersion !== undefined
-              ? SQL`(${d._id}, ${JSONParam.document(d, serializer)}, ${expectedVersion})`
-              : SQL`(${d._id}, ${JSONParam.document(d, serializer)}, NULL)`;
+              ? SQL`(${SQLLiteral.from(d._id)}, ${JSONParam.document(d, serializer)}, ${SQLLiteral.from(expectedVersion)})`
+              : SQL`(${SQLLiteral.from(d._id)}, ${JSONParam.document(d, serializer)}, NULL)`;
           }),
           ',',
         );
@@ -263,7 +265,8 @@ export const sqliteSQLBuilder = (
 
       const values = SQL.merge(
         documents.map(
-          (d) => SQL`(${d._id}, ${JSONParam.document(d, serializer)})`,
+          (d) =>
+            SQL`(${SQLLiteral.from(d._id)}, ${JSONParam.document(d, serializer)})`,
         ),
         ',',
       );
@@ -285,7 +288,10 @@ export const sqliteSQLBuilder = (
 
       if (hasVersions) {
         const values = SQL.merge(
-          ids.map((d) => SQL`(${d._id}, ${d._version ?? 0n})`),
+          ids.map(
+            (d) =>
+              SQL`(${SQLLiteral.from(d._id)}, ${SQLLiteral.from(d._version ?? 0n)})`,
+          ),
           ',',
         );
 
@@ -300,7 +306,7 @@ export const sqliteSQLBuilder = (
       }
 
       const idList = SQL.merge(
-        ids.map((d) => SQL`${d._id}`),
+        ids.map((d) => SQL`${SQLLiteral.from(d._id)}`),
         ',',
       );
 
@@ -369,14 +375,21 @@ const orderBy = (sort: PongoSort): SQL =>
     ',',
   );
 
-const paging = ({ limit, skip }: Pick<FindOptions, 'limit' | 'skip'>): SQL =>
-  SQL.merge(
+const paging = ({ limit, skip }: Pick<FindOptions, 'limit' | 'skip'>): SQL => {
+  if (limit !== undefined) nonNegativeInteger('limit', limit);
+  if (skip !== undefined) nonNegativeInteger('skip', skip);
+  return SQL.merge(
     [
-      limit ? SQL`LIMIT ${limit}` : skip ? SQL`LIMIT -1` : SQL.EMPTY,
-      skip ? SQL`OFFSET ${skip}` : SQL.EMPTY,
+      limit
+        ? SQL`LIMIT ${SQLLiteral.from(limit)}`
+        : skip
+          ? SQL`LIMIT -1`
+          : SQL.EMPTY,
+      skip ? SQL`OFFSET ${SQLLiteral.from(skip)}` : SQL.EMPTY,
     ],
     ' ',
   );
+};
 
 const where = (filterQuery: SQL): SQL =>
   SQL.check.isEmpty(filterQuery)

@@ -2,11 +2,13 @@ import type { JSONSerializer } from '@event-driven-io/dumbo';
 import {
   JSONParam,
   SQL,
+  SQLLiteral,
   type JSONValueTypeName,
   type SQLJSONElement,
   type SQLJSONField,
 } from '@event-driven-io/dumbo';
 import {
+  nonNegativeInteger,
   NotImplementedError,
   OperatorMap,
   type PongoDocument,
@@ -83,7 +85,7 @@ const handleDocumentOperator = (
     }
     case '$size': {
       const field = SQL.json.field('data', path);
-      return SQL`CASE WHEN ${SQL.json.isType(field, 'value_type:json:array')} THEN ${SQL.json.arrayLength(field)} END = ${value}`;
+      return SQL`CASE WHEN ${SQL.json.isType(field, 'value_type:json:array')} THEN ${SQL.json.arrayLength(field)} END = ${SQLLiteral.from(nonNegativeInteger('$size', value))}`;
     }
     default:
       throw new NotImplementedError(`Unsupported operator: ${operator}`);
@@ -341,7 +343,9 @@ const compareValue = (
   const type = jsonTypeOf(value);
   if (type === undefined) return SQL`FALSE`;
   const parameter =
-    typeof value === 'object' ? JSONParam.value(value, serializer) : value;
+    typeof value === 'object'
+      ? JSONParam.value(value, serializer)
+      : SQLLiteral.from(value);
   const comparisonQuery = SQL`${field} ${SQL.plain(comparison)} ${parameter}`;
   return SQL`(${comparisonQuery} AND ${SQL.json.isType(field, type)})`;
 };
@@ -353,13 +357,13 @@ const handleMetadataOperator = (
 ): SQL => {
   switch (operator) {
     case '$eq':
-      return SQL`${SQL.plain(fieldName)} = ${value}`;
+      return SQL`${SQL.plain(fieldName)} = ${SQLLiteral.from(value)}`;
     case '$gt':
     case '$gte':
     case '$lt':
     case '$lte':
     case '$ne':
-      return SQL`${SQL.plain(fieldName)} ${SQL.plain(OperatorMap[operator])} ${value}`;
+      return SQL`${SQL.plain(fieldName)} ${SQL.plain(OperatorMap[operator])} ${SQLLiteral.from(value)}`;
     case '$in':
       return SQL`${SQL.in(fieldName, value as unknown[])}`;
     case '$nin':

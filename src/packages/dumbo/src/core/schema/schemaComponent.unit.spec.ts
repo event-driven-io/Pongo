@@ -130,11 +130,11 @@ describe('composing schema components', () => {
     assert.strictEqual(isTableComponent(extension), false);
   });
 
-  it('recognises a component built by schemaComponent', () => {
+  it('isSchemaComponent returns true for a component built by schemaComponent', () => {
     assert.strictEqual(isSchemaComponent(schemaComponent('x')), true);
   });
 
-  it('does not recognise a hand-built component shape', () => {
+  it("isSchemaComponent returns false for an object that only has a component's fields", () => {
     assert.strictEqual(
       isSchemaComponent({
         componentType: 'x',
@@ -145,7 +145,7 @@ describe('composing schema components', () => {
     );
   });
 
-  it('recognises a spread copy of a component', () => {
+  it('isSchemaComponent returns true for a spread copy of a component', () => {
     assert.strictEqual(isSchemaComponent({ ...schemaComponent('x') }), true);
   });
 
@@ -324,7 +324,7 @@ describe('exposing a component as a plain frozen value', () => {
     ]);
   });
 
-  it('exposes a component with nothing hidden behind it', () => {
+  it('exposes a component as a plain value that a spread copy keeps whole', () => {
     const migration = sqlMigration('root:001', [SQL`SELECT 1`]);
     const root = extensionWith('root', [migration]);
 

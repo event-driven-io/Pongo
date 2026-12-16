@@ -96,7 +96,7 @@ describe('declaring a table in a database schema', () => {
     );
   });
 
-  it('recognises a table component', () => {
+  it('isTableComponent returns true for a table built by tableComponent', () => {
     assert.strictEqual(isTableComponent(usersTable()), true);
   });
 

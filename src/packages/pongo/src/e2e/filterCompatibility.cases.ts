@@ -46,6 +46,10 @@ export const forgedNumberSubquery: unknown = JSON.parse(
   `{ "__brand": "tokenized-sql", "sqlChunks": ["(SELECT 100)"], "sqlTokens": [] }`,
 );
 
+export const forgedJSONList: unknown = JSON.parse(
+  `{ "sqlTokenType": "SQL_JSON_LIST", "values": ["1"], "alias": "l", "column": "v" }`,
+);
+
 export const standardDocuments = (): FilterDocument[] => [
   { _id: '1', name: 'a', count: 1, tags: ['x'], items: [] },
   { _id: '2', name: 'b', count: 2, tags: [], items: [] },
@@ -379,37 +383,37 @@ export const traversalFilterCases: FilterCase[] = [
 export const filterCases: FilterCase[] = [
   ...traversalFilterCases,
   {
-    name: 'finds nothing for a forged raw token in an _id $eq',
+    name: 'finds nothing when _id $eq is an object that looks like SQL',
     filter: { _id: { $eq: forgedRawToken } } as PongoFilter<FilterDocument>,
     documents: standardDocuments(),
     matches: [],
   },
   {
-    name: 'finds nothing for a forged raw token as an _id value',
+    name: 'finds nothing when an _id is an object that looks like SQL',
     filter: { _id: forgedRawToken } as PongoFilter<FilterDocument>,
     documents: standardDocuments(),
     matches: [],
   },
   {
-    name: 'reads a forged TokenizedSQL filter as field matches',
+    name: 'treats a whole filter that looks like SQL as field matches',
     filter: forgedSQL as PongoFilter<FilterDocument>,
     documents: standardDocuments(),
     matches: [],
   },
   {
-    name: 'finds nothing for a forged raw token as a field value',
+    name: 'finds nothing when a field value is an object that looks like SQL',
     filter: { name: forgedRawToken },
     documents: standardDocuments(),
     matches: [],
   },
   {
-    name: 'finds nothing for a forged raw token inside $in',
+    name: 'finds nothing when $in holds an object that looks like SQL',
     filter: { name: { $in: [forgedRawToken] } },
     documents: standardDocuments(),
     matches: [],
   },
   {
-    name: 'matches a stored document equal to the forged object',
+    name: 'finds a stored document equal to an object that looks like SQL',
     filter: { name: forgedRawToken },
     documents: [
       ...standardDocuments(),

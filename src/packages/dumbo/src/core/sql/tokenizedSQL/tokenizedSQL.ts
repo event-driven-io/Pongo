@@ -83,7 +83,7 @@ export const isTokenizedSQL = (value: unknown): value is TokenizedSQL =>
 
 export const TokenizedSQL = withProps(tokenizedSQL, {
   paramPlaceholder: `__P__`,
-  empty: TokenizedSQLTypeId.from({
+  empty: /* @__PURE__ */ TokenizedSQLTypeId.from({
     __brand: 'tokenized-sql',
     sqlChunks: [''],
     sqlTokens: [],
