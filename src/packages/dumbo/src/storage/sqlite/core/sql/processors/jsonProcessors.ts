@@ -6,10 +6,12 @@ import {
   SQLProcessor,
   SQLToken,
   type JSONValueTypeName,
+  SQLJSONAsArray,
+  SQLJSONElement,
+  SQLJSONField,
   SQLJSONIsType,
+  SQLJSONKnownArray,
   type SQLJSONAppend,
-  type SQLJSONAsArray,
-  type SQLJSONKnownArray,
   type SQLJSONIncrement,
   type SQLJSONCoalesce,
   type SQLJSONPadArray,
@@ -24,7 +26,6 @@ import {
   type SQLJSONRemove,
   type SQLJSONSet,
   type SQLJSONTarget,
-  type SQLJSONElement,
   type SQLJSONElements,
   type SQLJSONMayBeArray,
   type SQLJSONText,
@@ -48,7 +49,7 @@ const addDocumentAndPath = (
   context: SQLProcessorContext,
 ) => {
   context.builder.addSQL(`${name}(`);
-  if (!isTokenizedSQL(value) && value.sqlTokenType === 'SQL_JSON_FIELD') {
+  if (SQLJSONField.check(value)) {
     const { source } = value;
     processSQL(source, context);
     context.builder.addSQL(', ');
@@ -62,7 +63,7 @@ const addDocumentAndPath = (
 };
 
 const addJSONText = (value: SQLJSONValue, context: SQLProcessorContext) => {
-  if (isTokenizedSQL(value) || value.sqlTokenType !== 'SQL_JSON_FIELD') {
+  if (!SQLJSONField.check(value)) {
     addJSONValue(value, context);
     return;
   }
@@ -109,7 +110,7 @@ export const SQLiteJSONIsTypeProcessor: SQLProcessor<SQLJSONIsType> =
   SQLProcessor({
     canHandle: 'SQL_JSON_IS_TYPE',
     handle: ({ value, types }, context) => {
-      if (!isTokenizedSQL(value) && value.sqlTokenType === 'SQL_JSON_ELEMENT')
+      if (SQLJSONElement.check(value))
         context.builder.addSQL(
           value.alias !== undefined ? `${value.alias}.type` : 'type',
         );
@@ -153,11 +154,11 @@ const addArrayElements = (
   value: SQLJSONValue | SQLJSONAsArray | SQLJSONKnownArray,
   context: SQLProcessorContext,
 ) => {
-  if (!isTokenizedSQL(value) && value.sqlTokenType === 'SQL_JSON_KNOWN_ARRAY') {
+  if (SQLJSONKnownArray.check(value)) {
     addDocumentAndPath('json_each', value.value, context);
     return;
   }
-  if (!isTokenizedSQL(value) && value.sqlTokenType === 'SQL_JSON_AS_ARRAY') {
+  if (SQLJSONAsArray.check(value)) {
     addDocumentAndPath('json_each', value, context);
     return;
   }
@@ -165,7 +166,7 @@ const addArrayElements = (
   builder.addSQL('json_each(CASE WHEN ');
   addIsType(value, 'value_type:json:array', context);
   builder.addSQL(' THEN ');
-  if (!isTokenizedSQL(value) && value.sqlTokenType === 'SQL_JSON_FIELD') {
+  if (SQLJSONField.check(value)) {
     const { source, path } = value;
     processSQL(source, context);
     builder.addSQL(' END, ');

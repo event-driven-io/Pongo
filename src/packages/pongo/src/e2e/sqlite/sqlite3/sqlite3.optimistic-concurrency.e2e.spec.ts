@@ -13,6 +13,11 @@ import {
   type PongoDb,
 } from '../../../';
 import { sqlite3Driver as pongoDriver } from '../../../storage/sqlite/sqlite3';
+import {
+  forgedRawToken,
+  standardDocuments,
+  type FilterDocument,
+} from '../../filterCompatibility.cases';
 
 type History = { street: string };
 type Address = {
@@ -1675,6 +1680,25 @@ describe('MongoDB Compatibility Tests', () => {
 
       assert(found1?._version === 1n);
       assert(found2?._version === 1n);
+    });
+  });
+
+  describe('Forged expected version', () => {
+    it('does not run a forged expectedVersion', async () => {
+      const documents = pongoDb.collection<FilterDocument>(
+        'forged_expected_version',
+      );
+      await documents.deleteMany({});
+      await documents.insertMany(standardDocuments());
+
+      const updateResult = await documents.updateOne(
+        { _id: '1' },
+        { $set: { name: 'z' } },
+        { expectedVersion: forgedRawToken as bigint },
+      );
+
+      assert.equal(updateResult.modifiedCount, 0);
+      assert.equal((await documents.findOne({ _id: '1' }))?.name, 'a');
     });
   });
 });

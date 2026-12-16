@@ -230,7 +230,7 @@ describe('Database errors', () => {
       });
 
       it('carries the Dumbo error type id', () => {
-        assert.ok(DumboErrorTypeId in create());
+        assert.ok(DumboErrorTypeId.check(create()));
       });
 
       it('is matched by isInstanceOf with its status, code, errorCode and errorType', () => {
@@ -441,27 +441,33 @@ describe('DumboError', () => {
   });
 
   it('carries the Dumbo error type id for every constructor form', () => {
-    assert.ok(DumboErrorTypeId in new DumboError({ status: 409 }));
-    assert.ok(DumboErrorTypeId in new DumboError({ errorCode: 409 }));
-    assert.ok(DumboErrorTypeId in new DumboError(409));
-    assert.ok(DumboErrorTypeId in new DumboError('Something failed'));
-    assert.ok(DumboErrorTypeId in new DumboError());
+    assert.ok(DumboErrorTypeId.check(new DumboError({ status: 409 })));
+    assert.ok(DumboErrorTypeId.check(new DumboError({ errorCode: 409 })));
+    assert.ok(DumboErrorTypeId.check(new DumboError(409)));
+    assert.ok(DumboErrorTypeId.check(new DumboError('Something failed')));
+    assert.ok(DumboErrorTypeId.check(new DumboError()));
   });
 
   it('uses the shared Dumbo error type id symbol', () => {
-    assert.strictEqual(
-      DumboErrorTypeId,
-      Symbol.for('@event-driven-io/dumbo/DumboError'),
-    );
+    assert.strictEqual(DumboErrorTypeId.name, 'dumbo:DumboError');
   });
 
   it('does not expose the type id as an enumerable property', () => {
-    const error = new DumboError();
+    const error = new DataError();
 
     assert.ok(
-      !Object.prototype.propertyIsEnumerable.call(error, DumboErrorTypeId),
+      !Object.prototype.propertyIsEnumerable.call(
+        error,
+        Symbol.for('@event-driven-io/typeId'),
+      ),
     );
-    assert.ok(!(DumboErrorTypeId in { ...error }));
+    assert.ok(!DumboErrorTypeId.check({ ...error }));
+  });
+
+  it('no longer sets the old error symbol', () => {
+    assert.ok(
+      !(Symbol.for('@event-driven-io/dumbo/DumboError') in new DataError()),
+    );
   });
 
   it('accepts only the documented options shape', () => {
@@ -549,7 +555,7 @@ describe('IllegalStateError', () => {
   });
 
   it('carries the Dumbo error type id', () => {
-    assert.ok(DumboErrorTypeId in new IllegalStateError());
+    assert.ok(DumboErrorTypeId.check(new IllegalStateError()));
   });
 });
 
@@ -601,23 +607,47 @@ describe('DumboError.isInstanceOf', () => {
     assert.ok(DumboError.isInstanceOf(new IllegalStateError()));
   });
 
-  it('matches an error from another copy of Dumbo', () => {
-    const error = Object.assign(new Error('Conflict'), {
-      status: 409,
-      code: 'DMB_ERR_UNIQUE_CONSTRAINT',
-      errorCode: 409,
-      errorType: 'UniqueConstraintError',
-      [Symbol.for('@event-driven-io/dumbo/DumboError')]: true,
-    });
+  it('recognises a DataError by tag and by code', () => {
+    const error = new DataError();
 
+    assert.ok(DumboErrorTypeId.check(error));
+    assert.ok(DumboError.isInstanceOf(error));
+    assert.ok(DumboError.isInstanceOf(error, { code: 'DMB_ERR_DATA' }));
+  });
+
+  it('does not match a DataError by a wrong code', () => {
     assert.ok(
-      DumboError.isInstanceOf(error, {
-        status: 409,
-        code: 'DMB_ERR_UNIQUE_CONSTRAINT',
-        errorCode: 409,
-        errorType: 'UniqueConstraintError',
+      !DumboError.isInstanceOf(new DataError(), {
+        code: 'DMB_ERR_CONCURRENCY',
       }),
     );
+  });
+
+  it('recognises any object carrying the tag', () => {
+    const error = {
+      status: 400,
+      code: 'DMB_ERR_DATA',
+      [Symbol.for('@event-driven-io/typeId')]: 'dumbo:DumboError',
+    };
+
+    assert.ok(DumboError.isInstanceOf(error, { code: 'DMB_ERR_DATA' }));
+  });
+
+  it('does not recognise the old error symbol', () => {
+    const error = {
+      code: 'DMB_ERR_DATA',
+      [Symbol.for('@event-driven-io/dumbo/DumboError')]: true,
+    };
+
+    assert.ok(!DumboError.isInstanceOf(error));
+  });
+
+  it('does not recognise an error shape from JSON', () => {
+    const error: unknown = JSON.parse(
+      '{ "status": 400, "code": "DMB_ERR_DATA", "errorType": "DataError" }',
+    );
+
+    assert.ok(!DumboError.isInstanceOf(error));
   });
 
   it('does not match values without the Dumbo error type id', () => {

@@ -1,6 +1,7 @@
 import { DataError } from '../../errors';
-import { SQLToken } from './sqlToken';
-import { sqlToken } from './sqlTokenFactory';
+import type { typeIdKey } from '../../typeId';
+import { SQLToken, type AnySQLToken } from './sqlToken';
+import { sqlToken, SQLTokenTypeId } from './sqlTokenFactory';
 
 export type JSONValueType =
   Record<string, unknown> | Array<unknown> | string | number | boolean | null;
@@ -73,38 +74,32 @@ export type ColumnTypeToken<
   jsTypeName: JSValueTypeName;
 };
 
+type ColumnTypeTokenProps<SQLTokenType extends AnyColumnTypeToken> = Omit<
+  SQLTokenType,
+  'sqlTokenType' | '__brand' | 'jsTypeName' | typeof typeIdKey
+>;
+
 /* @__NO_SIDE_EFFECTS__ */
 export const ColumnTypeToken = <
   SQLTokenType extends AnyColumnTypeToken,
-  TInput = keyof Omit<
-    SQLTokenType,
-    'sqlTokenType' | '__brand' | 'jsTypeName'
-  > extends never
+  TInput = keyof ColumnTypeTokenProps<SQLTokenType> extends never
     ? void
-    : Omit<SQLTokenType, 'sqlTokenType' | '__brand' | 'jsTypeName'>,
+    : ColumnTypeTokenProps<SQLTokenType>,
 >(
   sqlTokenType: SQLTokenType['sqlTokenType'],
   jsTypeName: SQLTokenType['jsTypeName'],
-  map?: (
-    input: TInput,
-  ) => Omit<SQLTokenType, 'sqlTokenType' | '__brand' | 'jsTypeName'>,
+  map?: (input: TInput) => ColumnTypeTokenProps<SQLTokenType>,
 ) => {
   const factory = (input: TInput): SQLTokenType => {
-    let props: Omit<SQLTokenType, 'sqlTokenType' | '__brand' | 'jsTypeName'>;
+    let props: ColumnTypeTokenProps<SQLTokenType>;
 
     if (map !== undefined) {
       props = map(input);
     } else if (input === undefined || input === null) {
-      props = {} as Omit<
-        SQLTokenType,
-        'sqlTokenType' | '__brand' | 'jsTypeName'
-      >;
+      props = {} as ColumnTypeTokenProps<SQLTokenType>;
     } else if (typeof input === 'object' && !Array.isArray(input)) {
       // If input is already an object (but not array), spread it
-      props = input as Omit<
-        SQLTokenType,
-        'sqlTokenType' | '__brand' | 'jsTypeName'
-      >;
+      props = input as ColumnTypeTokenProps<SQLTokenType>;
     } else {
       throw new DataError(
         // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
@@ -112,12 +107,12 @@ export const ColumnTypeToken = <
       );
     }
 
-    return {
+    return SQLTokenTypeId.from({
       sqlTokenType: sqlTokenType,
       [sqlTokenType]: true,
       jsTypeName,
       ...props,
-    } as unknown as SQLTokenType;
+    }) as SQLTokenType;
   };
 
   const check = (token: unknown): token is SQLTokenType =>
@@ -190,11 +185,11 @@ export type JSONToken<ValueType = JSONValueType> = ColumnTypeToken<
 export const JSONToken = {
   type: 'SQL_COLUMN_JSON',
   from: <ValueType = JSONValueType>(): JSONToken<ValueType> =>
-    ({
+    SQLTokenTypeId.from({
       sqlTokenType: 'SQL_COLUMN_JSON',
       SQL_COLUMN_JSON: true,
       jsTypeName: 'value_type:js:object',
-    }) as unknown as JSONToken<ValueType>,
+    } as Omit<AnySQLToken, typeof typeIdKey>) as JSONToken<ValueType>,
   check: <ValueType = JSONValueType>(
     token: unknown,
   ): token is JSONToken<ValueType> =>
@@ -210,10 +205,10 @@ export const JSONBToken = {
   from: <
     ValueType extends Record<string, unknown> = Record<string, unknown>,
   >(): JSONBToken<ValueType> => {
-    return {
+    return SQLTokenTypeId.from({
       sqlTokenType: 'SQL_COLUMN_JSONB',
       ['SQL_COLUMN_JSONB']: true,
-    } as unknown as JSONBToken<ValueType>;
+    } as Omit<AnySQLToken, typeof typeIdKey>) as JSONBToken<ValueType>;
   },
   check: <ValueType extends Record<string, unknown> = Record<string, unknown>>(
     token: unknown,
@@ -248,7 +243,7 @@ export const VarcharToken = ColumnTypeToken<VarcharToken, number | 'max'>(
     ({
       length: length ?? 'max',
       jsTypeName: 'value_type:js:string',
-    }) as Omit<VarcharToken, 'sqlTokenType'>,
+    }) as Omit<VarcharToken, 'sqlTokenType' | typeof typeIdKey>,
 );
 
 export type NotNullableSQLColumnTokenProps<

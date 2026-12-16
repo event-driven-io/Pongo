@@ -13,11 +13,14 @@ describe('using logical database schemas in SQLite', () => {
     const table = {
       databaseSchemaName: 'reporting',
       tableName: 'users',
-    } satisfies Omit<SQLTableReference, 'sqlTokenType'>;
+    } satisfies Pick<SQLTableReference, 'databaseSchemaName' | 'tableName'>;
     const index = {
       ...table,
       indexName: 'users_email_idx',
-    } satisfies Omit<SQLIndexReference, 'sqlTokenType'>;
+    } satisfies Pick<
+      SQLIndexReference,
+      'databaseSchemaName' | 'tableName' | 'indexName'
+    >;
 
     assert.strictEqual(
       sqliteTableName({
@@ -41,11 +44,14 @@ describe('using logical database schemas in SQLite', () => {
     const table = {
       databaseSchemaName: 'crm',
       tableName: 'users',
-    } satisfies Omit<SQLTableReference, 'sqlTokenType'>;
+    } satisfies Pick<SQLTableReference, 'databaseSchemaName' | 'tableName'>;
     const index = {
       ...table,
       indexName: 'users_email_idx',
-    } satisfies Omit<SQLIndexReference, 'sqlTokenType'>;
+    } satisfies Pick<
+      SQLIndexReference,
+      'databaseSchemaName' | 'tableName' | 'indexName'
+    >;
 
     assert.strictEqual(sqliteTableName(table), 'crm.users');
     assert.strictEqual(sqliteIndexName(index), 'crm.users_email_idx');

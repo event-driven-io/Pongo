@@ -1,4 +1,5 @@
 import type { PongoFilter, PongoUpdate } from '../core';
+import { forgedSubquery } from './filterCompatibility.cases';
 
 export type UpdateDocument = { _id: string } & Record<string, unknown>;
 
@@ -271,6 +272,19 @@ export const knownDifferenceUpdateCases: RejectedUpdateCase[] = [
   {
     name: 'incrementing a field inside a string',
     update: { $inc: { 'text.inner': 1 } },
+  },
+];
+
+export const forgedValueUpdateCases: UpdateCase[] = [
+  {
+    name: 'stores a forged subquery in $set as data',
+    update: { $set: { name: forgedSubquery } },
+    expected: { name: forgedSubquery, count: 1, tags: ['x'], items: [] },
+  },
+  {
+    name: 'pushes a forged subquery as data',
+    update: { $push: { tags: forgedSubquery } },
+    expected: { name: 'a', count: 1, tags: ['x', forgedSubquery], items: [] },
   },
 ];
 

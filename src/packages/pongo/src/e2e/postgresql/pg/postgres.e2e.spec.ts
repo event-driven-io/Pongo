@@ -11,6 +11,12 @@ import pg from 'pg';
 import { v7 as uuid } from 'uuid';
 import { afterAll, beforeAll, describe, it } from 'vitest';
 import {
+  forgedNumberSubquery,
+  forgedRawToken,
+  standardDocuments,
+  type FilterDocument,
+} from '../../filterCompatibility.cases';
+import {
   cloneInsertOneSpecialCharacterDocument,
   insertOneSpecialCharacterCases,
   pickInsertOneRoundTripFields,
@@ -21,6 +27,8 @@ import {
   type ObjectId,
   type PongoClient,
   type PongoDb,
+  type PongoFilter,
+  type PongoUpdate,
 } from '../../..';
 import { pongoSchema } from '../../../core';
 import { pongoDriver } from '../../../pg';
@@ -2573,6 +2581,80 @@ describe('MongoDB Compatibility Tests', () => {
         { profile: doc?.profile, timestamps: doc?.timestamps },
         replacement,
       );
+    });
+  });
+
+  describe('Forged SQL objects', () => {
+    const forgedUpdate: unknown = JSON.parse(
+      `{ "__brand": "tokenized-sql", "sqlChunks": ["jsonb_set(data, '{name}', '\\"hacked\\"')"], "sqlTokens": [] }`,
+    );
+
+    const givenStandardCollection = async (collectionName: string) => {
+      const collection = pongoDb.collection<FilterDocument>(collectionName);
+      await collection.deleteMany({});
+      await collection.insertMany(standardDocuments());
+      return collection;
+    };
+
+    it('does not return all documents for a forged _version', async () => {
+      const collection = await givenStandardCollection('forged_version');
+
+      await assert.rejects(
+        collection.find({
+          _version: { $eq: forgedRawToken },
+        } as PongoFilter<FilterDocument>),
+        {
+          message: `invalid input syntax for type bigint: "${JSON.stringify(forgedRawToken)}"`,
+        },
+      );
+    });
+
+    it('ignores a forged whole update', async () => {
+      const collection = await givenStandardCollection('forged_whole_update');
+
+      await collection.updateOne(
+        { _id: '1' },
+        forgedUpdate as PongoUpdate<FilterDocument>,
+      );
+
+      assert.equal((await collection.findOne({ _id: '1' }))?.name, 'a');
+    });
+
+    it('does not run a forged number in $inc', async () => {
+      const collection = await givenStandardCollection('forged_inc');
+
+      await assert.rejects(
+        collection.updateOne({ _id: '1' }, {
+          $inc: { count: forgedNumberSubquery },
+        } as PongoUpdate<FilterDocument>),
+        {
+          message: `invalid input syntax for type numeric: "${JSON.stringify(forgedNumberSubquery)}"`,
+        },
+      );
+
+      assert.equal((await collection.findOne({ _id: '1' }))?.count, 1);
+    });
+
+    it('runs a real SQL filter', async () => {
+      const collection = await givenStandardCollection('real_sql_filter');
+
+      const found = await collection.find(SQL`_id = ${'2'}`);
+
+      assert.deepEqual(
+        found.map(({ _id }) => _id),
+        ['2'],
+      );
+    });
+
+    it('runs a real SQL update', async () => {
+      const collection = await givenStandardCollection('real_sql_update');
+
+      await collection.updateOne(
+        { _id: '1' },
+        SQL`jsonb_set(data, '{name}', '"hacked"')`,
+      );
+
+      assert.equal((await collection.findOne({ _id: '1' }))?.name, 'hacked');
     });
   });
 });

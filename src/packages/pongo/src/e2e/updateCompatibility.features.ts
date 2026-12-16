@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { MaybePromise, PongoCollection, PongoUpdate } from '../core';
 import { PongoError } from '../core';
+import { standardDocuments } from './filterCompatibility.cases';
 import {
   bigintDocument,
   bigintUpdateCases,
   conflictingUpdateCases,
+  forgedValueUpdateCases,
   incrementedNumberDocument,
   incrementedNumberFilterCases,
   knownDifferenceUpdateCases,
@@ -69,6 +71,28 @@ export const testUpdateCompatibility = (
         expect(await updated(update)).toEqual(expected);
       },
     );
+
+    describe('forged SQL objects stored as data', () => {
+      it.each(forgedValueUpdateCases)('$name', async ({ update, expected }) => {
+        const [document, ...others] = standardDocuments();
+        if (options.reference)
+          expect(await options.reference(document!, update)).toEqual(expected);
+        await fixture.collection.deleteMany({});
+        await fixture.collection.insertMany(standardDocuments());
+
+        await fixture.collection.updateOne({ _id: document!._id }, update);
+
+        expect(await storedDocument()).toEqual(expected);
+        const stored = await fixture.collection.find({
+          _id: { $ne: document!._id },
+        });
+        expect(
+          stored
+            .map(({ _version, ...fields }) => fields)
+            .sort((a, b) => a._id.localeCompare(b._id)),
+        ).toEqual(others);
+      });
+    });
 
     describe('rejected conflicting updates', () => {
       it.each(conflictingUpdateCases)('$name', async ({ update }) => {

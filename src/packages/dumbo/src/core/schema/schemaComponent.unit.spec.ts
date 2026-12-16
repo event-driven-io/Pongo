@@ -130,6 +130,25 @@ describe('composing schema components', () => {
     assert.strictEqual(isTableComponent(extension), false);
   });
 
+  it('recognises a component built by schemaComponent', () => {
+    assert.strictEqual(isSchemaComponent(schemaComponent('x')), true);
+  });
+
+  it('does not recognise a hand-built component shape', () => {
+    assert.strictEqual(
+      isSchemaComponent({
+        componentType: 'x',
+        kind: undefined,
+        migrations: () => [],
+      }),
+      false,
+    );
+  });
+
+  it('recognises a spread copy of a component', () => {
+    assert.strictEqual(isSchemaComponent({ ...schemaComponent('x') }), true);
+  });
+
   it('runs a parent migration before child migrations in declaration order', () => {
     const crm = databaseSchemaComponent({
       schemaName: 'crm',
@@ -310,7 +329,9 @@ describe('exposing a component as a plain frozen value', () => {
     const root = extensionWith('root', [migration]);
 
     assert.deepStrictEqual(Object.getOwnPropertyNames(root), Object.keys(root));
-    assert.deepStrictEqual(Object.getOwnPropertySymbols(root), []);
+    assert.deepStrictEqual(Object.getOwnPropertySymbols(root), [
+      Symbol.for('@event-driven-io/typeId'),
+    ]);
 
     const copy = { ...root };
     assert.strictEqual(copy.componentType, 'extension');

@@ -1,8 +1,8 @@
-import { NotRegisteredError } from '../../errors';
+import { DataError, NotRegisteredError } from '../../errors';
 import type { JSONSerializer } from '../../serializer';
 import type { ParametrizedSQLBuilder } from '../parametrizedSQL';
 import { TokenizedSQL } from '../tokenizedSQL';
-import type { AnySQLToken } from '../tokens';
+import { SQLToken, type AnySQLToken } from '../tokens';
 import type { SQLValueMapper } from '../valueMappers';
 import type { SQLProcessorsReadonlyRegistry } from './sqlProcessorRegistry';
 
@@ -35,6 +35,9 @@ export const processSQLToken = (
   token: AnySQLToken,
   context: SQLProcessorContext,
 ): void => {
+  if (!SQLToken.check(token))
+    throw new DataError('Expected an SQL token built by Dumbo');
+
   const processor = context.processorsRegistry.get(token.sqlTokenType);
   if (processor === null)
     throw new NotRegisteredError(

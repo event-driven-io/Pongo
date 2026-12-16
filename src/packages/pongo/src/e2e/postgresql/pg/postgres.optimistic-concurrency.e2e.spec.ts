@@ -15,6 +15,11 @@ import {
   type PongoDb,
 } from '../../../';
 import { pongoDriver } from '../../../pg';
+import {
+  forgedRawToken,
+  standardDocuments,
+  type FilterDocument,
+} from '../../filterCompatibility.cases';
 
 type History = { street: string };
 type Address = {
@@ -1684,6 +1689,29 @@ describe('MongoDB Compatibility Tests', () => {
 
       assert(found1?._version === 1n);
       assert(found2?._version === 1n);
+    });
+  });
+
+  describe('Forged expected version', () => {
+    it('does not run a forged expectedVersion', async () => {
+      const documents = pongoDb.collection<FilterDocument>(
+        'forged_expected_version',
+      );
+      await documents.deleteMany({});
+      await documents.insertMany(standardDocuments());
+
+      await assert.rejects(
+        documents.updateOne(
+          { _id: '1' },
+          { $set: { name: 'z' } },
+          { expectedVersion: forgedRawToken as bigint },
+        ),
+        {
+          message: `invalid input syntax for type bigint: "${JSON.stringify(forgedRawToken)}"`,
+        },
+      );
+
+      assert.equal((await documents.findOne({ _id: '1' }))?.name, 'a');
     });
   });
 });

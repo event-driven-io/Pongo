@@ -1,4 +1,5 @@
 import { describe, it } from 'vitest';
+import { sqliteFormatter } from '../../storage/sqlite/core/sql';
 import { assertThrowsDumboError } from '../../testing/errorAssertions';
 import { JSONSerializer } from '../serializer';
 import { getFormatter, SQLFormatter } from './formatters';
@@ -13,7 +14,12 @@ import {
   SQLProcessorsRegistry,
 } from './processors';
 import { SQL } from './sql';
-import { SerialToken, SQLTableReference } from './tokens';
+import {
+  SerialToken,
+  SQLIn,
+  SQLTableReference,
+  type SQLJSONList,
+} from './tokens';
 import { SQLValueMapper } from './valueMappers';
 
 const columnProcessors = mapDefaultSQLColumnProcessors((token, { builder }) => {
@@ -180,6 +186,52 @@ describe('SQL typed errors', () => {
           errorCode: 500,
           message: 'No SQL processor registered for token type: SQL_IDENTIFIER',
         },
+      );
+    });
+  });
+
+  describe('SQL.in values', () => {
+    const forgedList = JSON.parse(
+      '{ "sqlTokenType": "SQL_JSON_LIST", "values": ["1"], "alias": "l", "column": "v" }',
+    ) as SQLJSONList;
+
+    const expectedError = {
+      errorType: 'DataError',
+      errorCode: 400,
+      message: 'IN values must be an array or a JSON list built by Dumbo',
+    };
+
+    it('rejects values that are not an array or a JSON list', () => {
+      assertThrowsDumboError(() => SQL.in('id', forgedList), expectedError);
+      assertThrowsDumboError(
+        // @ts-expect-error SQL.in accepts only an array or a JSON list
+        () => SQL.in('id', { a: 1 }),
+        expectedError,
+      );
+      assertThrowsDumboError(
+        () =>
+          SQL.in(
+            'id',
+            // @ts-expect-error a hand-written JSON list has no Dumbo tag
+            {
+              sqlTokenType: 'SQL_JSON_LIST',
+              values: ['1'],
+              alias: 'l',
+              column: 'v',
+            },
+          ),
+        expectedError,
+      );
+    });
+
+    it('rejects a forged JSON list built into SQLIn directly on SQLite', () => {
+      assertThrowsDumboError(
+        () =>
+          sqliteFormatter.format(
+            SQL`SELECT * FROM t WHERE ${SQLIn.from({ column: 'id', values: forgedList })}`,
+            { serializer: JSONSerializer },
+          ),
+        expectedError,
       );
     });
   });

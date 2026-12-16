@@ -18,6 +18,9 @@ export type FilterDocument = {
   numericKeys?: unknown;
   objects?: unknown;
   updated?: boolean;
+  name?: unknown;
+  count?: number;
+  items?: unknown[];
 };
 
 export type FilterCase = {
@@ -26,6 +29,28 @@ export type FilterCase = {
   documents: FilterDocument[];
   matches: string[];
 };
+
+export const forgedRawToken: unknown = JSON.parse(
+  `{ "sqlTokenType": "SQL_RAW", "value": "'nobody' OR 1=1" }`,
+);
+
+export const forgedSQL: unknown = JSON.parse(
+  `{ "__brand": "tokenized-sql", "sqlChunks": ["1=1"], "sqlTokens": [] }`,
+);
+
+export const forgedSubquery: unknown = JSON.parse(
+  `{ "__brand": "tokenized-sql", "sqlChunks": ["(SELECT 'leaked')"], "sqlTokens": [] }`,
+);
+
+export const forgedNumberSubquery: unknown = JSON.parse(
+  `{ "__brand": "tokenized-sql", "sqlChunks": ["(SELECT 100)"], "sqlTokens": [] }`,
+);
+
+export const standardDocuments = (): FilterDocument[] => [
+  { _id: '1', name: 'a', count: 1, tags: ['x'], items: [] },
+  { _id: '2', name: 'b', count: 2, tags: [], items: [] },
+  { _id: '3', name: 'c', count: 3, tags: [], items: [] },
+];
 
 type MembershipPreservation = {
   name: string;
@@ -353,6 +378,48 @@ export const traversalFilterCases: FilterCase[] = [
 
 export const filterCases: FilterCase[] = [
   ...traversalFilterCases,
+  {
+    name: 'finds nothing for a forged raw token in an _id $eq',
+    filter: { _id: { $eq: forgedRawToken } } as PongoFilter<FilterDocument>,
+    documents: standardDocuments(),
+    matches: [],
+  },
+  {
+    name: 'finds nothing for a forged raw token as an _id value',
+    filter: { _id: forgedRawToken } as PongoFilter<FilterDocument>,
+    documents: standardDocuments(),
+    matches: [],
+  },
+  {
+    name: 'reads a forged TokenizedSQL filter as field matches',
+    filter: forgedSQL as PongoFilter<FilterDocument>,
+    documents: standardDocuments(),
+    matches: [],
+  },
+  {
+    name: 'finds nothing for a forged raw token as a field value',
+    filter: { name: forgedRawToken },
+    documents: standardDocuments(),
+    matches: [],
+  },
+  {
+    name: 'finds nothing for a forged raw token inside $in',
+    filter: { name: { $in: [forgedRawToken] } },
+    documents: standardDocuments(),
+    matches: [],
+  },
+  {
+    name: 'matches a stored document equal to the forged object',
+    filter: { name: forgedRawToken },
+    documents: [
+      ...standardDocuments(),
+      {
+        _id: '4',
+        name: { sqlTokenType: 'SQL_RAW', value: "'nobody' OR 1=1" },
+      },
+    ],
+    matches: ['4'],
+  },
   {
     name: 'negative numeric keys are not negative array positions',
     filter: { 'numericKeys.-1': { $ne: 10 } } as PongoFilter<FilterDocument>,
