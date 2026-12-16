@@ -1,4 +1,5 @@
 import {
+  DataError,
   InvalidOperationError,
   isTokenizedSQL,
   processSQL,
@@ -11,6 +12,7 @@ import {
   SQLJSONField,
   SQLJSONIsType,
   SQLJSONKnownArray,
+  SQLPlain,
   type SQLJSONAppend,
   type SQLJSONIncrement,
   type SQLJSONCoalesce,
@@ -124,7 +126,8 @@ export const SQLiteJSONTextProcessor: SQLProcessor<SQLJSONText> = SQLProcessor({
   handle: ({ json }, { builder }) => {
     builder.addSQL('json(');
     if (typeof json === 'string') builder.addParam(json);
-    else builder.addSQL(json.value);
+    else if (SQLPlain.check(json)) builder.addSQL(json.value);
+    else throw new DataError('Expected an SQL token built by Dumbo');
     builder.addSQL(')');
   },
 });
@@ -243,7 +246,7 @@ export const SQLiteJSONObjectProcessor: SQLProcessor<SQLJSONObject> =
 export const SQLiteJSONOfProcessor: SQLProcessor<SQLJSONOf> = SQLProcessor({
   canHandle: 'SQL_JSON_OF',
   handle: ({ value }, context) => {
-    if (!isTokenizedSQL(value)) {
+    if (SQLJSONElement.check(value)) {
       const element = value.alias !== undefined ? `${value.alias}.` : '';
       context.builder.addSQL(`${element}json -> ${element}fullkey`);
       return;

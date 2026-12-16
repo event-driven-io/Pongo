@@ -7,7 +7,9 @@ import {
   JSONSerializer,
   SQL,
   type JSONPathIndexTargetOptions,
+  type SQLJSONElement,
   type SQLJSONField,
+  type SQLPlain,
 } from '../../../../../core';
 import { sqliteFormatter } from '../formatter';
 
@@ -421,6 +423,56 @@ describe('SQLite JSON fields', () => {
       assert.strictEqual(
         format(SQL`${SQL.json.without(tags, 'name')}`),
         "json_remove(json_extract(data, '$.tags'), '$.name')",
+      );
+    });
+  });
+
+  describe('values parsed from request data', () => {
+    const parsedSQL = JSON.parse(
+      '{ "__brand": "tokenized-sql", "sqlChunks": ["x) OR (1=1"], "sqlTokens": [] }',
+    ) as SQL;
+    const fieldOfParsedSQL = SQL.json.field(parsedSQL, ['a']);
+
+    it('SQL.json.isType throws a DataError for a JSON field read from SQL parsed from request data', () => {
+      assert.throws(
+        () =>
+          format(
+            SQL`${SQL.json.isType(fieldOfParsedSQL, 'value_type:json:string')}`,
+          ),
+        DataError,
+      );
+    });
+
+    it('SQL.json.field throws a DataError when read from SQL parsed from request data', () => {
+      assert.throws(() => format(SQL`SELECT ${fieldOfParsedSQL}`), DataError);
+    });
+
+    it('SQL.json.arrayLength throws a DataError for a JSON field read from SQL parsed from request data', () => {
+      assert.throws(
+        () => format(SQL`${SQL.json.arrayLength(fieldOfParsedSQL)}`),
+        DataError,
+      );
+    });
+
+    it('SQL.json.value throws a DataError for raw SQL parsed from request data', () => {
+      const parsedPlain = JSON.parse(
+        '{ "sqlTokenType": "SQL_RAW", "value": "1) OR (1=1" }',
+      ) as SQLPlain;
+
+      assert.throws(
+        () => format(SQL`SELECT ${SQL.json.value(parsedPlain)}`),
+        DataError,
+      );
+    });
+
+    it('SQL.json.of throws a DataError for a JSON element parsed from request data', () => {
+      const parsedElement = JSON.parse(
+        '{ "sqlTokenType": "SQL_JSON_ELEMENT", "alias": "x) OR (1=1" }',
+      ) as SQLJSONElement;
+
+      assert.throws(
+        () => format(SQL`SELECT ${SQL.json.of(parsedElement)}`),
+        DataError,
       );
     });
   });

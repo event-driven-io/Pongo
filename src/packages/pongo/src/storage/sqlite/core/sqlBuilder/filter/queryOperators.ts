@@ -2,13 +2,12 @@ import type { JSONSerializer } from '@event-driven-io/dumbo';
 import {
   JSONParam,
   SQL,
+  SQLJSONField,
   SQLLiteral,
   type JSONValueTypeName,
   type SQLJSONElement,
-  type SQLJSONField,
 } from '@event-driven-io/dumbo';
 import {
-  nonNegativeInteger,
   NotImplementedError,
   OperatorMap,
   type PongoDocument,
@@ -18,6 +17,7 @@ import {
   createFilterQueryBuilder,
   maxExpandedAllValues,
 } from '../../../../../core/collection/filters/filterQuery';
+import { nonNegativeInteger } from '../../../../../core/collection/aggregate';
 import {
   hasPosition,
   isPosition,
@@ -176,7 +176,7 @@ const membershipQuery = (
 };
 
 const childOf = (node: JSONValue, part: string): SQLJSONField =>
-  node.sqlTokenType === 'SQL_JSON_FIELD'
+  SQLJSONField.check(node)
     ? SQL.json.field(SQL`${node.source}`, [...node.path, part])
     : SQL.json.field(SQL`${node}`, [part]);
 

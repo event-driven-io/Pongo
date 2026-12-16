@@ -333,6 +333,9 @@ const emptySQL = /* @__PURE__ */ TokenizedSQLTypeId.from({
 }) as unknown as SQL;
 
 const mergeSQL = (sqls: SQL[], separator: string = ' '): SQL => {
+  if (!sqls.every(isTokenizedSQL))
+    throw new DataError('Expected SQL built by Dumbo');
+
   const parametrized = sqls
     .filter((sql) => !isEmpty(sql))
     .map((sql) => sql as unknown as TokenizedSQL);

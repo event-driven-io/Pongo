@@ -9,7 +9,6 @@ import {
 } from '@event-driven-io/dumbo';
 import {
   expectedVersionPredicate,
-  nonNegativeInteger,
   type DeleteOneOptions,
   type ExpectedDocumentVersion,
   type FindOptions,
@@ -27,7 +26,10 @@ import {
   type PongoLookupTargets,
   type PongoSort,
 } from '../../../../core';
-import { aggregateSQL } from '../../../../core/collection/aggregate';
+import {
+  aggregateSQL,
+  nonNegativeInteger,
+} from '../../../../core/collection/aggregate';
 import { declaredIndexesOf, filterQueryBuilder } from './filter';
 import { lookupDocuments } from './lookup';
 import { buildUpdateQuery } from './update';

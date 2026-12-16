@@ -1,8 +1,11 @@
-import { InvalidOperationError } from '../../../errors';
-import type {
-  AnyColumnTypeToken,
-  JSONFieldOptions,
-  SQLCollation,
+import { DataError, InvalidOperationError } from '../../../errors';
+import {
+  SQLToken,
+  TextToken,
+  VarcharToken,
+  type AnyColumnTypeToken,
+  type JSONFieldOptions,
+  type SQLCollation,
 } from '../../../sql';
 
 export type JSONPathIndexTargetOptions = JSONFieldOptions;
@@ -17,18 +20,19 @@ export type IndexTarget =
     }>
   | Readonly<{ targetType: 'jsonDocument'; columnName: string }>;
 
-const textColumnTypes = ['SQL_COLUMN_TEXT', 'SQL_COLUMN_VARCHAR'];
-
 export const jsonPathIndexTarget = (
   columnName: string,
   path: string | readonly string[],
   options: JSONPathIndexTargetOptions = {},
 ): IndexTarget => {
   const { type, collation } = options;
+  if (type !== undefined && !SQLToken.check(type))
+    throw new DataError('Expected an SQL token built by Dumbo');
   if (
     collation !== undefined &&
     type !== undefined &&
-    !textColumnTypes.includes(type.sqlTokenType)
+    !TextToken.check(type) &&
+    !VarcharToken.check(type)
   )
     throw new InvalidOperationError(
       `Collation applies only to text, but the index on "${columnName}" uses ${type.sqlTokenType}`,

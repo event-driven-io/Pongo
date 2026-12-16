@@ -324,7 +324,7 @@ describe('exposing a component as a plain frozen value', () => {
     ]);
   });
 
-  it('exposes a component as a plain value that a spread copy keeps whole', () => {
+  it('has no hidden fields other than the Dumbo type marker', () => {
     const migration = sqlMigration('root:001', [SQL`SELECT 1`]);
     const root = extensionWith('root', [migration]);
 

@@ -1,4 +1,8 @@
-import { InvalidOperationError, NotRegisteredError } from '../../errors';
+import {
+  DataError,
+  InvalidOperationError,
+  NotRegisteredError,
+} from '../../errors';
 import type {
   AutoIncrementSQLColumnToken,
   DefaultSQLColumnToken,
@@ -66,6 +70,8 @@ export const mapDefaultSQLColumnProcessors = (
       if (typeof token.type === 'string') {
         builder.addSQL(token.type);
       } else {
+        if (!SQLToken.check(token.type))
+          throw new DataError('Expected an SQL token built by Dumbo');
         const processor = processorsRegistry.get(token.type.sqlTokenType);
         if (processor === null) {
           throw new NotRegisteredError(

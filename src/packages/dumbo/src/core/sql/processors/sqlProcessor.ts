@@ -1,7 +1,7 @@
 import { DataError, NotRegisteredError } from '../../errors';
 import type { JSONSerializer } from '../../serializer';
 import type { ParametrizedSQLBuilder } from '../parametrizedSQL';
-import { TokenizedSQL } from '../tokenizedSQL';
+import { isTokenizedSQL, TokenizedSQL } from '../tokenizedSQL';
 import { SQLToken, type AnySQLToken } from '../tokens';
 import type { SQLValueMapper } from '../valueMappers';
 import type { SQLProcessorsReadonlyRegistry } from './sqlProcessorRegistry';
@@ -51,6 +51,8 @@ export const processSQL = (
   sql: TokenizedSQL,
   context: SQLProcessorContext,
 ): void => {
+  if (!isTokenizedSQL(sql)) throw new DataError('Expected SQL built by Dumbo');
+
   let tokenIndex = 0;
   for (const chunk of sql.sqlChunks) {
     if (chunk === TokenizedSQL.paramPlaceholder)
