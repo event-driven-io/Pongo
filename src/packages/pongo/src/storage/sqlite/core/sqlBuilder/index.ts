@@ -8,7 +8,6 @@ import {
 } from '@event-driven-io/dumbo';
 import {
   expectedVersionPredicate,
-  nonNegativeInteger,
   type PongoAggregationStage,
   type PongoLookupTargets,
   type PongoSort,
@@ -26,7 +25,10 @@ import {
   type WithIdAndVersion,
   type WithoutId,
 } from '../../../../core';
-import { aggregateSQL } from '../../../../core/collection/aggregate';
+import {
+  aggregateSQL,
+  nonNegativeInteger,
+} from '../../../../core/collection/aggregate';
 import { constructFilterQuery } from './filter';
 import { lookupDocuments } from './lookup';
 import { buildUpdateQuery } from './update';

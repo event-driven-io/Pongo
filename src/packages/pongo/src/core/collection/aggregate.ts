@@ -51,18 +51,22 @@ const bsonTypeName = (value: unknown): string =>
           ? 'bool'
           : typeof value;
 
-const count = (stage: '$limit' | '$skip', value: unknown): number => {
+export const nonNegativeInteger = (
+  name: string,
+  value: unknown,
+  argument: string = name,
+): number => {
   if (typeof value !== 'number')
     throw new PongoError(
-      `invalid argument to ${stage} stage: Expected a number in: ${stage}: ${JSON.stringify(value)}`,
+      `invalid argument to ${argument}: Expected a number in: ${name}: ${JSON.stringify(value)}`,
     );
   if (!Number.isInteger(value))
     throw new PongoError(
-      `invalid argument to ${stage} stage: Expected an integer: ${stage}: ${value}`,
+      `invalid argument to ${argument}: Expected an integer: ${name}: ${value}`,
     );
   if (value < 0)
     throw new PongoError(
-      `invalid argument to ${stage} stage: Expected a non-negative number in: ${stage}: ${value}`,
+      `invalid argument to ${argument}: Expected a non-negative number in: ${name}: ${value}`,
     );
   return value;
 };
@@ -90,10 +94,10 @@ const validated = (name: string, argument: unknown): void => {
         );
       return;
     case '$skip':
-      count(name, argument);
+      nonNegativeInteger(name, argument, `${name} stage`);
       return;
     case '$limit':
-      if (count(name, argument) === 0)
+      if (nonNegativeInteger(name, argument, `${name} stage`) === 0)
         throw new PongoError('the limit must be positive');
       return;
     case '$lookup': {

@@ -395,7 +395,7 @@ export const filterCases: FilterCase[] = [
     matches: [],
   },
   {
-    name: 'treats a whole filter that looks like SQL as field matches',
+    name: 'finds nothing when the whole filter is an object that looks like SQL',
     filter: forgedSQL as PongoFilter<FilterDocument>,
     documents: standardDocuments(),
     matches: [],

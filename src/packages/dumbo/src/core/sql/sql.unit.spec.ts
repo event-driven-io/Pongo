@@ -375,7 +375,31 @@ describe('SQL template', () => {
         assert.strictEqual(query, `SELECT * FROM t WHERE id = ${placeholder}`);
         assert.ok(!query.includes(`'nobody' OR 1=1`));
       });
+    });
 
+    it('isSQL, isTokenizedSQL, SQL.check.isSQL, SQLToken.check and SQLPlain.check return false for objects that look like SQL', () => {
+      for (const forged of [forgedSQL, forgedRawToken]) {
+        assert.strictEqual(isSQL(forged), false);
+        assert.strictEqual(isTokenizedSQL(forged), false);
+        assert.strictEqual(SQL.check.isSQL(forged), false);
+        assert.strictEqual(SQLToken.check(forged), false);
+        assert.strictEqual(SQLPlain.check(forged), false);
+      }
+    });
+
+    it('isSQL returns false for SQL copied through JSON', () => {
+      assert.strictEqual(
+        isSQL(JSON.parse(JSON.stringify(SQL`SELECT 1`))),
+        false,
+      );
+    });
+  });
+
+  describe('SQL built with Dumbo helpers', () => {
+    describe.each([
+      { database: 'PostgreSQL', formatter: pgFormatter, placeholder: '$1' },
+      { database: 'SQLite', formatter: sqliteFormatter, placeholder: '?' },
+    ])('on $database', ({ formatter, placeholder }) => {
       it('merges SQL built with the SQL helper into the outer statement', () => {
         const formatted = SQL.format(
           SQL`SELECT * FROM t WHERE ${SQL`id = ${1}`}`,
@@ -425,23 +449,6 @@ describe('SQL template', () => {
           'SELECT NOW()',
         );
       });
-    });
-
-    it('isSQL, isTokenizedSQL, SQL.check.isSQL, SQLToken.check and SQLPlain.check return false for objects that look like SQL', () => {
-      for (const forged of [forgedSQL, forgedRawToken]) {
-        assert.strictEqual(isSQL(forged), false);
-        assert.strictEqual(isTokenizedSQL(forged), false);
-        assert.strictEqual(SQL.check.isSQL(forged), false);
-        assert.strictEqual(SQLToken.check(forged), false);
-        assert.strictEqual(SQLPlain.check(forged), false);
-      }
-    });
-
-    it('isSQL returns false for SQL copied through JSON', () => {
-      assert.strictEqual(
-        isSQL(JSON.parse(JSON.stringify(SQL`SELECT 1`))),
-        false,
-      );
     });
 
     it('Object.keys and JSON.stringify of SQL list only __brand, sqlChunks and sqlTokens', () => {

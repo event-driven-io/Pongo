@@ -1,4 +1,5 @@
 import {
+  DataError,
   DefaultDatabaseSchemaName,
   InvalidOperationError,
   isDefaultDatabaseSchema,
@@ -6,6 +7,7 @@ import {
   processSQLToken,
   SQLIdentifier,
   SQLProcessor,
+  SQLToken,
   type SQLCollation,
   type SQLCreateSchema,
   type SQLDropIndex,
@@ -146,6 +148,8 @@ const jsonFieldExpression = (
   context: SQLProcessorContext,
 ): void => {
   const { builder } = context;
+  if (type !== undefined && !SQLToken.check(type))
+    throw new DataError('Expected an SQL token built by Dumbo');
   const typeName = type?.sqlTokenType;
   const addTextPath = () => {
     addSource();

@@ -9,7 +9,6 @@ import {
   type SQLJSONField,
 } from '@event-driven-io/dumbo';
 import {
-  nonNegativeInteger,
   NotImplementedError,
   OperatorMap,
   type PongoCollectionComponent,
@@ -20,6 +19,7 @@ import {
   createFilterQueryBuilder,
   maxExpandedAllValues,
 } from '../../../../../core/collection/filters/filterQuery';
+import { nonNegativeInteger } from '../../../../../core/collection/aggregate';
 import { branchPath, pathBranches } from './pathBranches';
 import { isPosition } from '../../../../../core/collection/fieldPaths';
 

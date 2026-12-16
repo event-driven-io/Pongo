@@ -1,4 +1,5 @@
 import {
+  DataError,
   InvalidOperationError,
   isTokenizedSQL,
   processSQL,
@@ -9,6 +10,7 @@ import {
   SQLJSONAsArray,
   SQLJSONIsType,
   SQLJSONKnownArray,
+  SQLPlain,
   type SQLJSONAppend,
   type SQLJSONIncrement,
   type SQLJSONCoalesce,
@@ -130,7 +132,8 @@ export const PostgreSQLJSONTextProcessor: SQLProcessor<SQLJSONText> =
     canHandle: 'SQL_JSON_TEXT',
     handle: ({ json }, { builder }) => {
       if (typeof json === 'string') builder.addParam(json);
-      else builder.addSQL(json.value);
+      else if (SQLPlain.check(json)) builder.addSQL(json.value);
+      else throw new DataError('Expected an SQL token built by Dumbo');
       builder.addSQL('::jsonb');
     },
   });

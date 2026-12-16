@@ -1,5 +1,3 @@
-import { PongoError } from '../errors';
-
 export const QueryOperators = {
   $eq: '$eq',
   $gt: '$gt',
@@ -26,9 +24,3 @@ export const isOperator = (key: string) => key.startsWith('$');
 
 export const hasOperators = (value: Record<string, unknown>) =>
   Object.keys(value).some(isOperator);
-
-export const nonNegativeInteger = (name: string, value: unknown): number => {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0)
-    throw new PongoError(`${name} must be a non-negative integer`);
-  return value;
-};

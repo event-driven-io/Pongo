@@ -2626,33 +2626,13 @@ describe('SQLite MongoDB Compatibility Tests', () => {
         forgedUpdate as PongoUpdate<FilterDocument>,
       );
 
-      assert.equal((await collection.findOne({ _id: '1' }))?.name, 'a');
+      assert.deepEqual(await namesById(collection), {
+        '1': 'a',
+        '2': 'b',
+        '3': 'c',
+      });
     });
 
-    it('still runs a filter written with the SQL helper', async () => {
-      const collection = await givenStandardCollection('real_sql_filter');
-
-      const found = await collection.find(SQL`_id = ${'2'}`);
-
-      assert.deepEqual(
-        found.map(({ _id }) => _id),
-        ['2'],
-      );
-    });
-
-    it('still runs an update written with the SQL helper', async () => {
-      const collection = await givenStandardCollection('real_sql_update');
-
-      await collection.updateOne(
-        { _id: '1' },
-        SQL`json_set(data, '$.name', 'hacked')`,
-      );
-
-      assert.equal((await collection.findOne({ _id: '1' }))?.name, 'hacked');
-    });
-  });
-
-  describe('Ids and values that contain SQL', () => {
     it('throws a DataError when _id $in or $nin gets an object instead of a list', async () => {
       const collection = await givenStandardCollection('forged_json_list');
 
@@ -2667,7 +2647,33 @@ describe('SQLite MongoDB Compatibility Tests', () => {
         );
       }
     });
+  });
 
+  describe('Filters and updates written with the SQL helper', () => {
+    it('finds documents with a filter written with the SQL helper', async () => {
+      const collection = await givenStandardCollection('real_sql_filter');
+
+      const found = await collection.find(SQL`_id = ${'2'}`);
+
+      assert.deepEqual(
+        found.map(({ _id }) => _id),
+        ['2'],
+      );
+    });
+
+    it('updates a document with an update written with the SQL helper', async () => {
+      const collection = await givenStandardCollection('real_sql_update');
+
+      await collection.updateOne(
+        { _id: '1' },
+        SQL`json_set(data, '$.name', 'hacked')`,
+      );
+
+      assert.equal((await collection.findOne({ _id: '1' }))?.name, 'hacked');
+    });
+  });
+
+  describe('Ids and values that contain quotes', () => {
     it('treats a filter value that contains a quote as plain text', async () => {
       const collection = await givenStandardCollection('quoted_filter_value');
 
@@ -2777,17 +2783,44 @@ describe('SQLite MongoDB Compatibility Tests', () => {
   });
 
   describe('$size, limit and skip values', () => {
-    const invalidCounts: unknown[] = [forgedSQL, -1, 1.5, '1'];
+    const invalidCounts = (name: string) => [
+      {
+        value: forgedSQL,
+        message: `invalid argument to ${name}: Expected a number in: ${name}: ${JSON.stringify(forgedSQL)}`,
+      },
+      {
+        value: -1,
+        message: `invalid argument to ${name}: Expected a non-negative number in: ${name}: -1`,
+      },
+      {
+        value: 1.5,
+        message: `invalid argument to ${name}: Expected an integer: ${name}: 1.5`,
+      },
+      {
+        value: '1',
+        message: `invalid argument to ${name}: Expected a number in: ${name}: "1"`,
+      },
+    ];
+
+    const rejectsWithPongoError = (
+      operation: Promise<unknown>,
+      message: string,
+    ) =>
+      assert.rejects(operation, (error: unknown) => {
+        assert.ok(error instanceof PongoError);
+        assert.equal(error.message, message);
+        return true;
+      });
 
     it('throws a PongoError when $size is not a whole number of 0 or more', async () => {
       const collection = await givenStandardCollection('invalid_size');
 
-      for (const size of invalidCounts)
-        await assert.rejects(
+      for (const { value, message } of invalidCounts('$size'))
+        await rejectsWithPongoError(
           collection.find({
-            tags: { $size: size },
+            tags: { $size: value },
           }),
-          PongoError,
+          message,
         );
     });
 
@@ -2802,16 +2835,16 @@ describe('SQLite MongoDB Compatibility Tests', () => {
     it('throws a PongoError when limit or skip is not a whole number of 0 or more', async () => {
       const collection = await givenStandardCollection('invalid_paging');
 
-      for (const value of invalidCounts) {
-        await assert.rejects(
+      for (const { value, message } of invalidCounts('limit'))
+        await rejectsWithPongoError(
           collection.find({}, { limit: value } as FindOptions),
-          PongoError,
+          message,
         );
-        await assert.rejects(
+      for (const { value, message } of invalidCounts('skip'))
+        await rejectsWithPongoError(
           collection.find({}, { skip: value } as FindOptions),
-          PongoError,
+          message,
         );
-      }
     });
 
     it('returns one page of documents for limit and skip', async () => {

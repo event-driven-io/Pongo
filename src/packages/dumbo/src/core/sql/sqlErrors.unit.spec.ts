@@ -1,4 +1,7 @@
+import assert from 'node:assert';
 import { describe, it } from 'vitest';
+import { DataError } from '../errors';
+import { pgFormatter } from '../../storage/postgresql/core/sql';
 import { sqliteFormatter } from '../../storage/sqlite/core/sql';
 import { assertThrowsDumboError } from '../../testing/errorAssertions';
 import { JSONSerializer } from '../serializer';
@@ -19,6 +22,7 @@ import {
   SQLIn,
   SQLTableReference,
   type SQLJSONList,
+  type TextToken,
 } from './tokens';
 import { SQLValueMapper } from './valueMappers';
 
@@ -234,6 +238,38 @@ describe('SQL typed errors', () => {
         expectedError,
       );
     });
+  });
+
+  describe('values parsed from request data', () => {
+    const parsedSQL = JSON.parse(
+      '{ "__brand": "tokenized-sql", "sqlChunks": ["1) OR (1=1"], "sqlTokens": [] }',
+    ) as SQL;
+
+    it('SQL.merge and SQL.concat throw a DataError for SQL parsed from request data', () => {
+      assert.throws(() => SQL.merge([SQL`SELECT 1`, parsedSQL]), DataError);
+      assert.throws(() => SQL.concat(SQL`SELECT 1`, parsedSQL), DataError);
+    });
+
+    it.each([
+      { database: 'PostgreSQL', formatter: pgFormatter },
+      { database: 'SQLite', formatter: sqliteFormatter },
+    ])(
+      'SQL.column throws a DataError on $database for a column type parsed from request data',
+      ({ formatter }) => {
+        const parsedType = JSON.parse(
+          '{ "sqlTokenType": "SQL_COLUMN_TEXT" }',
+        ) as TextToken;
+
+        assert.throws(
+          () =>
+            formatter.format(
+              SQL`CREATE TABLE t (${SQL.column({ name: 'a', type: parsedType })})`,
+              { serializer: JSONSerializer },
+            ),
+          DataError,
+        );
+      },
+    );
   });
 
   describe('value mappers', () => {
