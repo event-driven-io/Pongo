@@ -8,6 +8,7 @@ export default defineConfig({
       './vitest.unit.config.ts',
       './vitest.sqlite.config.ts',
       './vitest.postgresql.config.ts',
+      './vitest.duckdb.config.ts',
     ],
   },
 });

@@ -9,6 +9,10 @@ export default defineConfig({
     pool: 'forks',
     execArgv: ['--expose-gc'],
     include: ['**/*.int.spec.ts', '**/*.e2e.spec.ts'],
-    exclude: [...(shared.test?.exclude ?? []), '**/postgresql/**'],
+    exclude: [
+      ...(shared.test?.exclude ?? []),
+      '**/postgresql/**',
+      '**/duckdb/**',
+    ],
   },
 });

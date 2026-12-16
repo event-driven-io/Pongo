@@ -1,0 +1,279 @@
+import type {
+  DuckDBConnection as DuckDBClient,
+  DuckDBValue,
+} from '@duckdb/node-api';
+import { ResultReturnType } from '@duckdb/node-api';
+import {
+  BatchCommandNoChangesError,
+  createConnection,
+  databaseTransaction,
+  executeInNestedTransaction,
+  mapSQLQueryResult,
+  rejectSQLTimeouts,
+  sqlExecutor,
+  tracer,
+  transactionFactoryWithDbClient,
+} from '../../../core';
+import type {
+  BatchSQLCommandOptions,
+  Connection,
+  DatabaseConnectionOptions,
+  DatabaseTransaction,
+  DatabaseTransactionOptions,
+  DbClientTransactionContext,
+  DbSQLExecutor,
+  JSONSerializer,
+  QueryResult,
+  QueryResultRow,
+  SQL,
+  SQLQueryOptions,
+} from '../../../core';
+import { mapDuckDBError } from '../errors/errorMapper';
+import { duckdbFormatter } from '../sql/formatter';
+
+export type DuckDBDriverType = 'DuckDB:node-api';
+export const DuckDBDriverType: DuckDBDriverType = 'DuckDB:node-api';
+
+export type { DuckDBClient };
+
+export type DuckDBTransactionOptions = DatabaseTransactionOptions;
+
+export type DuckDBTransaction = DatabaseTransaction<
+  DuckDBConnection,
+  DuckDBTransactionOptions
+>;
+
+export type DuckDBConnection = Connection<
+  DuckDBConnection,
+  DuckDBDriverType,
+  DuckDBClient,
+  DuckDBTransaction,
+  DatabaseConnectionOptions<DuckDBDriverType, never, DuckDBTransactionOptions>
+>;
+
+export type DuckDBSQLExecutor = DbSQLExecutor<
+  DuckDBDriverType,
+  DuckDBClient,
+  never
+>;
+
+type StatementKind = 'query' | 'command';
+
+const runStatement = async <Result extends QueryResultRow>(
+  client: DuckDBClient,
+  sql: SQL,
+  kind: StatementKind,
+  serializer: JSONSerializer,
+  options: SQLQueryOptions | undefined,
+): Promise<QueryResult<Result>> => {
+  const { query, params } = duckdbFormatter.format(sql, { serializer });
+  tracer.info(kind === 'query' ? 'db:sql:query' : 'db:sql:command', {
+    query,
+    params,
+    debugSQL: duckdbFormatter.describe(sql, { serializer }),
+  });
+
+  try {
+    const reader =
+      params.length > 0
+        ? await client.runAndReadAll(query, params as DuckDBValue[])
+        : await client.runAndReadAll(query);
+
+    const changedRowsOnly =
+      kind === 'command' && reader.returnType === ResultReturnType.CHANGED_ROWS;
+    const rows = changedRowsOnly ? [] : (reader.getRowObjects() as Result[]);
+    const mappedRows = options?.mapping
+      ? rows.map((row) => mapSQLQueryResult(row, options.mapping!))
+      : rows;
+
+    return {
+      rowCount: kind === 'command' ? reader.rowsChanged : mappedRows.length,
+      rows: mappedRows,
+    };
+  } catch (error) {
+    tracer.error(
+      kind === 'query'
+        ? 'db:sql:batch_query:execute:error'
+        : 'db:sql:batch_command:execute:error',
+      { error },
+    );
+    throw mapDuckDBError(error);
+  }
+};
+
+const runStatements = async <Result extends QueryResultRow>(
+  client: DuckDBClient,
+  sqls: SQL[],
+  kind: StatementKind,
+  serializer: JSONSerializer,
+  options: BatchSQLCommandOptions | undefined,
+): Promise<QueryResult<Result>[]> => {
+  rejectSQLTimeouts(options?.timeouts);
+  const results: QueryResult<Result>[] = [];
+
+  for (let i = 0; i < sqls.length; i++) {
+    const result = await runStatement<Result>(
+      client,
+      sqls[i]!,
+      kind,
+      serializer,
+      options,
+    );
+    results.push(result);
+
+    if (
+      kind === 'command' &&
+      options?.assertChanges &&
+      (result.rowCount ?? 0) === 0
+    )
+      throw new BatchCommandNoChangesError(i);
+  }
+
+  return results;
+};
+
+export const duckdbSQLExecutor = ({
+  serializer,
+}: {
+  serializer: JSONSerializer;
+}): DuckDBSQLExecutor => ({
+  driverType: DuckDBDriverType,
+  query: async <Result extends QueryResultRow = QueryResultRow>(
+    client: DuckDBClient,
+    sql: SQL,
+    options?: SQLQueryOptions<never>,
+  ) =>
+    (
+      await runStatements<Result>(client, [sql], 'query', serializer, options)
+    )[0]!,
+  batchQuery: <Result extends QueryResultRow = QueryResultRow>(
+    client: DuckDBClient,
+    sqls: SQL[],
+    options?: SQLQueryOptions<never>,
+  ) => runStatements<Result>(client, sqls, 'query', serializer, options),
+  command: async <Result extends QueryResultRow = QueryResultRow>(
+    client: DuckDBClient,
+    sql: SQL,
+    options?: BatchSQLCommandOptions<never>,
+  ) =>
+    (
+      await runStatements<Result>(client, [sql], 'command', serializer, options)
+    )[0]!,
+  batchCommand: <Result extends QueryResultRow = QueryResultRow>(
+    client: DuckDBClient,
+    sqls: SQL[],
+    options?: BatchSQLCommandOptions<never>,
+  ) => runStatements<Result>(client, sqls, 'command', serializer, options),
+  formatter: duckdbFormatter,
+});
+
+const runTransactionStatement = async (
+  client: Promise<DuckDBClient>,
+  statement: string,
+): Promise<void> => {
+  try {
+    await (await client).run(statement);
+  } catch (error) {
+    throw mapDuckDBError(error);
+  }
+};
+
+const duckdbTransaction =
+  (connection: () => DuckDBConnection, serializer: JSONSerializer) =>
+  (
+    context: DbClientTransactionContext<DuckDBClient, DuckDBTransactionOptions>,
+  ): DuckDBTransaction => {
+    const { options, client } = context;
+    const allowNestedTransactions = options.allowNestedTransactions ?? false;
+
+    const commitOrRollBack = async () => {
+      try {
+        await runTransactionStatement(client, 'COMMIT');
+      } catch (commitError) {
+        await runTransactionStatement(client, 'ROLLBACK').catch(() => {});
+        throw commitError;
+      }
+    };
+
+    const lifecycle = databaseTransaction(
+      {
+        begin: () =>
+          runTransactionStatement(
+            client,
+            options.readonly
+              ? 'BEGIN TRANSACTION READ ONLY'
+              : 'BEGIN TRANSACTION',
+          ),
+        commit: commitOrRollBack,
+        rollback: () => runTransactionStatement(client, 'ROLLBACK'),
+      },
+      {
+        abort: options.abort,
+        allowNestedTransactions,
+        onTransactionFinished: context.onTransactionFinished,
+      },
+    );
+
+    const transaction: DuckDBTransaction = {
+      connection: connection(),
+      driverType: DuckDBDriverType,
+      begin: lifecycle.begin,
+      commit: lifecycle.commit,
+      rollback: lifecycle.rollback,
+      execute: sqlExecutor(duckdbSQLExecutor({ serializer }), {
+        connect: () => client,
+      }),
+      withTransaction: (handle, nestedOptions) =>
+        executeInNestedTransaction(transaction, handle, nestedOptions),
+      _transactionOptions: { ...options, allowNestedTransactions },
+    };
+
+    return transaction;
+  };
+
+export type DuckDBConnectionOptions = {
+  connect: () => Promise<DuckDBClient>;
+  serializer: JSONSerializer;
+  transactionOptions?: DuckDBTransactionOptions | undefined;
+};
+
+const closeClient = (client: DuckDBClient): Promise<void> => {
+  try {
+    client.closeSync();
+    return Promise.resolve();
+  } catch (error) {
+    return Promise.reject(mapDuckDBError(error));
+  }
+};
+
+export const duckdbConnection = (
+  options: DuckDBConnectionOptions,
+): DuckDBConnection =>
+  createConnection<DuckDBConnection>({
+    driverType: DuckDBDriverType,
+    connect: async () => {
+      try {
+        return await options.connect();
+      } catch (error) {
+        throw mapDuckDBError(error);
+      }
+    },
+    close: closeClient,
+    transactionFactory: (connect, connection) =>
+      transactionFactoryWithDbClient<
+        DuckDBConnection,
+        DuckDBTransactionOptions
+      >({
+        connect,
+        defaultOptions: options.transactionOptions,
+        initTransaction: duckdbTransaction(connection, options.serializer),
+      }),
+    executor: ({ serializer }) => duckdbSQLExecutor({ serializer }),
+    serializer: options.serializer,
+    connectionOptions: {
+      driverType: DuckDBDriverType,
+      ...(options.transactionOptions
+        ? { transactionOptions: options.transactionOptions }
+        : {}),
+    },
+  });

@@ -11,6 +11,7 @@ export default defineConfig({
       'packages/dumbo/vitest.unit.config.ts',
       'packages/dumbo/vitest.sqlite.config.ts',
       'packages/dumbo/vitest.postgresql.config.ts',
+      'packages/dumbo/vitest.duckdb.config.ts',
       'vitest.cloudflare.config.ts',
       'packages/pongo/vitest.unit.config.ts',
       'packages/pongo/vitest.sqlite.config.ts',
