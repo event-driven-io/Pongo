@@ -326,7 +326,7 @@ export const isSQL = (value: unknown): value is SQL => {
   return isTokenizedSQL(value);
 };
 
-const emptySQL = TokenizedSQLTypeId.from({
+const emptySQL = /* @__PURE__ */ TokenizedSQLTypeId.from({
   __brand: 'tokenized-sql',
   sqlChunks: [''],
   sqlTokens: [],

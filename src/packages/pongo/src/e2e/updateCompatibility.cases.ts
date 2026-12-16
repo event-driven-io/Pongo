@@ -277,12 +277,12 @@ export const knownDifferenceUpdateCases: RejectedUpdateCase[] = [
 
 export const forgedValueUpdateCases: UpdateCase[] = [
   {
-    name: 'stores a forged subquery in $set as data',
+    name: 'stores an object that looks like an SQL subquery in $set as plain data',
     update: { $set: { name: forgedSubquery } },
     expected: { name: forgedSubquery, count: 1, tags: ['x'], items: [] },
   },
   {
-    name: 'pushes a forged subquery as data',
+    name: 'pushes an object that looks like an SQL subquery as plain data',
     update: { $push: { tags: forgedSubquery } },
     expected: { name: 'a', count: 1, tags: ['x', forgedSubquery], items: [] },
   },

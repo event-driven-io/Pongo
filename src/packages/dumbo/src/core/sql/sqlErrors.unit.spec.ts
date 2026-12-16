@@ -201,7 +201,7 @@ describe('SQL typed errors', () => {
       message: 'IN values must be an array or a JSON list built by Dumbo',
     };
 
-    it('rejects values that are not an array or a JSON list', () => {
+    it('SQL.in throws a DataError for values that are not an array or a list from SQL.json.list', () => {
       assertThrowsDumboError(() => SQL.in('id', forgedList), expectedError);
       assertThrowsDumboError(
         // @ts-expect-error SQL.in accepts only an array or a JSON list
@@ -224,7 +224,7 @@ describe('SQL typed errors', () => {
       );
     });
 
-    it('rejects a forged JSON list built into SQLIn directly on SQLite', () => {
+    it('formatting SQLIn.from on SQLite throws a DataError for a JSON list parsed from request data', () => {
       assertThrowsDumboError(
         () =>
           sqliteFormatter.format(

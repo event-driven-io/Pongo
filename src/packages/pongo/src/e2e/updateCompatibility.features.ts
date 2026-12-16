@@ -72,7 +72,7 @@ export const testUpdateCompatibility = (
       },
     );
 
-    describe('forged SQL objects stored as data', () => {
+    describe('objects that look like SQL in updates', () => {
       it.each(forgedValueUpdateCases)('$name', async ({ update, expected }) => {
         const [document, ...others] = standardDocuments();
         if (options.reference)

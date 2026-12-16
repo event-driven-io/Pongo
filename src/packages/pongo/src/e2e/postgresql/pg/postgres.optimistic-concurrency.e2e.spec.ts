@@ -1692,8 +1692,8 @@ describe('MongoDB Compatibility Tests', () => {
     });
   });
 
-  describe('Forged expected version', () => {
-    it('does not run a forged expectedVersion', async () => {
+  describe('Expected version from request data', () => {
+    it('throws and leaves the document unchanged when expectedVersion is an object that looks like SQL', async () => {
       const documents = pongoDb.collection<FilterDocument>(
         'forged_expected_version',
       );

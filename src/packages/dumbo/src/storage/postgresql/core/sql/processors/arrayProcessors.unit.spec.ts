@@ -51,7 +51,7 @@ describe('PostgreSQL array processors', () => {
     );
   });
 
-  it('rejects a forged JSON list built into SQLIn directly', () => {
+  it('formatting SQLIn.from throws a DataError for a JSON list parsed from request data', () => {
     const forgedList = JSON.parse(
       '{ "sqlTokenType": "SQL_JSON_LIST", "values": ["1"], "alias": "l", "column": "v" }',
     ) as SQLJSONList;
