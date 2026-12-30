@@ -1,7 +1,11 @@
 import type { TypeId } from '../../typeId';
 import { withProps } from '../../utils/withProps';
 import type { TokenizedSQL } from '../tokenizedSQL';
-import type { AnyColumnTypeToken, JSONValueTypeName } from './columnTokens';
+import type {
+  AnyColumnTypeToken,
+  JSONValueTypeName,
+  SQLColumnToken,
+} from './columnTokens';
 import { isSQLToken, sqlToken } from './sqlTokenFactory';
 
 export type SQLToken<
@@ -53,6 +57,12 @@ export const haveSameTableReference = (
 ): boolean =>
   left.tableName === right.tableName &&
   left.databaseSchemaName === right.databaseSchemaName;
+
+export type SQLCreateTable = SQLToken<
+  'SQL_CREATE_TABLE',
+  { table: SQLTableReference; columns: ReadonlyArray<SQLColumnToken> }
+>;
+export const SQLCreateTable = sqlToken<SQLCreateTable>('SQL_CREATE_TABLE');
 
 export type SQLRenameTable = SQLToken<
   'SQL_RENAME_TABLE',
