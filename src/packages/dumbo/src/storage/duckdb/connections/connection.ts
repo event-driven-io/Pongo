@@ -16,6 +16,7 @@ import {
   InvalidOperationError,
   mapSQLQueryResult,
   rejectSQLTimeouts,
+  SQL,
   sqlExecutor,
   tracer,
   transactionFactoryWithDbClient,
@@ -32,7 +33,6 @@ import type {
   JSONSerializer,
   QueryResult,
   QueryResultRow,
-  SQL,
   SQLExecutorCapabilities,
   SQLQueryOptions,
 } from '../../../core';
@@ -41,6 +41,7 @@ import {
   mapDuckDBError,
 } from '../errors/errorMapper';
 import { duckdbFormatter } from '../sql/formatter';
+import { parseDuckDBQueryPlan, type DuckDBExplain } from './explain';
 import { bindParameters } from './parameters';
 
 export type DuckDBDriverType = 'DuckDB:node-api';
@@ -61,14 +62,19 @@ export type DuckDBConnection = Connection<
     DuckDBDriverType,
     DuckDBClient,
     DuckDBTransaction,
-    DatabaseConnectionOptions<DuckDBDriverType, never, DuckDBTransactionOptions>
+    DatabaseConnectionOptions<
+      DuckDBDriverType,
+      never,
+      DuckDBTransactionOptions
+    >,
+    DuckDBExplain
   >
 >;
 
 export type DuckDBSQLExecutor = DbSQLExecutor<
   DuckDBDriverType,
   DuckDBClient,
-  SQLExecutorCapabilities<never>
+  SQLExecutorCapabilities<never, DuckDBExplain>
 >;
 
 const convertValue: DuckDBValueConverter<unknown> = (value, type, converter) =>
@@ -181,6 +187,16 @@ export const duckdbSQLExecutor = ({
   serializer: JSONSerializer;
 }): DuckDBSQLExecutor => ({
   driverType: DuckDBDriverType,
+  explain: async (client, sql, options) => {
+    const [result] = await runStatements(
+      client,
+      [SQL`EXPLAIN (FORMAT json) ${sql}`],
+      'query',
+      serializer,
+      options,
+    );
+    return parseDuckDBQueryPlan(result!.rows);
+  },
   query: async <Result extends QueryResultRow = QueryResultRow>(
     client: DuckDBClient,
     sql: SQL,
