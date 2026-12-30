@@ -5,7 +5,14 @@ import {
 import assert from 'node:assert';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, it } from 'vitest';
-import { DataError, DumboError, SQL } from '../../../../core';
+import {
+  DataError,
+  DumboError,
+  ForeignKeyViolationError,
+  JSONSerializer,
+  QueryCanceledError,
+  SQL,
+} from '../../../../core';
 import { streamTests } from '../../../streamTests';
 import { pgPool, type PgNativePool } from '../connections';
 
@@ -129,6 +136,70 @@ describe('PostgreSQL', () => {
       assert.strictEqual(read, 5000);
     });
 
+    it('rejects when the write it streamed is refused at commit', async () => {
+      await pool.execute.command(
+        SQL`CREATE TABLE parents (id INT PRIMARY KEY);
+          CREATE TABLE children (id INT REFERENCES parents (id) DEFERRABLE INITIALLY DEFERRED);`,
+      );
+
+      await assert.rejects(
+        async () => {
+          for await (const _ of pool.execute.stream(
+            SQL`INSERT INTO children VALUES (1) RETURNING id`,
+          ));
+        },
+        (error) =>
+          DumboError.isInstanceOf(error, {
+            errorType: ForeignKeyViolationError.ErrorType,
+          }),
+      );
+      assert.deepStrictEqual(await settings(), clean);
+    });
+
+    it('streams on a pool that opens a new client each time', async () => {
+      const notPooled = pgPool({
+        connectionString: database.connectionString,
+        pooled: false,
+      });
+      try {
+        const sizes: number[] = [];
+        for await (const rows of notPooled.execute.stream(numbers))
+          sizes.push(rows.length);
+        assert.deepStrictEqual(sizes, [1000, 1000, 1000, 1000, 1000]);
+      } finally {
+        await notPooled.close();
+      }
+    });
+
+    it('keeps its timeout away from the statements the loop runs', async () => {
+      await pool.withTransaction(async ({ execute }) => {
+        for await (const _ of execute.stream(numbers, {
+          timeouts: { statementMS: 50 },
+        })) {
+          await execute.query(SQL`SELECT pg_sleep(0.1)`);
+          break;
+        }
+      });
+    });
+
+    it('stops a statement that takes longer than its timeout', async () => {
+      for (const stream of [
+        (sql: SQL) =>
+          pool.execute.stream(sql, { timeouts: { statementMS: 50 } }),
+        (sql: SQL) => pool.execute.stream(sql, { timeoutMS: 50 }),
+      ])
+        await assert.rejects(
+          async () => {
+            for await (const _ of stream(SQL`SELECT pg_sleep(1)`));
+          },
+          (error) =>
+            DumboError.isInstanceOf(error, {
+              errorType: QueryCanceledError.ErrorType,
+            }),
+        );
+      assert.deepStrictEqual(await settings(), clean);
+    });
+
     it('reports a lost connection instead of the failed cleanup', async () => {
       await assert.rejects(async () => {
         for await (const _ of pool.execute.stream(
@@ -138,6 +209,57 @@ describe('PostgreSQL', () => {
       }, /terminating connection/);
 
       assert.deepStrictEqual(await settings(), clean);
+    });
+
+    it('rejects when a value cannot be parsed and keeps the connection usable', async () => {
+      const failing = pgPool({
+        connectionString: `${database.connectionString}?application_name=failing-parser`,
+        serialization: {
+          serializer: {
+            ...JSONSerializer,
+            deserialize: () => assert.fail('wrong JSON'),
+          },
+        },
+      });
+      const documents = SQL`SELECT '{}'::jsonb AS data FROM generate_series(1, 5000)`;
+      try {
+        await assert.rejects(async () => {
+          for await (const _ of failing.execute.stream(documents));
+        }, /wrong JSON/);
+
+        await failing.withTransaction(async ({ execute }) => {
+          await assert.rejects(async () => {
+            for await (const _ of execute.stream(documents));
+          }, /wrong JSON/);
+
+          const { rows } = await execute.query(
+            SQL`SELECT count(*)::int AS cursors FROM pg_cursors`,
+          );
+          assert.deepStrictEqual(rows, [{ cursors: 0 }]);
+        });
+      } finally {
+        await failing.close();
+      }
+    });
+
+    it('reads everything first on a pg pool in pipeline mode', async () => {
+      const pipelinePool = new pg.Pool({
+        connectionString: database.connectionString,
+        pipeline: true,
+      });
+      const pipelined = pgPool({
+        connectionString: database.connectionString,
+        pool: pipelinePool,
+      });
+      try {
+        let read = 0;
+        for await (const rows of pipelined.execute.stream(numbers))
+          read += rows.length;
+        assert.strictEqual(read, 5000);
+      } finally {
+        await pipelined.close();
+        await pipelinePool.end();
+      }
     });
 
     it('reports an error in the mapping and closes the cursor', async () => {

@@ -1,73 +1,59 @@
 import pg from 'pg';
+import type { QueryResultRow } from '../../../../core';
 import type { PgClientOrPoolClient } from '../connections';
 
-type PgInternals = {
-  Result: new () => {
-    addFields: (fields: unknown[]) => void;
-    parseRow: (values: unknown[]) => unknown;
-  };
-  utils: { prepareValue: (value: unknown) => string | Buffer | null };
-};
-
-type PgWireConnection = {
-  parse: (message: { text: string }) => void;
-  bind: (message: { portal: string; values: unknown[] }) => void;
-  describe: (message: { type: 'P'; name: string }) => void;
-  execute: (message: { portal: string; rows: number }) => void;
-  close: (message: { type: 'P'; name: string }) => void;
-  sync: () => void;
-};
+const { prepareValue } = (
+  pg as unknown as {
+    utils: { prepareValue: (value: unknown) => string | Buffer | null };
+  }
+).utils;
 
 export type PgPortalBatch<Row> = { rows: Row[]; hasMore: boolean };
 
-export const pgPortal = <Row>(
+export const pgPortal = <Row extends QueryResultRow>(
   client: PgClientOrPoolClient,
   options: { name: string; batchSize: number },
 ) => {
-  const { Result, utils } = pg as unknown as PgInternals;
   const { name, batchSize } = options;
-  const result = new Result();
 
-  const send = (submit: (connection: PgWireConnection) => void) =>
+  const send = (submit: (connection: pg.Connection) => void) =>
     new Promise<PgPortalBatch<Row>>((resolve, reject) => {
-      const batch: PgPortalBatch<Row> = { rows: [], hasMore: false };
-      const request = {
-        _result: result,
-        callback: (error?: Error) => (error ? reject(error) : resolve(batch)),
-        submit: (connection: unknown) => {
-          submit(connection as PgWireConnection);
-          (connection as PgWireConnection).sync();
-        },
-        handleRowDescription: ({ fields }: { fields: unknown[] }) =>
-          result.addFields(fields),
-        handleDataRow: ({ fields }: { fields: unknown[] }) => {
-          batch.rows.push(result.parseRow(fields) as Row);
-        },
-        handlePortalSuspended: () => {
-          batch.hasMore = true;
-        },
-        handleCommandComplete: () => {},
-        handleEmptyQuery: () => {},
-        handleError: (error: Error) => request.callback(error),
-        handleReadyForQuery: () => request.callback(),
-      };
-      client.query(request);
+      let hasMore = false;
+      const query = new pg.Query<Row>({ text: '' }, (error, result) =>
+        error ? reject(error) : resolve({ rows: result.rows, hasMore }),
+      );
+      client.query(
+        Object.assign(query, {
+          submit: (connection: pg.Connection) => {
+            submit(connection);
+            connection.sync();
+          },
+          handlePortalSuspended: () => {
+            hasMore = true;
+          },
+        }),
+      );
     });
+
+  const readBatch = (connection: pg.Connection) => {
+    connection.describe({ type: 'P', name }, true);
+    connection.execute(
+      { portal: name, rows: batchSize as unknown as string },
+      true,
+    );
+  };
 
   return {
     open: (text: string, params: unknown[]) => {
-      const values = params.map(utils.prepareValue);
+      const values = params.map(prepareValue);
       return send((connection) => {
-        connection.parse({ text });
-        connection.bind({ portal: name, values });
-        connection.describe({ type: 'P', name });
-        connection.execute({ portal: name, rows: batchSize });
+        connection.parse({ name: '', text, types: [] }, true);
+        connection.bind({ portal: name, values }, true);
+        readBatch(connection);
       });
     },
-    next: () =>
-      send((connection) =>
-        connection.execute({ portal: name, rows: batchSize }),
-      ),
-    close: () => send((connection) => connection.close({ type: 'P', name })),
+    next: () => send(readBatch),
+    close: () =>
+      send((connection) => connection.close({ type: 'P', name }, true)),
   };
 };

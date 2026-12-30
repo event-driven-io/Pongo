@@ -25,7 +25,7 @@ import {
   type PgClientOrPoolClient,
   type PgTimeouts,
 } from '../connections';
-import { pgPortal } from './portal';
+import { pgPortal, type PgPortalBatch } from './portal';
 import { restoreTimeouts, setTimeouts } from './timeouts';
 
 export const isPgNativePool = (
@@ -166,7 +166,7 @@ export const pgSQLExecutor = ({
     sql: SQL,
     options?: SQLQueryOptions<PgTimeouts>,
   ): AsyncGenerator<Result[]> {
-    if (client.getTransactionStatus() !== 'T') {
+    if (client.pipeline || client.getTransactionStatus() !== 'T') {
       const [result] = await executeBatch<Result>(
         client,
         [sql],
@@ -188,35 +188,40 @@ export const pgSQLExecutor = ({
       name: `dumbo_stream_${++openedPortals}`,
       batchSize: streamBatchSize,
     });
-    let isOpen = false;
+    const readWithTimeouts = async (
+      read: () => Promise<PgPortalBatch<Result>>,
+    ) => {
+      const previous = await setTimeouts(client, options, serializer);
+      try {
+        return await read();
+      } finally {
+        await restoreTimeouts(
+          client,
+          previous,
+          serializer,
+          onTimeoutRestoreError,
+        );
+      }
+    };
     let hasFailed = false;
-    const previous = await setTimeouts(client, options, serializer);
     try {
-      let batch = await portal.open(query, params);
-      isOpen = true;
+      let batch = await readWithTimeouts(() => portal.open(query, params));
 
       while (batch.rows.length > 0) {
         yield options?.mapping
           ? batch.rows.map((row) => mapSQLQueryResult(row, options.mapping!))
           : batch.rows;
         if (!batch.hasMore) break;
-        batch = await portal.next();
+        batch = await readWithTimeouts(portal.next);
       }
     } catch (error) {
       hasFailed = true;
       tracer.error('db:sql:query:execute:error', { error });
       throw mapPostgresError(error);
     } finally {
-      if (isOpen)
-        await portal.close().catch((error) => {
-          if (!hasFailed) throw mapPostgresError(error);
-        });
-      await restoreTimeouts(
-        client,
-        previous,
-        serializer,
-        onTimeoutRestoreError,
-      );
+      await portal.close().catch((error) => {
+        if (!hasFailed) throw mapPostgresError(error);
+      });
     }
   }
 

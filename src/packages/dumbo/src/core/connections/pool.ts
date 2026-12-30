@@ -2,9 +2,11 @@ import { InvalidOperationError } from '../errors';
 import {
   executeInAmbientConnection,
   executeInNewConnection,
+  inBatches,
   sqlExecutorInAmbientConnection,
   rejectSQLTimeouts,
   sqlExecutorInNewConnection,
+  streamUntilAborted,
   type SQLQueryOptions,
   type WithSQLExecutor,
 } from '../execute';
@@ -310,13 +312,11 @@ export const createBoundedConnectionPool = <
         sql: SQL,
         opts?: SQLQueryOptions<InferTimeoutsFromConnection<ConnectionType>>,
       ) {
-        ensureOpen();
-        const connection = await guardMaxConnections.acquire(opts);
-        try {
-          yield* connection.execute.stream<Result>(sql, opts);
-        } finally {
-          guardMaxConnections.release(connection);
-        }
+        const { rows } = await executeWithPooledConnection(
+          (c) => c.execute.query<Result>(sql, opts),
+          opts,
+        );
+        yield* streamUntilAborted(inBatches(rows), opts);
       },
       command: (sql, opts) =>
         executeWithPooledConnection((c) => c.execute.command(sql, opts), opts),
