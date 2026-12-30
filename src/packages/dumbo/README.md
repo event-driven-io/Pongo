@@ -172,7 +172,7 @@ await withRetry(() =>
 );
 ```
 
-When two transactions insert the same new key at the same time, the later one can also fail with `IntegrityConstraintViolationError`, even with `ON CONFLICT`.
+When two transactions insert the same new key at the same time, the later one can also fail with `UniqueConstraintError`, even with `ON CONFLICT`.
 
 ### DuckDB migrations
 
