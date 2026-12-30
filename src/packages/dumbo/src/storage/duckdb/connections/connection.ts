@@ -1,7 +1,6 @@
 import type {
   DuckDBConnection as DuckDBClient,
   DuckDBResultReader,
-  DuckDBValue,
   DuckDBValueConverter,
 } from '@duckdb/node-api';
 import {
@@ -38,6 +37,7 @@ import type {
 } from '../../../core';
 import { mapDuckDBError } from '../errors/errorMapper';
 import { duckdbFormatter } from '../sql/formatter';
+import { bindParameters } from './parameters';
 
 export type DuckDBDriverType = 'DuckDB:node-api';
 export const DuckDBDriverType: DuckDBDriverType = 'DuckDB:node-api';
@@ -112,9 +112,10 @@ const runStatement = async <Result extends QueryResultRow>(
   });
 
   try {
+    const { values, types } = bindParameters(params);
     const reader =
       params.length > 0
-        ? await client.runAndReadAll(query, params as DuckDBValue[])
+        ? await client.runAndReadAll(query, values, types)
         : await client.runAndReadAll(query);
 
     const returnsRows =

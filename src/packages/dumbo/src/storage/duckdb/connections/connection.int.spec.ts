@@ -6,6 +6,7 @@ import {
   InvalidOperationError,
   SerializationError,
   SQL,
+  type SQLIn,
 } from '../../../core';
 import { duckdbPool, type DuckDBPool } from '../pool/pool';
 import type { DuckDBTransaction } from './connection';
@@ -244,4 +245,87 @@ it('a stored date is read back as the same date', async () => {
   );
 
   assert.deepStrictEqual(result.rows, [{ happened: at, happened_tz: at }]);
+});
+
+it('one INSERT writes many rows from arrays', async () => {
+  const at = new Date('2026-01-02T03:04:05.678Z');
+  await pool.execute.command(
+    SQL`CREATE TABLE readings (id INTEGER, sensor VARCHAR, taken TIMESTAMPTZ, value DOUBLE, total BIGINT, valid BOOLEAN, tags VARCHAR[], details JSON)`,
+  );
+
+  const inserted = await pool.execute.command(SQL`
+    INSERT INTO readings
+    SELECT unnest(${[1, 2]}), unnest(${[null, 'b']}), unnest(${[at, at]}), unnest(${[1, 2.5]}),
+      unnest(${[1n, 9007199254740993n]}), unnest(${[true, false]}), unnest(${[['x'], ['y', 'z']]}), unnest(${[{ unit: 'C' }, null]})
+  `);
+  const result = await pool.execute.query(
+    SQL`SELECT * FROM readings ORDER BY id`,
+  );
+
+  assert.strictEqual(inserted.rowCount, 2);
+  assert.deepStrictEqual(result.rows, [
+    {
+      id: 1,
+      sensor: null,
+      taken: at,
+      value: 1,
+      total: 1n,
+      valid: true,
+      tags: ['x'],
+      details: { unit: 'C' },
+    },
+    {
+      id: 2,
+      sensor: 'b',
+      taken: at,
+      value: 2.5,
+      total: 9007199254740993n,
+      valid: false,
+      tags: ['y', 'z'],
+      details: null,
+    },
+  ]);
+});
+
+it('SQL.in finds rows by a list of values and none by an empty list', async () => {
+  await pool.execute.command(
+    SQL`INSERT INTO t VALUES (1, 'a'), (2, 'b'), (3, 'c')`,
+  );
+  const idsIn = async (condition: SQLIn) =>
+    (
+      await pool.execute.query<{ id: bigint }>(
+        SQL`SELECT id FROM t WHERE ${condition} ORDER BY id`,
+      )
+    ).rows.map(({ id }) => id);
+
+  assert.deepStrictEqual(await idsIn(SQL.in('id', [1, 3, 5_000_000_000])), [
+    1n,
+    3n,
+  ]);
+  assert.deepStrictEqual(await idsIn(SQL.in('id', [2n])), [2n]);
+  assert.deepStrictEqual(await idsIn(SQL.in('name', ['b', null])), [2n]);
+  assert.deepStrictEqual(await idsIn(SQL.in('id', [])), []);
+});
+
+it('rows from the native appender commit and roll back with the transaction', async () => {
+  const append = (id: bigint) => async (transaction: DuckDBTransaction) => {
+    const client = await transaction.connection.open();
+    const appender = await client.createAppender('t');
+    appender.appendBigInt(id);
+    appender.appendVarchar('appended');
+    appender.endRow();
+    appender.closeSync();
+  };
+
+  await pool.withTransaction(append(1n));
+  await assert.rejects(
+    pool.withTransaction(async (transaction) => {
+      await append(2n)(transaction);
+      throw new Error('handler failed');
+    }),
+    /handler failed/,
+  );
+
+  const result = await pool.execute.query(SQL`SELECT * FROM t`);
+  assert.deepStrictEqual(result.rows, [{ id: 1n, name: 'appended' }]);
 });

@@ -83,6 +83,53 @@ const duckdb = duckdbPool({ fileName: 'app.duckdb', maxConnections: 7 });
 
 Each running query holds one of Node's worker threads, which file system calls also use. Node has 4 by default, so keep `maxConnections` below that number, or start Node with a higher `UV_THREADPOOL_SIZE`.
 
+### Loading and reading many rows
+
+DuckDB is built for a few large statements, not many small ones. An `INSERT` per row takes about 1 ms each, even inside one transaction. Send the rows as arrays, one per column, and `unnest` them in a single statement. This is about 200 times faster, and `RETURNING` and `ON CONFLICT` still work:
+
+```ts
+const users = [
+  { id: 1, name: 'Ann' },
+  { id: 2, name: 'Bob' },
+];
+
+await duckdb.execute.command(SQL`
+  INSERT INTO users (id, name)
+  SELECT unnest(${users.map(({ id }) => id)}), unnest(${users.map(({ name }) => name)})
+`);
+```
+
+For tens of thousands of rows, use DuckDB's appender. `connection.open()` gives the native connection, and the appended rows commit or roll back with the transaction:
+
+```ts
+await duckdb.withTransaction(async ({ connection }) => {
+  const client = await connection.open();
+  const appender = await client.createAppender('users');
+
+  for (const { id, name } of users) {
+    appender.appendInteger(id);
+    appender.appendVarchar(name);
+    appender.endRow();
+  }
+  appender.closeSync();
+});
+```
+
+`execute.query` reads the whole result into memory. For millions of rows, stream them in chunks from the native connection:
+
+```ts
+await duckdb.withConnection(async (connection) => {
+  const client = await connection.open();
+  const result = await client.stream('SELECT id, name FROM users');
+
+  for await (const rows of result.yieldRowObjectJs()) {
+    console.log(rows.length);
+  }
+});
+```
+
+Primary keys and indexes slow down loading, and DuckDB rarely needs them for reading. Add them to keep data correct, not to make queries faster.
+
 ### Result values
 
 | DuckDB type                                                  | JavaScript value              |
