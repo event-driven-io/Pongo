@@ -1,8 +1,12 @@
 import {
   DataError,
+  JSONBToken,
+  JSONToken,
   processSQLToken,
   SQLArray,
   SQLIdentifier,
+  SQLJSONElement,
+  SQLJSONField,
   SQLProcessor,
   type SQLIn,
 } from '../../../../core';
@@ -31,6 +35,13 @@ export const DuckDBArrayProcessor: SQLProcessor<SQLArray> = SQLProcessor({
   },
 });
 
+const isJSONColumn = (
+  column: SQLIn['column'],
+): column is SQLJSONField | SQLJSONElement =>
+  SQLJSONElement.check(column) ||
+  (SQLJSONField.check(column) &&
+    (JSONToken.check(column.type) || JSONBToken.check(column.type)));
+
 export const DuckDBInProcessor: SQLProcessor<SQLIn> = SQLProcessor({
   canHandle: 'SQL_IN',
   handle: ({ column, values, mode: requestedMode }, context) => {
@@ -41,6 +52,16 @@ export const DuckDBInProcessor: SQLProcessor<SQLIn> = SQLProcessor({
 
     if (values.value.length === 0) {
       builder.addParam(false);
+      return;
+    }
+
+    if (isJSONColumn(column)) {
+      processSQLToken(column, context);
+      builder.addSQL(' = ANY (CAST(');
+      builder.addParam(
+        values.value.map((value) => serializer.serialize(value)),
+      );
+      builder.addSQL(' AS JSON[]))');
       return;
     }
 

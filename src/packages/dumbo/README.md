@@ -209,6 +209,25 @@ await duckdb.execute.command(SQL`INSERT INTO orders (items) VALUES (${items})`);
 
 A `null` in an array of objects is stored as JSON `null`, also by `unnest`. To find such rows, compare with `'null'::JSON`, because `IS NULL` finds only SQL `NULL`.
 
+### Reading and changing JSON
+
+The `SQL.json` helpers also work on DuckDB. A number in a path is a position in an array or a key in an object:
+
+```ts
+await duckdb.execute.query(
+  SQL`SELECT ${SQL.json.field('data', 'address.city')} AS city FROM users
+      WHERE ${SQL.json.isType(SQL.json.field('data', 'tags'), 'value_type:json:array')}`,
+);
+
+await duckdb.execute.command(
+  SQL`UPDATE users SET data = ${SQL.json.set('data', 'address.city', 'Vienna')}`,
+);
+```
+
+`merge` works as on SQLite: it merges nested objects too, and a `null` removes the field. On PostgreSQL it replaces whole top-level fields and stores the `null`.
+
+`list`, `contains`, `matchesPath` and `pathValues` need PostgreSQL. On other databases they throw `NotRegisteredError`.
+
 ### Write conflicts
 
 DuckDB doesn't make writers wait for each other. When two transactions change the same row, or create the same table, the later one fails at once with `SerializationError`. Transactions that change different rows don't conflict. Dumbo doesn't retry for you, because only your code knows whether it's safe to run again. Run the whole transaction again, not only the failed statement:

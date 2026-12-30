@@ -16,6 +16,7 @@ import {
   DuckDBInProcessor,
   DuckDBJSONDocumentIndexTargetProcessor,
   DuckDBJSONPathTargetProcessor,
+  duckdbJSONProcessors,
   DuckDBLikeProcessor,
   DuckDBRenameIndexProcessor,
   DuckDBRenameTableProcessor,
@@ -29,6 +30,7 @@ const duckdbProcessorsRegistry = (): SQLProcessorsRegistry =>
     from: defaultProcessorsRegistry,
   })
     .register(duckdbColumnProcessors)
+    .register(...duckdbJSONProcessors)
     .register(
       DuckDBArrayProcessor,
       DuckDBInProcessor,
