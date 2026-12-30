@@ -73,7 +73,11 @@ for await (const users of pool.execute.stream<{ id: number; name: string }>(
 }
 ```
 
-`stream` works on every driver, takes the same options as `query` and gives the same values. When the loop ends, stops early or throws, Dumbo closes the stream. Until then, a stream on the pool keeps one connection, so the loop needs a second one to run other statements.
+`stream` works on every driver, takes the same options as `query` and gives the same values. When the loop ends, stops early or throws, Dumbo closes the stream. Pass one statement per stream.
+
+On PostgreSQL and DuckDB, a stream on the pool keeps one connection until it closes, so a loop that runs other statements on the pool needs a second one. When several such loops run at once, make the pool larger than the number of loops. If every connection belongs to a stream, all the loops wait for a free one and none can finish.
+
+On PostgreSQL, `timeouts` limit each batch the stream reads, not the time your loop takes or the statements it runs.
 
 Batch sizes vary, so don't rely on them.
 
