@@ -64,6 +64,32 @@ export type SQLCreateTable = SQLToken<
 >;
 export const SQLCreateTable = sqlToken<SQLCreateTable>('SQL_CREATE_TABLE');
 
+export type SQLSequenceReference = SQLToken<
+  'SQL_SEQUENCE_REFERENCE',
+  { databaseSchemaName: string; sequenceName: string }
+>;
+export const SQLSequenceReference = sqlToken<SQLSequenceReference>(
+  'SQL_SEQUENCE_REFERENCE',
+);
+
+export type SQLCreateSequence = SQLToken<
+  'SQL_CREATE_SEQUENCE',
+  {
+    sequence: SQLSequenceReference;
+    startWith?: number | bigint | undefined;
+    incrementBy?: number | bigint | undefined;
+  }
+>;
+export const SQLCreateSequence = sqlToken<SQLCreateSequence>(
+  'SQL_CREATE_SEQUENCE',
+);
+
+export type SQLNextValue = SQLToken<
+  'SQL_NEXT_VALUE',
+  { sequence: SQLSequenceReference }
+>;
+export const SQLNextValue = sqlToken<SQLNextValue>('SQL_NEXT_VALUE');
+
 export type SQLRenameTable = SQLToken<
   'SQL_RENAME_TABLE',
   {

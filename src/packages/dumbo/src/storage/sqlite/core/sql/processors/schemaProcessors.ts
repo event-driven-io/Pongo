@@ -7,6 +7,8 @@ import {
   SQLTableReference,
   type SQLCollation,
   type SQLCreateSchema,
+  type SQLCreateSequence,
+  type SQLNextValue,
   type SQLDropIndex,
   type SQLRenameIndex,
   type SQLImmutableTimestampFunctions,
@@ -150,6 +152,24 @@ export const SQLiteCreateSchemaProcessor: SQLProcessor<SQLCreateSchema> =
   SQLProcessor({
     canHandle: 'SQL_CREATE_SCHEMA',
     handle: () => {},
+  });
+
+const refuseSequence = (): never => {
+  throw new InvalidOperationError(
+    'SQLite has no sequences. Use an AutoIncrement column to number the rows of a table',
+  );
+};
+
+export const SQLiteCreateSequenceProcessor: SQLProcessor<SQLCreateSequence> =
+  SQLProcessor({
+    canHandle: 'SQL_CREATE_SEQUENCE',
+    handle: refuseSequence,
+  });
+
+export const SQLiteNextValueProcessor: SQLProcessor<SQLNextValue> =
+  SQLProcessor({
+    canHandle: 'SQL_NEXT_VALUE',
+    handle: refuseSequence,
   });
 
 export const SQLiteImmutableTimestampFunctionsProcessor: SQLProcessor<SQLImmutableTimestampFunctions> =

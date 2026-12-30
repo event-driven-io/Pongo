@@ -5,6 +5,7 @@ import {
 } from '@testcontainers/postgresql';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 import {
+  dumboSchema,
   schemaComponentMigrator,
   dumbo,
   InvalidOperationError,
@@ -30,6 +31,21 @@ const usersWithChangedSQL = schemaComponent('users', {
   ],
 });
 
+const position = dumboSchema.sequence('position', {
+  startWith: 100,
+  incrementBy: 10,
+});
+
+const tableWithPosition = <const Name extends string>(name: Name) =>
+  dumboSchema.table(name, {
+    sequences: { position },
+    columns: {
+      position: dumboSchema.column('position', SQL.column.type.BigInteger, {
+        default: position.nextValue,
+      }),
+    },
+  });
+
 describe('PostgreSQL schema component migrator', () => {
   let container: StartedPostgreSqlContainer;
   let pool: Dumbo;
@@ -51,7 +67,7 @@ describe('PostgreSQL schema component migrator', () => {
 
   beforeEach(async () => {
     await pool.execute.command(
-      SQL`DROP SCHEMA IF EXISTS ops CASCADE; DROP SCHEMA IF EXISTS alternate CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public;`,
+      SQL`DROP SCHEMA IF EXISTS ops CASCADE; DROP SCHEMA IF EXISTS crm CASCADE; DROP SCHEMA IF EXISTS alternate CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public;`,
     );
   });
 
@@ -68,6 +84,34 @@ describe('PostgreSQL schema component migrator', () => {
     });
 
     assert.equal(await tableExists(pool.execute, 'dmb_migrations'), false);
+  });
+
+  it('numbers the rows of two tables from the sequence they share', async () => {
+    const crm = dumboSchema.schema('crm', {
+      messages: tableWithPosition('messages'),
+      archive: tableWithPosition('archive'),
+    });
+    await schemaComponentMigrator({ pool, component: crm }).migrate();
+
+    const insert = async (table: string) =>
+      (
+        await pool.execute.command<{ position: bigint }>(
+          SQL`INSERT INTO crm.${SQL.identifier(table)} DEFAULT VALUES RETURNING position`,
+        )
+      ).rows[0]!.position;
+
+    assert.strictEqual(await insert('messages'), 100n);
+    assert.strictEqual(await insert('archive'), 110n);
+    const { rows } = await pool.execute.query(
+      SQL`SELECT ${position.withDatabaseSchemaName('crm').nextValue} AS next`,
+    );
+    assert.deepStrictEqual(rows, [{ next: 120n }]);
+
+    const again = await schemaComponentMigrator({
+      pool,
+      component: crm,
+    }).migrate();
+    assert.deepStrictEqual(again.applied, []);
   });
 
   it('accepts migrations that were applied', async () => {

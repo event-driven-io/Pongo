@@ -22,6 +22,7 @@ import {
   PostgreSQLJSONFieldProcessor,
   postgreSQLJSONProcessors,
   PostgreSQLJSONPathTargetProcessor,
+  PostgreSQLSequenceReferenceProcessor,
   PostgreSQLTableReferenceProcessor,
 } from '../processors';
 import reservedMap from './reserved';
@@ -39,6 +40,7 @@ const postgreSQLProcessorsRegistry = (): SQLProcessorsRegistry =>
       PostgreSQLLikeProcessor,
       PostgreSQLExpandSQLInProcessor,
       PostgreSQLTableReferenceProcessor,
+      PostgreSQLSequenceReferenceProcessor,
       PostgreSQLCreateSchemaProcessor,
       PostgreSQLRenameTableProcessor,
       PostgreSQLIndexReferenceProcessor,

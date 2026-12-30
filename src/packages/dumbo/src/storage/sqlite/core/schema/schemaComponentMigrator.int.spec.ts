@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'vitest';
 import {
+  dumboSchema,
   schemaComponentMigrator,
   dumbo,
   InvalidOperationError,
@@ -52,6 +53,25 @@ describe('SQLite schema component migrator', () => {
 
   afterEach(async () => {
     await pool.close();
+  });
+
+  it('refuses a sequence before it changes the database', async () => {
+    const position = dumboSchema.sequence('position');
+    const messages = dumboSchema.table('messages', {
+      sequences: { position },
+      columns: { id: dumboSchema.column('id', SQL.column.type.Integer) },
+    });
+
+    await assert.rejects(
+      schemaComponentMigrator({
+        pool,
+        component: schemaComponent('app', { components: [users, messages] }),
+      }).migrate(),
+      { message: /SQLite has no sequences/ },
+    );
+
+    assert.equal(await tableExists(pool.execute, 'users'), false);
+    assert.equal(await tableExists(pool.execute, 'dmb_migrations'), false);
   });
 
   describe('ensuring migrations', () => {

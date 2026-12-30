@@ -231,3 +231,46 @@ it('refuses an auto-increment column outside a declared table', async () => {
     /nextval/,
   );
 });
+
+const position = dumboSchema.sequence('position', {
+  startWith: 100,
+  incrementBy: 10,
+});
+
+const tableWithPosition = <const Name extends string>(name: Name) =>
+  dumboSchema.table(name, {
+    sequences: { position },
+    columns: {
+      position: dumboSchema.column('position', SQL.column.type.BigInteger, {
+        default: position.nextValue,
+      }),
+    },
+  });
+
+it('numbers the rows of two tables from the sequence they share', async () => {
+  const crm = dumboSchema.schema('crm', {
+    messages: tableWithPosition('messages'),
+    archive: tableWithPosition('archive'),
+  });
+  await schemaComponentMigrator({ pool, component: crm }).migrate();
+
+  const insert = async (table: string) =>
+    (
+      await pool.execute.command<{ position: bigint }>(
+        SQL`INSERT INTO crm.${SQL.identifier(table)} DEFAULT VALUES RETURNING position`,
+      )
+    ).rows[0]!.position;
+
+  assert.strictEqual(await insert('messages'), 100n);
+  assert.strictEqual(await insert('archive'), 110n);
+  const { rows } = await pool.execute.query(
+    SQL`SELECT ${position.withDatabaseSchemaName('crm').nextValue} AS next`,
+  );
+  assert.deepStrictEqual(rows, [{ next: 120n }]);
+
+  const again = await schemaComponentMigrator({
+    pool,
+    component: crm,
+  }).migrate();
+  assert.deepStrictEqual(again.applied, []);
+});

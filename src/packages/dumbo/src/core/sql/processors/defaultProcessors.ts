@@ -1,5 +1,13 @@
 import { DataError, NotRegisteredError } from '../../errors';
-import type { SQLCreateTable, SQLIn, SQLLiteral } from '../tokens';
+import type {
+  SQLCreateSequence,
+  SQLCreateTable,
+  SQLIn,
+  SQLLiteral,
+  SQLNextValue,
+  SQLSequenceReference,
+} from '../tokens';
+import { isDefaultDatabaseSchema } from '../defaultDatabaseSchemaName';
 import { SQLArray, SQLIdentifier, SQLJSONList } from '../tokens';
 import {
   processSQLToken,
@@ -101,4 +109,43 @@ export const CreateTableProcessor: SQLProcessor<SQLCreateTable> = SQLProcessor({
     });
     context.builder.addSQL(')');
   },
+});
+
+const sequenceName = (
+  { databaseSchemaName, sequenceName }: SQLSequenceReference,
+  { mapper }: SQLProcessorContext,
+): string =>
+  isDefaultDatabaseSchema(databaseSchemaName)
+    ? mapper.mapIdentifier(sequenceName)
+    : `${mapper.mapIdentifier(databaseSchemaName)}.${mapper.mapIdentifier(sequenceName)}`;
+
+export const SequenceReferenceProcessor: SQLProcessor<SQLSequenceReference> =
+  SQLProcessor({
+    canHandle: 'SQL_SEQUENCE_REFERENCE',
+    handle: (token: SQLSequenceReference, context: SQLProcessorContext) =>
+      context.builder.addSQL(sequenceName(token, context)),
+  });
+
+export const CreateSequenceProcessor: SQLProcessor<SQLCreateSequence> =
+  SQLProcessor({
+    canHandle: 'SQL_CREATE_SEQUENCE',
+    handle: (
+      { sequence, startWith, incrementBy }: SQLCreateSequence,
+      context: SQLProcessorContext,
+    ) => {
+      context.builder.addSQL('CREATE SEQUENCE IF NOT EXISTS ');
+      processSQLToken(sequence, context);
+      if (startWith !== undefined)
+        context.builder.addSQL(` START WITH ${startWith}`);
+      if (incrementBy !== undefined)
+        context.builder.addSQL(` INCREMENT BY ${incrementBy}`);
+    },
+  });
+
+export const NextValueProcessor: SQLProcessor<SQLNextValue> = SQLProcessor({
+  canHandle: 'SQL_NEXT_VALUE',
+  handle: ({ sequence }: SQLNextValue, context: SQLProcessorContext) =>
+    context.builder.addSQL(
+      `nextval('${sequenceName(sequence, context).replaceAll("'", "''")}')`,
+    ),
 });

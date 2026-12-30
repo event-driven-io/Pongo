@@ -292,6 +292,40 @@ When two components contain a migration with the same name and the same SQL, Dum
 
 A migrator is bound to one component and one history table. When either changes, create a new migrator.
 
+### Sequences
+
+`AutoIncrement`, `Serial` and `BigSerial` columns number the rows of one table and need no sequence of your own. Declare a sequence when tables share their numbers, or when you need another start or step. List it in the `sequences` of each table that uses it, next to `columns` and `indexes`, and take the column's default from `nextValue`:
+
+```ts
+import { dumboSchema, SQL } from '@event-driven-io/dumbo';
+
+const { column, schema, sequence, table } = dumboSchema;
+const { BigInteger } = SQL.column.type;
+
+const position = sequence('message_position', { startWith: 1, incrementBy: 1 });
+
+const messages = table('messages', {
+  sequences: { position },
+  columns: {
+    position: column('position', BigInteger, { default: position.nextValue }),
+  },
+});
+
+const crm = schema('crm', { messages });
+```
+
+Dumbo creates the sequence before the table, in the table's database schema. When several tables in one schema list the same sequence, Dumbo creates it once. Dropping a table keeps the sequence, because another table may still use it.
+
+`nextValue` also works in a query. Name the schema when the sequence isn't in the default one:
+
+```ts
+await pool.execute.query(
+  SQL`SELECT ${position.withDatabaseSchemaName('crm').nextValue} AS next`,
+);
+```
+
+Sequences work on PostgreSQL and DuckDB. SQLite has none, so `migrate()` throws `InvalidOperationError` there before it changes anything. Use an `AutoIncrement` column instead.
+
 ### Options
 
 `schemaComponentMigrator()` takes `pool` and `component`, and these optional settings:

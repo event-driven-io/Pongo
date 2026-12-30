@@ -19,6 +19,7 @@ import {
   type SQLJSONPathTarget,
   type SQLProcessorContext,
   type SQLRenameTable,
+  type SQLSequenceReference,
   type SQLTableReference,
 } from '../../../../../core';
 import { PostgreSQLJSON } from '../json';
@@ -59,6 +60,18 @@ export const PostgreSQLTableReferenceProcessor: SQLProcessor<SQLTableReference> 
   SQLProcessor({
     canHandle: 'SQL_TABLE_REFERENCE',
     handle: (token, context) => addTable(token, context, addObjectName),
+  });
+
+export const PostgreSQLSequenceReferenceProcessor: SQLProcessor<SQLSequenceReference> =
+  SQLProcessor({
+    canHandle: 'SQL_SEQUENCE_REFERENCE',
+    handle: ({ databaseSchemaName, sequenceName }, context) => {
+      if (!isDefaultDatabaseSchema(databaseSchemaName)) {
+        addObjectName(databaseSchemaName, context);
+        context.builder.addSQL('.');
+      }
+      addObjectName(sequenceName, context);
+    },
   });
 
 export const PostgreSQLRenameTableProcessor: SQLProcessor<SQLRenameTable> =

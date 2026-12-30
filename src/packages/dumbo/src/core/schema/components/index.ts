@@ -4,5 +4,6 @@ export * from './databaseSchema';
 export * from './extensions';
 export * from './index';
 export * from './relationships';
+export * from './sequence';
 export * from './table';
 export * from './tableIndex';

@@ -17,11 +17,15 @@ import {
   indexComponent,
   type IndexComponent,
   type SchemaExtensions,
+  sequenceComponent,
+  type SequenceComponent,
+  type SequenceComponentOptions,
   type TableColumns,
   tableComponent,
   type TableComponent,
   type TableIndexes,
   type TableRelationships,
+  type TableSequences,
   type ValidateDatabaseSchemas,
 } from '../components';
 import type { SQLObjectName } from '../objectName';
@@ -88,6 +92,12 @@ const dumboIndex = <
     ...options,
   });
 
+const dumboSequence = <const Name extends string>(
+  name: SQLObjectName<Name>,
+  options?: Pick<SequenceComponentOptions, 'startWith' | 'incrementBy'>,
+): SequenceComponent<Name> =>
+  sequenceComponent<Name>({ sequenceName: name, ...options });
+
 const dumboTable = <
   const Columns extends TableColumns = TableColumns,
   const TableName extends string = string,
@@ -103,6 +113,7 @@ const dumboTable = <
     primaryKey?: ReadonlyArray<Extract<keyof Columns, string>>;
     relationships?: Relationships;
     indexes?: Indexes;
+    sequences?: TableSequences;
     migrations?: () => ReadonlyArray<SQLMigration>;
   }> = {},
 ): TableComponent<Columns, TableName, Indexes, Relationships, Kind> =>
@@ -238,5 +249,6 @@ export const dumboSchema = {
   table: dumboTable,
   column: dumboColumn,
   index: dumboIndex,
+  sequence: dumboSequence,
   extension: extensionComponent,
 };

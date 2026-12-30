@@ -1,9 +1,12 @@
 import {
+  CreateSequenceProcessor,
   CreateTableProcessor,
   ExpandArrayProcessor,
   ExpandSQLInProcessor,
   FormatIdentifierProcessor,
   MapLiteralProcessor,
+  NextValueProcessor,
+  SequenceReferenceProcessor,
 } from './defaultProcessors';
 import { SQLProcessorsRegistry } from './sqlProcessorRegistry';
 
@@ -25,6 +28,9 @@ const globalDefaultProcessorsRegistry = () =>
       ExpandArrayProcessor,
       ExpandSQLInProcessor,
       CreateTableProcessor,
+      CreateSequenceProcessor,
+      SequenceReferenceProcessor,
+      NextValueProcessor,
     ));
 
 export const defaultProcessorsRegistry: SQLProcessorsRegistry = {

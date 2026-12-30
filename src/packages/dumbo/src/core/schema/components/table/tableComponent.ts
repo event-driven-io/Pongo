@@ -14,6 +14,7 @@ import {
 import { sqlMigration, type SQLMigration } from '../../sqlMigration';
 import type { AnyColumnSchemaComponent } from '../columns';
 import type { TableRelationships } from '../relationships/relationshipTypes';
+import type { SequenceComponent } from '../sequence';
 import type { AnyIndexComponent } from '../tableIndex';
 import { createTableSQL } from './createTableSQL';
 
@@ -51,6 +52,7 @@ const generatedTableMigrations = (
     fullName: SQLTableReference;
     kind?: string | undefined;
     columns: TableColumns;
+    sequences: TableSequences;
     renamedFrom?: SQLTableReference | undefined;
   }>,
 ): ReadonlyArray<SQLMigration> => {
@@ -77,6 +79,7 @@ const generatedTableMigrations = (
       createTableSQL({
         columns: table.columns,
         fullName: table.fullName,
+        sequences: table.sequences,
       }),
     ]),
   ];
@@ -84,6 +87,7 @@ const generatedTableMigrations = (
 
 export type TableColumns = Readonly<Record<string, AnyColumnSchemaComponent>>;
 export type TableIndexes = Readonly<Record<string, AnyIndexComponent>>;
+export type TableSequences = Readonly<Record<string, SequenceComponent>>;
 
 export type TableComponent<
   Columns extends TableColumns = TableColumns,
@@ -100,6 +104,7 @@ export type TableComponent<
     primaryKey: ReadonlyArray<Extract<keyof Columns, string>>;
     relationships: Relationships;
     indexes: Indexes;
+    sequences: TableSequences;
     withDatabaseSchemaName: (
       databaseSchemaName: string,
     ) => TableComponent<Columns, TableName, Indexes, Relationships, Kind>;
@@ -160,6 +165,7 @@ export type TableComponentOptions<
   primaryKey?: ReadonlyArray<Extract<keyof Columns, string>> | undefined;
   relationships?: Relationships | undefined;
   indexes?: Indexes | undefined;
+  sequences?: TableSequences | undefined;
   migrations?:
     ((fullName: SQLTableReference) => ReadonlyArray<SQLMigration>) | undefined;
   renamedFrom?: SQLTableReference | undefined;
@@ -196,15 +202,24 @@ export const tableComponent = <
     ...Object.values(columns),
     ...Object.values(indexes),
   ]);
-  const ownMigrations = () =>
-    options.migrations !== undefined
+  const sequences: TableSequences = Object.fromEntries(
+    Object.entries(options.sequences ?? {}).map(([key, sequence]) => [
+      key,
+      sequence.withDatabaseSchemaName(fullName.databaseSchemaName),
+    ]),
+  );
+  const ownMigrations = () => [
+    ...Object.values(sequences).flatMap((sequence) => sequence.migrations()),
+    ...(options.migrations !== undefined
       ? options.migrations(fullName)
       : generatedTableMigrations({
           fullName,
           kind: options.kind,
           columns,
+          sequences,
           renamedFrom: options.renamedFrom,
-        });
+        })),
+  ];
 
   const component: TableComponent<
     Columns,
@@ -226,6 +241,7 @@ export const tableComponent = <
     }) as Relationships,
     columns: schemaComponentMap(columns),
     indexes: schemaComponentMap(indexes),
+    sequences: schemaComponentMap(sequences),
     // spreading the receiver first keeps the properties outer factories
     // added to it, as Pongo does for its collection components
     withDatabaseSchemaName(databaseSchemaName: string) {

@@ -9,17 +9,23 @@ import type {
   SQLColumnToken,
   SQLColumnTypeTokens,
 } from '../tokens';
-import { SQLIdentifier, SQLPlain, SQLToken } from '../tokens';
-import { SQLProcessor, type SQLProcessorContext } from './sqlProcessor';
+import { SQLIdentifier, SQLNextValue, SQLPlain, SQLToken } from '../tokens';
+import {
+  processSQLToken,
+  SQLProcessor,
+  type SQLProcessorContext,
+} from './sqlProcessor';
 
 export type DefaultSQLColumnProcessors = {
   [key in keyof SQLColumnTypeTokens]: SQLProcessor<SQLColumnTypeTokens[key]>;
 } & { Column: SQLProcessor<SQLColumnToken> };
 
-const inlineDefault = (
-  value: unknown,
-  { builder, serializer }: SQLProcessorContext,
-): void => {
+const inlineDefault = (value: unknown, context: SQLProcessorContext): void => {
+  const { builder, serializer } = context;
+  if (SQLNextValue.check(value)) {
+    processSQLToken(value, context);
+    return;
+  }
   if (SQLPlain.check(value)) {
     builder.addSQL(value.value);
     return;
