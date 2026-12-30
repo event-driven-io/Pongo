@@ -559,7 +559,16 @@ export const transactionFactoryWithAsyncAmbientConnection = <
         },
         begin: async () => {
           const tx = await ensureConnection();
-          return tx.begin();
+          try {
+            return await tx.begin();
+          } catch (error) {
+            const connection = conn!;
+            conn = null;
+            innerTx = null;
+            connectingPromise = null;
+            await close(connection);
+            throw error;
+          }
         },
         commit: async () => {
           if (!innerTx) {
