@@ -43,6 +43,21 @@ describe('DuckDB timeout options', () => {
     assert.equal(hasRun, false);
   });
 
+  it('gives the connection back when a transaction refuses to begin', async () => {
+    const single = duckdbPool({ fileName: ':memory:', maxConnections: 1 });
+    try {
+      // @ts-expect-error DuckDB has no timeouts
+      const transaction = single.transaction({ timeouts });
+      await assert.rejects(transaction.begin(), InvalidOperationError);
+
+      const { rows } = await single.execute.query(SQL`SELECT 1 AS one`);
+      assert.deepEqual(rows, [{ one: 1 }]);
+      await transaction.rollback();
+    } finally {
+      await single.close({ force: true });
+    }
+  });
+
   it('rejects timeouts for a nested transaction', async () => {
     await assert.rejects(
       pool.withTransaction(
