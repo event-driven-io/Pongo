@@ -75,13 +75,15 @@ for await (const users of pool.execute.stream<{ id: number; name: string }>(
 
 `stream` works on every driver, takes the same options as `query` and gives the same values. When the loop ends, stops early or throws, Dumbo closes the stream. Until then, a stream on the pool keeps one connection, so the loop needs a second one to run other statements.
 
-Batch sizes vary, so don't rely on them. Use `stream` only to read.
+Batch sizes vary, so don't rely on them.
+
+Use `stream` to read. Only PostgreSQL can also stream the rows of a statement that changes data, such as `DELETE … RETURNING`. It makes the whole change before it gives the first batch, so stopping the loop early doesn't undo it.
 
 Where a database can't read in parts, `stream` falls back to reading the whole result first and then gives it in batches. Your code still works, but uses as much memory as `query`:
 
 | Driver                | `pool.execute.stream`  | In a transaction       | On a connection you hold |
 | --------------------- | ---------------------- | ---------------------- | ------------------------ |
-| PostgreSQL            | reads everything first | reads everything first | reads everything first   |
+| PostgreSQL            | reads in parts         | reads in parts         | reads everything first   |
 | DuckDB                | reads in parts         | reads everything first | reads everything first   |
 | SQLite and Cloudflare | reads everything first | reads everything first | reads everything first   |
 

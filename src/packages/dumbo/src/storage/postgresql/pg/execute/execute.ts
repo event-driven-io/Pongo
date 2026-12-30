@@ -2,7 +2,9 @@ import pg from 'pg';
 import type { JSONSerializer, SQL } from '../../../../core';
 import {
   BatchCommandNoChangesError,
+  inBatches,
   mapSQLQueryResult,
+  streamBatchSize,
   tracer,
   type BatchSQLCommandOptions,
   type DbSQLExecutor,
@@ -23,6 +25,7 @@ import {
   type PgClientOrPoolClient,
   type PgTimeouts,
 } from '../connections';
+import { pgPortal } from './portal';
 import { restoreTimeouts, setTimeouts } from './timeouts';
 
 export const isPgNativePool = (
@@ -66,6 +69,8 @@ export type PgSQLExecutor = DbSQLExecutor<
   PgClientOrPoolClient,
   SQLExecutorCapabilities<PgTimeouts, PostgreSQLExplain>
 >;
+
+let openedPortals = 0;
 
 export const pgSQLExecutor = ({
   serializer,
@@ -156,6 +161,65 @@ export const pgSQLExecutor = ({
     return results;
   }
 
+  async function* stream<Result extends QueryResultRow = QueryResultRow>(
+    client: PgClientOrPoolClient,
+    sql: SQL,
+    options?: SQLQueryOptions<PgTimeouts>,
+  ): AsyncGenerator<Result[]> {
+    if (client.getTransactionStatus() !== 'T') {
+      const [result] = await executeBatch<Result>(
+        client,
+        [sql],
+        'query',
+        options,
+      );
+      yield* inBatches(result!.rows);
+      return;
+    }
+
+    const { query, params } = pgFormatter.format(sql, { serializer });
+    tracer.info('db:sql:query', {
+      query,
+      params,
+      debugSQL: pgFormatter.describe(sql, { serializer }),
+    });
+
+    const portal = pgPortal<Result>(client, {
+      name: `dumbo_stream_${++openedPortals}`,
+      batchSize: streamBatchSize,
+    });
+    let isOpen = false;
+    let hasFailed = false;
+    const previous = await setTimeouts(client, options, serializer);
+    try {
+      let batch = await portal.open(query, params);
+      isOpen = true;
+
+      while (batch.rows.length > 0) {
+        yield options?.mapping
+          ? batch.rows.map((row) => mapSQLQueryResult(row, options.mapping!))
+          : batch.rows;
+        if (!batch.hasMore) break;
+        batch = await portal.next();
+      }
+    } catch (error) {
+      hasFailed = true;
+      tracer.error('db:sql:query:execute:error', { error });
+      throw mapPostgresError(error);
+    } finally {
+      if (isOpen)
+        await portal.close().catch((error) => {
+          if (!hasFailed) throw mapPostgresError(error);
+        });
+      await restoreTimeouts(
+        client,
+        previous,
+        serializer,
+        onTimeoutRestoreError,
+      );
+    }
+  }
+
   return {
     driverType: PgDriverType,
     explain: async (client, sql, options) => {
@@ -186,6 +250,7 @@ export const pgSQLExecutor = ({
       sqls: SQL[],
       options: SQLQueryOptions<PgTimeouts> | undefined,
     ) => executeBatch<Result>(client, sqls, 'query', options),
+    stream,
     command: async <Result extends QueryResultRow = QueryResultRow>(
       client: PgClientOrPoolClient,
       sql: SQL,
