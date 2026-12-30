@@ -1,4 +1,5 @@
 import {
+  CreateTableProcessor,
   ExpandArrayProcessor,
   ExpandSQLInProcessor,
   FormatIdentifierProcessor,
@@ -23,6 +24,7 @@ const globalDefaultProcessorsRegistry = () =>
       MapLiteralProcessor,
       ExpandArrayProcessor,
       ExpandSQLInProcessor,
+      CreateTableProcessor,
     ));
 
 export const defaultProcessorsRegistry: SQLProcessorsRegistry = {

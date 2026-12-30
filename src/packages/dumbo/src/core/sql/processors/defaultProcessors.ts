@@ -1,5 +1,5 @@
 import { DataError, NotRegisteredError } from '../../errors';
-import type { SQLIn, SQLLiteral } from '../tokens';
+import type { SQLCreateTable, SQLIn, SQLLiteral } from '../tokens';
 import { SQLArray, SQLIdentifier, SQLJSONList } from '../tokens';
 import {
   processSQLToken,
@@ -84,4 +84,21 @@ export const MapLiteralProcessor: SQLProcessor<SQLLiteral> = SQLProcessor({
     token: SQLLiteral,
     { builder, mapper, serializer }: SQLProcessorContext,
   ) => builder.addParam(mapper.mapValue(token.value, serializer)),
+});
+
+export const CreateTableProcessor: SQLProcessor<SQLCreateTable> = SQLProcessor({
+  canHandle: 'SQL_CREATE_TABLE',
+  handle: (
+    { table, columns }: SQLCreateTable,
+    context: SQLProcessorContext,
+  ) => {
+    context.builder.addSQL('CREATE TABLE IF NOT EXISTS ');
+    processSQLToken(table, context);
+    context.builder.addSQL(' (');
+    columns.forEach((column, index) => {
+      if (index > 0) context.builder.addSQL(', ');
+      processSQLToken(column, context);
+    });
+    context.builder.addSQL(')');
+  },
 });
