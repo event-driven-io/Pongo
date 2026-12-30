@@ -132,6 +132,22 @@ export const streamTests = <ConnectionType extends AnyConnection>(options: {
       assert.deepStrictEqual(rows, [{ id: lastId }]);
     });
 
+    it('sees uncommitted rows in a transaction the caller begins and commits', async () => {
+      const lastId = itemCount + 1;
+      const transaction = pool.transaction();
+      await transaction.begin();
+      await transaction.execute.command(
+        SQL`INSERT INTO stream_items VALUES (${lastId}, 'uncommitted')`,
+      );
+      const { ids } = await read(transaction.execute.stream<Item>(allItems));
+      await transaction.execute.command(
+        SQL`DELETE FROM stream_items WHERE id = ${lastId}`,
+      );
+      await transaction.commit();
+
+      assert.deepStrictEqual(ids, [...everyId, lastId]);
+    });
+
     it('reads two streams at once in a transaction and on a connection', async () => {
       const readTwice = (execute: ConnectionType['execute']) =>
         Promise.all([
