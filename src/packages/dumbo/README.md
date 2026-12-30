@@ -174,6 +174,16 @@ await withRetry(() =>
 
 When two transactions insert the same new key at the same time, the later one can also fail with `IntegrityConstraintViolationError`, even with `ON CONFLICT`.
 
+### DuckDB migrations
+
+[Schema migrations](#schema-migrations) work on DuckDB, with these differences:
+
+- `AutoIncrement`, `Serial` and `BigSerial` columns of a declared table take their values from a sequence that Dumbo creates with the table, such as `users_id_seq`. In your own `CREATE TABLE`, create the sequence and use `DEFAULT nextval('users_id_seq')`.
+- DuckDB can't index values inside JSON, so JSON path and JSON document indexes throw `InvalidOperationError`. Store the value in its own column and index that.
+- DuckDB can't rename a table that has indexes. Drop the indexes first and create them again after.
+- There is no migration lock. When two migrations run at once, one of them fails with `SerializationError` and changes nothing. Run it again.
+- `VARCHAR(100)` is accepted, but DuckDB doesn't check the length.
+
 ## Schema migrations
 
 Describe your schema as a schema component, bind it to a pool with `schemaComponentMigrator()`, and migrate:
