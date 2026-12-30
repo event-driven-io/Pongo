@@ -15,3 +15,28 @@ it('formats parameters as $1, $2 in order and keeps their values', () => {
   );
   assert.deepStrictEqual(params, ['a', 2, null, 3n]);
 });
+
+const format = (sql: SQL) =>
+  duckdbFormatter.format(sql, { serializer: JSONSerializer });
+
+it('sends an array as one parameter', () => {
+  assert.deepStrictEqual(format(SQL`SELECT unnest(${[1, 2, 3]})`), {
+    query: 'SELECT unnest($1)',
+    params: [[1, 2, 3]],
+  });
+});
+
+it('compares a column with a list of values', () => {
+  assert.deepStrictEqual(format(SQL`${SQL.in('id', [1, 2])}`), {
+    query: 'id = ANY ($1)',
+    params: [[1, 2]],
+  });
+  assert.deepStrictEqual(
+    format(SQL`${SQL.in('id', [1, 2], { mode: 'params' })}`),
+    { query: 'id IN ($1, $2)', params: [1, 2] },
+  );
+  assert.deepStrictEqual(format(SQL`${SQL.in('id', [])}`), {
+    query: '$1',
+    params: [false],
+  });
+});
