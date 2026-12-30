@@ -1,6 +1,6 @@
 # Dumbo
 
-Dumbo provides relational database connections, SQL queries, and schema migrations for PostgreSQL and SQLite, including sqlite3, Cloudflare D1, and Durable Object storage.
+Dumbo provides relational database connections, SQL queries, and schema migrations for PostgreSQL, SQLite (including sqlite3, Cloudflare D1, and Durable Object storage), and DuckDB.
 
 ## Timeouts
 
@@ -60,6 +60,28 @@ Cloudflare D1 and Durable Object SQLite have no timeout settings. Their types ha
 - Single-value options: `timeoutMS` and `lockTimeoutMS` on queries and commands, `statementTimeoutMS` on transactions, and `migrationTimeoutMS` and `lockTimeoutMS` on migrators set the same PostgreSQL settings. When both forms set the same value, `timeouts` wins.
 
 To type the options yourself, pass the driver's timeout type, such as `SQLQueryOptions<PgTimeouts>`. Without it, `SQLQueryOptions` and the other common option types have no `timeouts` fields. Options inferred from a pool already have its timeout fields.
+
+## DuckDB
+
+Install `@duckdb/node-api` next to Dumbo and open a pool on a file or on `:memory:`:
+
+```ts
+import { duckdbPool } from '@event-driven-io/dumbo/duckdb';
+
+const duckdb = duckdbPool({ fileName: 'app.duckdb' });
+```
+
+Pools opened on the same file in one process share one DuckDB instance, so they see each other's writes. Give them the same options: DuckDB refuses to open a file twice with different ones, such as a read-only pool next to a writable one. Another process can't open the file while a writable pool is open. Each `:memory:` pool has its own database.
+
+### Connections
+
+A pool runs up to 3 operations at once, each on its own connection, and the others wait. Change the limit with `maxConnections`:
+
+```ts
+const duckdb = duckdbPool({ fileName: 'app.duckdb', maxConnections: 7 });
+```
+
+Each running query holds one of Node's worker threads, which file system calls also use. Node has 4 by default, so keep `maxConnections` below that number, or start Node with a higher `UV_THREADPOOL_SIZE`.
 
 ## Schema migrations
 

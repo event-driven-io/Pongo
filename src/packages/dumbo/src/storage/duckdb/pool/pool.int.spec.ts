@@ -710,6 +710,141 @@ describe('file lock', () => {
   });
 });
 
+describe('several pools in one process', () => {
+  it(
+    'pools on the same file see and keep each other rows',
+    withDeadline,
+    async () => {
+      const first = duckdbPool({ fileName });
+      const second = duckdbPool({ fileName });
+
+      try {
+        await createTable(first);
+        assert.deepStrictEqual(await readRows(second), []);
+
+        await first.execute.command(SQL`INSERT INTO t VALUES (1, 'a')`);
+        await second.execute.command(SQL`INSERT INTO t VALUES (2, 'b')`);
+
+        const bothRows = [
+          { id: 1n, name: 'a' },
+          { id: 2n, name: 'b' },
+        ];
+        assert.deepStrictEqual(await readRows(first), bothRows);
+        assert.deepStrictEqual(await readRows(second), bothRows);
+      } finally {
+        await first.close();
+        await second.close();
+      }
+
+      const reopened = duckdbPool({ fileName });
+      try {
+        assert.strictEqual((await readRows(reopened)).length, 2);
+      } finally {
+        await reopened.close();
+      }
+    },
+  );
+
+  it(
+    'closing one pool leaves another pool on the same file usable',
+    withDeadline,
+    async () => {
+      const first = duckdbPool({ fileName });
+      const second = duckdbPool({ fileName });
+
+      try {
+        await createTable(first);
+        await readRows(second);
+        await first.close();
+
+        await second.execute.command(SQL`INSERT INTO t VALUES (1, 'a')`);
+        assert.deepStrictEqual(await readRows(second), [{ id: 1n, name: 'a' }]);
+      } finally {
+        await first.close();
+        await second.close();
+      }
+    },
+  );
+
+  it('in-memory pools do not share tables', withDeadline, async () => {
+    const first = duckdbPool({ fileName: ':memory:' });
+    const second = duckdbPool({ fileName: ':memory:' });
+
+    try {
+      await createTable(first);
+      await createTable(second);
+      await first.execute.command(SQL`INSERT INTO t VALUES (1, 'a')`);
+
+      assert.deepStrictEqual(await readRows(second), []);
+    } finally {
+      await first.close();
+      await second.close();
+    }
+  });
+});
+
+describe('connection limit', () => {
+  const mostTransactionsAtOnce = async (pool: DuckDBPool) => {
+    let running = 0;
+    let most = 0;
+
+    await Promise.all(
+      Array.from({ length: 10 }, () =>
+        pool.withTransaction(async (transaction) => {
+          most = Math.max(most, ++running);
+          await transaction.execute.query(SQL`SELECT 1`);
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          running--;
+        }),
+      ),
+    );
+
+    return most;
+  };
+
+  it('runs three transactions at once by default', withDeadline, async () => {
+    const pool = duckdbPool({ fileName });
+
+    try {
+      assert.strictEqual(await mostTransactionsAtOnce(pool), 3);
+    } finally {
+      await pool.close();
+    }
+  });
+
+  it(
+    'runs as many transactions at once as maxConnections allows',
+    withDeadline,
+    async () => {
+      const pool = duckdbPool({ fileName, maxConnections: 5 });
+
+      try {
+        assert.strictEqual(await mostTransactionsAtOnce(pool), 5);
+      } finally {
+        await pool.close();
+      }
+    },
+  );
+
+  it('connects again after a failed connection', withDeadline, async () => {
+    const lateDirectory = path.join(directory, 'late');
+    const pool = duckdbPool({
+      fileName: path.join(lateDirectory, 'test.duckdb'),
+      maxConnections: 1,
+    });
+
+    try {
+      await assert.rejects(pool.execute.query(SQL`SELECT 1`));
+      fs.mkdirSync(lateDirectory);
+
+      const result = await pool.execute.query(SQL`SELECT 1 AS one`);
+      assert.deepStrictEqual(result.rows, [{ one: 1 }]);
+    } finally {
+      await pool.close();
+    }
+  });
+});
+
 describe('one instance per pool', () => {
   it(
     'an in-memory pool keeps rows between operations',
