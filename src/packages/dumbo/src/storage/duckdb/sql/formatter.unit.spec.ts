@@ -85,6 +85,6 @@ it('creates a declared table with a sequence for its auto-increment column', () 
       'CREATE TABLE IF NOT EXISTS "measurements" (' +
       `"id" BIGINT PRIMARY KEY NOT NULL DEFAULT nextval('"measurements_id_seq"'), ` +
       '"value" DOUBLE, "price" NUMERIC, "valid" BOOLEAN NOT NULL DEFAULT TRUE, ' +
-      '"details" JSON, "taken" TIMESTAMPTZ UNIQUE)',
+      '"details" JSON, "taken" TIMESTAMPTZ UNIQUE); ALTER SEQUENCE "measurements_id_seq" OWNED BY "measurements"',
   );
 });
