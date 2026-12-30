@@ -85,7 +85,7 @@ await postgres.withTransaction(
 
 ## DuckDB
 
-Install `@duckdb/node-api` next to Dumbo and open a pool on a file or on `:memory:`:
+Install `@duckdb/node-api` 2.0 or newer next to Dumbo and open a pool on a file or on `:memory:`:
 
 ```ts
 import { duckdbPool } from '@event-driven-io/dumbo/duckdb';
