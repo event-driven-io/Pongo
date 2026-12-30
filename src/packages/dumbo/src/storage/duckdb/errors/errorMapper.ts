@@ -2,6 +2,7 @@ import {
   DumboError,
   IntegrityConstraintViolationError,
   LockNotAvailableError,
+  SerializationError,
 } from '../../../core';
 
 const asError = (error: unknown): Error | undefined =>
@@ -14,6 +15,9 @@ const isConstraintViolation = (message: string): boolean =>
   message.includes('Constraint Error') ||
   message.includes('constraint violation');
 
+const isWriteConflict = (message: string): boolean =>
+  /TransactionContext Error: .*conflict/i.test(message);
+
 export const mapDuckDBError = (error: unknown): DumboError => {
   if (DumboError.isInstanceOf<DumboError>(error)) return error;
 
@@ -25,6 +29,9 @@ export const mapDuckDBError = (error: unknown): DumboError => {
 
   if (isConstraintViolation(message))
     return new IntegrityConstraintViolationError({ message, cause });
+
+  if (isWriteConflict(message))
+    return new SerializationError({ message, cause });
 
   return new DumboError({ status: 500, message, cause });
 };

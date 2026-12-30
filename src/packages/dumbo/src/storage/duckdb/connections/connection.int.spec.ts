@@ -1,7 +1,13 @@
 import assert from 'node:assert';
 import { afterEach, beforeEach, it } from 'vitest';
-import { DumboError, InvalidOperationError, SQL } from '../../../core';
+import {
+  DumboError,
+  InvalidOperationError,
+  SerializationError,
+  SQL,
+} from '../../../core';
 import { duckdbPool, type DuckDBPool } from '../pool/pool';
+import type { DuckDBTransaction } from './connection';
 
 let pool: DuckDBPool;
 
@@ -141,4 +147,26 @@ it('a nested transaction with allowNestedTransactions runs inside the outer one'
 
   const result = await pool.execute.query(SQL`SELECT id FROM t ORDER BY id`);
   assert.deepStrictEqual(result.rows, [{ id: 1n }, { id: 2n }]);
+});
+
+it('the later of two transactions updating one row gets SerializationError and succeeds when run again', async () => {
+  await pool.execute.command(SQL`INSERT INTO t VALUES (1, 'a')`);
+  const append = (suffix: string) => (transaction: DuckDBTransaction) =>
+    transaction.execute.command(
+      SQL`UPDATE t SET name = name || ${suffix} WHERE id = 1`,
+    );
+
+  await pool.withTransaction(async (first) => {
+    await append('b')(first);
+
+    await assert.rejects(pool.withTransaction(append('c')), (error) =>
+      DumboError.isInstanceOf(error, {
+        errorType: SerializationError.ErrorType,
+      }),
+    );
+  });
+  await pool.withTransaction(append('c'));
+
+  const result = await pool.execute.query(SQL`SELECT name FROM t`);
+  assert.deepStrictEqual(result.rows, [{ name: 'abc' }]);
 });

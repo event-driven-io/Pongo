@@ -4,6 +4,7 @@ import {
   DumboError,
   IntegrityConstraintViolationError,
   LockNotAvailableError,
+  SerializationError,
 } from '../../../core';
 import { mapDuckDBError } from './errorMapper';
 
@@ -52,6 +53,27 @@ it('maps a constraint violation to IntegrityConstraintViolationError', () => {
     assert.ok(
       DumboError.isInstanceOf(error, {
         errorType: IntegrityConstraintViolationError.ErrorType,
+      }),
+    );
+    assert.strictEqual(error.message, duckdbError.message);
+    assert.strictEqual(error.cause, duckdbError);
+  }
+});
+
+it('maps a write conflict to SerializationError', () => {
+  const duckdbErrors = [
+    new Error('TransactionContext Error: Conflict on update!'),
+    new Error(
+      'TransactionContext Error: Catalog write-write conflict on create with "users"',
+    ),
+  ];
+
+  for (const duckdbError of duckdbErrors) {
+    const error = mapDuckDBError(duckdbError);
+
+    assert.ok(
+      DumboError.isInstanceOf(error, {
+        errorType: SerializationError.ErrorType,
       }),
     );
     assert.strictEqual(error.message, duckdbError.message);
