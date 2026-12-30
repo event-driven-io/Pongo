@@ -89,6 +89,11 @@ export const DuckDBCreateTableProcessor: SQLProcessor<SQLCreateTable> =
         processSQLToken(column, context);
       });
       builder.addSQL(')');
+
+      for (const sequence of sequences) {
+        builder.addSQL(`; ALTER SEQUENCE ${sequence} OWNED BY `);
+        processSQLToken(table, context);
+      }
     },
   });
 

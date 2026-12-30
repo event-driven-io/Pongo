@@ -96,6 +96,26 @@ it('numbers rows of each table on its own', async () => {
   assert.deepStrictEqual(insertedOrders.rows, [{ id: 1 }]);
 });
 
+it('numbers rows from one again after the table is dropped and created', async () => {
+  const createTable = (tableName: string) =>
+    runSQLMigrations(pool, [...schema('crm', { users }).migrations()], {
+      migrationTable: { tableName },
+    });
+  const insertUser = async () =>
+    (
+      await pool.execute.command(
+        SQL`INSERT INTO crm.users (name) VALUES ('Ann') RETURNING id`,
+      )
+    ).rows;
+  await createTable('first_history');
+  await insertUser();
+
+  await pool.execute.command(SQL`DROP TABLE crm.users`);
+  await createTable('second_history');
+
+  assert.deepStrictEqual(await insertUser(), [{ id: 1 }]);
+});
+
 it('creates tables and the migration history in named schemas', async () => {
   const events = table('events', {
     columns: { position: column('position', BigSerial, { primaryKey: true }) },

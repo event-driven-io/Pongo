@@ -223,7 +223,7 @@ When a statement fails, DuckDB aborts the whole transaction, and it has no savep
 
 [Schema migrations](#schema-migrations) work on DuckDB, with these differences:
 
-- `AutoIncrement`, `Serial` and `BigSerial` columns of a declared table take their values from a sequence that Dumbo creates with the table, such as `users_id_seq`. In your own `CREATE TABLE`, create the sequence and use `DEFAULT nextval('users_id_seq')`.
+- `AutoIncrement`, `Serial` and `BigSerial` columns of a declared table take their values from a sequence that Dumbo creates with the table, such as `users_id_seq`. The sequence belongs to the table, so dropping the table drops it too. In your own `CREATE TABLE`, create the sequence and use `DEFAULT nextval('users_id_seq')`.
 - DuckDB can't index values inside JSON, so JSON path and JSON document indexes throw `InvalidOperationError`. Store the value in its own column and index that.
 - DuckDB can't rename a table that has indexes. Drop the indexes first and create them again after.
 - There is no migration lock. When two migrations run at once, one of them fails with `SerializationError` and changes nothing. Run it again.
