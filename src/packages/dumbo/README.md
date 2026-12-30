@@ -194,6 +194,21 @@ A database file created by DuckDB 2.0 can't be opened by older versions.
 
 A `Date` holds milliseconds, so microseconds are cut off.
 
+### Writing JSON
+
+Pass objects, and arrays of objects, as they are. A `JSON` column stores them as JSON, and `unnest` writes one object per row:
+
+```ts
+const items = [
+  { sku: 'a', quantity: 2 },
+  { sku: 'b', quantity: 1 },
+];
+
+await duckdb.execute.command(SQL`INSERT INTO orders (items) VALUES (${items})`);
+```
+
+A `null` in an array of objects is stored as JSON `null`, also by `unnest`. To find such rows, compare with `'null'::JSON`, because `IS NULL` finds only SQL `NULL`.
+
 ### Write conflicts
 
 DuckDB doesn't make writers wait for each other. When two transactions change the same row, or create the same table, the later one fails at once with `SerializationError`. Transactions that change different rows don't conflict. Dumbo doesn't retry for you, because only your code knows whether it's safe to run again. Run the whole transaction again, not only the failed statement:
