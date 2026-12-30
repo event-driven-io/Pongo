@@ -49,6 +49,9 @@ const makeTransaction = (): DatabaseTransaction<
       explain: () => Promise.resolve(emptySQLQueryPlan()),
       query: () => Promise.resolve({ rowCount: 0, rows: [] }),
       batchQuery: () => Promise.resolve([]),
+      stream: () => {
+        throw new Error('stream was not expected');
+      },
       command: () => Promise.resolve({ rowCount: 0, rows: [] }),
       batchCommand: () => Promise.resolve([]),
     },
@@ -89,6 +92,9 @@ const makeConnection = (): TestConnection =>
       explain: () => Promise.resolve(emptySQLQueryPlan()),
       query: () => Promise.resolve({ rowCount: 0, rows: [] }),
       batchQuery: () => Promise.resolve([]),
+      stream: () => {
+        throw new Error('stream was not expected');
+      },
       command: () => Promise.resolve({ rowCount: 0, rows: [] }),
       batchCommand: () => Promise.resolve([]),
     },

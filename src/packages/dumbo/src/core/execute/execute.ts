@@ -152,6 +152,11 @@ export interface DbSQLExecutor<
     sqls: SQL[],
     options?: SQLQueryOptions<Capabilities['timeouts']>,
   ): Promise<QueryResult<Result>[]>;
+  stream?<Result extends QueryResultRow = QueryResultRow>(
+    client: DbClient,
+    sql: SQL,
+    options?: SQLQueryOptions<Capabilities['timeouts']>,
+  ): AsyncIterable<Result[]>;
   command<Result extends QueryResultRow = QueryResultRow>(
     client: DbClient,
     sql: SQL,
@@ -183,6 +188,10 @@ export interface SQLExecutor<
     sqls: SQL[],
     options?: SQLQueryOptions<Capabilities['timeouts']>,
   ): Promise<QueryResult<Result>[]>;
+  stream<Result extends QueryResultRow = QueryResultRow>(
+    sql: SQL,
+    options?: SQLQueryOptions<Capabilities['timeouts']>,
+  ): AsyncIterable<Result[]>;
   command<Result extends QueryResultRow = QueryResultRow>(
     sql: SQL,
     options?: SQLCommandOptions<Capabilities['timeouts']>,
@@ -197,6 +206,23 @@ export interface WithSQLExecutor<
   Capabilities extends SQLExecutorCapabilities = SQLExecutorCapabilities,
 > {
   execute: SQLExecutor<Capabilities>;
+}
+
+export const streamBatchSize = 1000;
+
+export function* inBatches<Result>(rows: Result[]): Generator<Result[]> {
+  for (let start = 0; start < rows.length; start += streamBatchSize)
+    yield rows.slice(start, start + streamBatchSize);
+}
+
+export async function* streamUntilAborted<Result>(
+  batches: AsyncIterable<Result[]> | Iterable<Result[]>,
+  options: AbortOptions | undefined,
+): AsyncGenerator<Result[]> {
+  for await (const rows of batches) {
+    yield rows;
+    Abort.throwIfAborted(options);
+  }
 }
 
 export const sqlExecutor = <
@@ -230,6 +256,28 @@ export const sqlExecutor = <
       (client) => dbExecutor.batchQuery(client, sqls, queryOptions),
       { ...options, ...queryOptions },
     ),
+  async *stream<Result extends QueryResultRow = QueryResultRow>(
+    sql: SQL,
+    queryOptions?: SQLQueryOptions<Capabilities['timeouts']>,
+  ) {
+    Abort.throwIfAborted(queryOptions);
+
+    const client = await options.connect({ abort: Abort.from(queryOptions) });
+    try {
+      yield* streamUntilAborted(
+        dbExecutor.stream
+          ? dbExecutor.stream<Result>(client, sql, queryOptions)
+          : inBatches(
+              (await dbExecutor.query<Result>(client, sql, queryOptions)).rows,
+            ),
+        queryOptions,
+      );
+    } catch (error) {
+      if (options.close) await options.close(client, error);
+
+      throw error;
+    }
+  },
   command: (sql, commandOptions) =>
     executeInNewDbClient(
       (client) => dbExecutor.command(client, sql, commandOptions),
@@ -263,6 +311,23 @@ export const sqlExecutorInNewConnection = <
       (connection) => connection.execute.batchQuery(sqls, queryOptions),
       { ...options, abort: queryOptions?.abort },
     ),
+  async *stream<Result extends QueryResultRow = QueryResultRow>(
+    sql: SQL,
+    queryOptions?: SQLQueryOptions<
+      InferExecutorCapabilitiesFromConnection<ConnectionType>['timeouts']
+    >,
+  ) {
+    Abort.throwIfAborted(queryOptions);
+
+    const connection = await options.connection({
+      abort: Abort.from(queryOptions),
+    });
+    try {
+      yield* connection.execute.stream<Result>(sql, queryOptions);
+    } finally {
+      await connection.close();
+    }
+  },
   command: (sql, commandOptions) =>
     executeInNewConnection(
       (connection) => connection.execute.command(sql, commandOptions),
@@ -296,6 +361,19 @@ export const sqlExecutorInAmbientConnection = <
       (connection) => connection.execute.batchQuery(sqls, queryOptions),
       { ...options, abort: queryOptions?.abort },
     ),
+  async *stream<Result extends QueryResultRow = QueryResultRow>(
+    sql: SQL,
+    queryOptions?: SQLQueryOptions<
+      InferExecutorCapabilitiesFromConnection<ConnectionType>['timeouts']
+    >,
+  ) {
+    Abort.throwIfAborted(queryOptions);
+
+    const connection = await options.connection({
+      abort: Abort.from(queryOptions),
+    });
+    yield* connection.execute.stream<Result>(sql, queryOptions);
+  },
   command: (sql, commandOptions) =>
     executeInAmbientConnection(
       (connection) => connection.execute.command(sql, commandOptions),

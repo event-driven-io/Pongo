@@ -1,9 +1,19 @@
 import { DuckDBInstance } from '@duckdb/node-api';
-import type { ConnectionPool } from '../../../core';
-import { createBoundedConnectionPool, JSONSerializer } from '../../../core';
+import type {
+  ConnectionPool,
+  QueryResultRow,
+  SQL,
+  SQLQueryOptions,
+} from '../../../core';
+import {
+  createBoundedConnectionPool,
+  JSONSerializer,
+  streamUntilAborted,
+} from '../../../core';
 import {
   duckdbConnection,
   DuckDBDriverType,
+  streamRows,
   type DuckDBConnection,
   type DuckDBTransactionOptions,
 } from '../connections/connection';
@@ -79,6 +89,28 @@ export const duckdbPool = (options: DuckDBPoolOptions): DuckDBPool => {
 
   return {
     ...pool,
+    execute: {
+      ...pool.execute,
+      async *stream<Result extends QueryResultRow = QueryResultRow>(
+        sql: SQL,
+        options?: SQLQueryOptions,
+      ) {
+        const connection = await pool.connection(options);
+        try {
+          yield* streamUntilAborted(
+            streamRows<Result>(
+              await connection.open(),
+              sql,
+              serializer,
+              options,
+            ),
+            options,
+          );
+        } finally {
+          await connection.close();
+        }
+      },
+    },
     close: async (closeOptions) => {
       try {
         await pool.close(closeOptions);

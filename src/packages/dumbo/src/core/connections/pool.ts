@@ -5,8 +5,11 @@ import {
   sqlExecutorInAmbientConnection,
   rejectSQLTimeouts,
   sqlExecutorInNewConnection,
+  type SQLQueryOptions,
   type WithSQLExecutor,
 } from '../execute';
+import type { QueryResultRow } from '../query';
+import type { SQL } from '../sql';
 import type { AbortContext, AbortOptions } from '../taskProcessing';
 import {
   Abort,
@@ -175,6 +178,16 @@ export const createSingletonConnectionPool = <
           executeIfOpen(() => ambientExecutor.query(sql, opts), opts),
         batchQuery: (sqls, opts) =>
           executeIfOpen(() => ambientExecutor.batchQuery(sqls, opts), opts),
+        async *stream<Result extends QueryResultRow = QueryResultRow>(
+          sql: SQL,
+          opts?: SQLQueryOptions<InferTimeoutsFromConnection<ConnectionType>>,
+        ) {
+          const connection = await executeIfOpen(
+            getExistingOrNewConnection,
+            opts,
+          );
+          yield* connection.execute.stream<Result>(sql, opts);
+        },
         command: (sql, opts) =>
           executeIfOpen(() => ambientExecutor.command(sql, opts), opts),
         batchCommand: (sqls, opts) =>
@@ -293,6 +306,18 @@ export const createBoundedConnectionPool = <
           (c) => c.execute.batchQuery(sqls, opts),
           opts,
         ),
+      async *stream<Result extends QueryResultRow = QueryResultRow>(
+        sql: SQL,
+        opts?: SQLQueryOptions<InferTimeoutsFromConnection<ConnectionType>>,
+      ) {
+        ensureOpen();
+        const connection = await guardMaxConnections.acquire(opts);
+        try {
+          yield* connection.execute.stream<Result>(sql, opts);
+        } finally {
+          guardMaxConnections.release(connection);
+        }
+      },
       command: (sql, opts) =>
         executeWithPooledConnection((c) => c.execute.command(sql, opts), opts),
       batchCommand: (sqls, opts) =>

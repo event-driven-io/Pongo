@@ -61,6 +61,30 @@ Cloudflare D1 and Durable Object SQLite have no timeout settings. Their types ha
 
 To type the options yourself, pass the driver's timeout type, such as `SQLQueryOptions<PgTimeouts>`. Without it, `SQLQueryOptions` and the other common option types have no `timeouts` fields. Options inferred from a pool already have its timeout fields.
 
+## Streaming large results
+
+`execute.query` reads the whole result into memory. To read millions of rows, use `execute.stream`. It gives the rows in batches, and the loop reads the next batch only when it's done with the current one:
+
+```ts
+for await (const users of pool.execute.stream<{ id: number; name: string }>(
+  SQL`SELECT id, name FROM users`,
+)) {
+  await exportUsers(users);
+}
+```
+
+`stream` works on every driver, takes the same options as `query` and gives the same values. When the loop ends, stops early or throws, Dumbo closes the stream. Until then, a stream on the pool keeps one connection, so the loop needs a second one to run other statements.
+
+Batch sizes vary, so don't rely on them. Use `stream` only to read.
+
+Where a database can't read in parts, `stream` falls back to reading the whole result first and then gives it in batches. Your code still works, but uses as much memory as `query`:
+
+| Driver                | `pool.execute.stream`  | In a transaction       | On a connection you hold |
+| --------------------- | ---------------------- | ---------------------- | ------------------------ |
+| PostgreSQL            | reads everything first | reads everything first | reads everything first   |
+| DuckDB                | reads in parts         | reads everything first | reads everything first   |
+| SQLite and Cloudflare | reads everything first | reads everything first | reads everything first   |
+
 ## Failed statements in a transaction
 
 When a statement fails, PostgreSQL aborts the whole transaction. If your code catches the error and carries on, `withTransaction` rolls back and throws `InvalidOperationError`, so lost changes never look saved. To carry on after a failed statement, run it in a nested transaction with savepoints:
@@ -137,24 +161,7 @@ await duckdb.withTransaction(async ({ connection }) => {
 });
 ```
 
-`execute.query` reads the whole result into memory. For millions of rows, stream them in chunks from the native connection:
-
-```ts
-await duckdb.withConnection(async (connection) => {
-  const client = await connection.open();
-  const result = await client.stream('SELECT id, name FROM users');
-
-  try {
-    for await (const rows of result.yieldRowObjectJs()) {
-      console.log(rows.length);
-    }
-  } finally {
-    result.closeSync();
-  }
-});
-```
-
-Always close the result. Until then, its connection can't run another statement, even when the loop has already stopped.
+To read millions of rows, use [`execute.stream`](#streaming-large-results) on the pool.
 
 Primary keys and indexes slow down loading: inserting 2 million rows took 11 ms without them and 585 ms with a primary key on an auto-increment column. DuckDB rarely needs indexes for reading, so add keys to keep data correct, not to make queries faster. Create a unique index after a large first load instead of declaring it in the table.
 

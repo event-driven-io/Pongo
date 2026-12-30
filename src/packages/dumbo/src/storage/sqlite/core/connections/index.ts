@@ -53,14 +53,14 @@ export type SQLiteClient<Timeouts extends SQLTimeouts = SQLTimeouts> = {
   close: () => Promise<void>;
 } & Omit<
   SQLExecutor<SQLExecutorCapabilities<Timeouts, SQLiteExplain>>,
-  'explain'
+  'explain' | 'stream'
 >;
 
 export type SQLitePoolClient<Timeouts extends SQLTimeouts = SQLTimeouts> = {
   release: () => void;
 } & Omit<
   SQLExecutor<SQLExecutorCapabilities<Timeouts, SQLiteExplain>>,
-  'explain'
+  'explain' | 'stream'
 >;
 
 export type SQLiteClientFactory<

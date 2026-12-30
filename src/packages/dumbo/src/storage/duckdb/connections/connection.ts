@@ -1,6 +1,6 @@
 import type {
   DuckDBConnection as DuckDBClient,
-  DuckDBResultReader,
+  DuckDBResult,
   DuckDBValueConverter,
 } from '@duckdb/node-api';
 import {
@@ -35,6 +35,7 @@ import type {
   QueryResultRow,
   SQLExecutorCapabilities,
   SQLQueryOptions,
+  SQLQueryResultColumnMapping,
 } from '../../../core';
 import {
   isAbortedTransactionError,
@@ -87,22 +88,28 @@ const convertValue: DuckDBValueConverter<unknown> = (value, type, converter) =>
         converter as Parameters<typeof JSDuckDBValueConverter>[2],
       );
 
-const readRows = (
-  reader: DuckDBResultReader,
+const rowParser = (
+  result: Pick<DuckDBResult, 'columnTypes' | 'deduplicatedColumnNames'>,
   serializer: JSONSerializer,
-): Record<string, unknown>[] => {
-  const rows = reader.convertRowObjects(convertValue);
-  const columnTypes = reader.columnTypes();
-  const jsonColumns = reader
+  mapping: SQLQueryResultColumnMapping | undefined,
+) => {
+  const columnTypes = result.columnTypes();
+  const jsonColumns = result
     .deduplicatedColumnNames()
     .filter((_, index) => columnTypes[index]?.alias === 'JSON');
 
-  for (const row of rows)
-    for (const column of jsonColumns)
-      if (row[column] !== null)
-        row[column] = serializer.deserialize(row[column] as string);
+  return <Result extends QueryResultRow>(
+    rows: Record<string, unknown>[],
+  ): Result[] => {
+    for (const row of rows)
+      for (const column of jsonColumns)
+        if (row[column] !== null)
+          row[column] = serializer.deserialize(row[column] as string);
 
-  return rows;
+    return (
+      mapping ? rows.map((row) => mapSQLQueryResult(row, mapping)) : rows
+    ) as Result[];
+  };
 };
 
 type StatementKind = 'query' | 'command';
@@ -130,14 +137,17 @@ const runStatement = async <Result extends QueryResultRow>(
 
     const returnsRows =
       kind === 'query' || reader.returnType === ResultReturnType.QUERY_RESULT;
-    const rows = returnsRows ? (readRows(reader, serializer) as Result[]) : [];
-    const mappedRows = options?.mapping
-      ? rows.map((row) => mapSQLQueryResult(row, options.mapping!))
-      : rows;
+    const rows = returnsRows
+      ? rowParser(
+          reader,
+          serializer,
+          options?.mapping,
+        )<Result>(reader.convertRowObjects(convertValue))
+      : [];
 
     return {
-      rowCount: returnsRows ? mappedRows.length : reader.rowsChanged,
-      rows: mappedRows,
+      rowCount: returnsRows ? rows.length : reader.rowsChanged,
+      rows,
     };
   } catch (error) {
     tracer.error(
@@ -180,6 +190,39 @@ const runStatements = async <Result extends QueryResultRow>(
 
   return results;
 };
+
+export async function* streamRows<Result extends QueryResultRow>(
+  client: DuckDBClient,
+  sql: SQL,
+  serializer: JSONSerializer,
+  options: SQLQueryOptions | undefined,
+): AsyncGenerator<Result[]> {
+  rejectSQLTimeouts(options?.timeouts);
+  const { query, params } = duckdbFormatter.format(sql, { serializer });
+  tracer.info('db:sql:query', {
+    query,
+    params,
+    debugSQL: duckdbFormatter.describe(sql, { serializer }),
+  });
+
+  let result: DuckDBResult | undefined;
+  try {
+    const { values, types } = bindParameters(params);
+    result =
+      params.length > 0
+        ? await client.stream(query, values, types)
+        : await client.stream(query);
+    const parseRows = rowParser(result, serializer, options?.mapping);
+
+    for await (const rows of result.yieldConvertedRowObjects(convertValue))
+      if (rows.length > 0) yield parseRows<Result>(rows);
+  } catch (error) {
+    tracer.error('db:sql:query:execute:error', { error });
+    throw mapDuckDBError(error);
+  } finally {
+    result?.closeSync();
+  }
+}
 
 export const duckdbSQLExecutor = ({
   serializer,

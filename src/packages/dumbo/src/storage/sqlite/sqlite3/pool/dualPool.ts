@@ -137,6 +137,10 @@ export const sqliteDualConnectionPool = <
         hasActiveConnection()
           ? writerPool.execute.batchQuery(...args)
           : readerPool.execute.batchQuery(...args),
+      stream: (...args) =>
+        hasActiveConnection()
+          ? writerPool.execute.stream(...args)
+          : readerPool.execute.stream(...args),
       command: (...args) => writerPool.execute.command(...args),
       batchCommand: (...args) => writerPool.execute.batchCommand(...args),
     },

@@ -42,6 +42,27 @@ describe('Cloudflare Durable Object SQLite Dumbo driver', () => {
         await pool.close();
       }
     });
+
+    it('streams rows in batches', async () => {
+      const pool = dumbo({
+        driverType: CloudflareDurableObjectSQLiteDriverType,
+        storage,
+      });
+      const batchSizes: number[] = [];
+
+      try {
+        for await (const rows of pool.execute.stream(
+          SQL`WITH RECURSIVE numbers(n) AS (
+                SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < ${2500}
+              ) SELECT n FROM numbers`,
+        ))
+          batchSizes.push(rows.length);
+
+        assert.deepStrictEqual(batchSizes, [1000, 1000, 500]);
+      } finally {
+        await pool.close();
+      }
+    });
   });
 
   it('does not handle options for a different driver', () => {

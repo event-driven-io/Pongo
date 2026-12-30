@@ -213,6 +213,12 @@ export const sqlite3SingletonPool = <
           ? connection.execute.batchQuery(sqls, queryOptions)
           : inner.execute.batchQuery(sqls, queryOptions);
       },
+      stream: (sql, queryOptions) => {
+        const connection = activeConnection();
+        return connection
+          ? connection.execute.stream(sql, queryOptions)
+          : inner.execute.stream(sql, queryOptions);
+      },
       command: (sql, commandOptions) =>
         runOnWriterConnection(
           (connection) => connection.execute.command(sql, commandOptions),

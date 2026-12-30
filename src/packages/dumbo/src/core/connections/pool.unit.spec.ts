@@ -36,6 +36,9 @@ const makeFakeConnection = (
       explain: () => Promise.resolve(emptySQLQueryPlan()),
       query: () => Promise.resolve({ rowCount: 0, rows: [] }),
       batchQuery: () => Promise.resolve([]),
+      stream: () => {
+        throw new Error('stream was not expected');
+      },
       command: () => Promise.resolve({ rowCount: 0, rows: [] }),
       batchCommand: () => Promise.resolve([]),
     },
@@ -354,6 +357,9 @@ describe('createBoundedConnectionPool', () => {
             explain: () => Promise.resolve(emptySQLQueryPlan()),
             query: () => Promise.resolve({ rowCount: 0, rows: [] }),
             batchQuery: () => Promise.resolve([]),
+            stream: () => {
+              throw new Error('stream was not expected');
+            },
             command: async () => {
               commandStarted.resolve();
               await new Promise(() => {});
@@ -602,6 +608,9 @@ describe('createSingletonConnectionPool', () => {
         explain: () => Promise.resolve(emptySQLQueryPlan()),
         query: () => Promise.resolve({ rowCount: 0, rows: [] }),
         batchQuery: () => Promise.resolve([]),
+        stream: () => {
+          throw new Error('stream was not expected');
+        },
         command: async () => {
           commandStarted.resolve();
           await new Promise(() => {});

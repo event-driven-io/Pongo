@@ -3,9 +3,12 @@ import {
   mergeSQLTimeouts,
   type SQLExecutorCapabilities,
   type SQLExplain,
+  type SQLQueryOptions,
   type SQLTimeouts,
   type WithSQLExecutor,
 } from '../execute';
+import type { QueryResultRow } from '../query';
+import type { SQL } from '../sql';
 import { Abort, type AbortContext, type AbortOptions } from '../taskProcessing';
 import type {
   AnyConnection,
@@ -547,6 +550,15 @@ export const transactionFactoryWithAsyncAmbientConnection = <
           batchQuery: async (sqls, queryOptions) => {
             const tx = await ensureConnection();
             return tx.execute.batchQuery(sqls, queryOptions);
+          },
+          async *stream<Result extends QueryResultRow = QueryResultRow>(
+            sql: SQL,
+            queryOptions?: SQLQueryOptions<
+              InferTimeoutsFromConnection<ConnectionType>
+            >,
+          ) {
+            const tx = await ensureConnection();
+            yield* tx.execute.stream<Result>(sql, queryOptions);
           },
           command: async (sql, commandOptions) => {
             const tx = await ensureConnection();
