@@ -329,3 +329,45 @@ it('rows from the native appender commit and roll back with the transaction', as
   const result = await pool.execute.query(SQL`SELECT * FROM t`);
   assert.deepStrictEqual(result.rows, [{ id: 1n, name: 'appended' }]);
 });
+
+it.each([
+  {
+    failure: 'a failed statement',
+    fail: ({ execute }: DuckDBTransaction) =>
+      execute.query(SQL`SELECT 'x'::INTEGER`),
+  },
+  {
+    failure: 'a failed native appender',
+    fail: async ({ connection }: DuckDBTransaction) => {
+      const client = await connection.open();
+      const appender = await client.createAppender('t');
+      appender.appendBigInt(1n);
+      appender.appendVarchar('duplicate');
+      appender.endRow();
+      appender.closeSync();
+    },
+  },
+])('refuses to commit when the handler catches $failure', async ({ fail }) => {
+  await assert.rejects(
+    pool.withTransaction(async (transaction) => {
+      await transaction.execute.command(SQL`INSERT INTO t VALUES (1, 'a')`);
+      await assert.rejects(async () => fail(transaction));
+    }),
+    {
+      errorType: InvalidOperationError.ErrorType,
+      message: /rolled back because a statement in it failed/,
+    },
+  );
+
+  assert.deepStrictEqual(
+    (await pool.execute.query(SQL`SELECT id FROM t`)).rows,
+    [],
+  );
+  await pool.withTransaction(({ execute }) =>
+    execute.command(SQL`INSERT INTO t VALUES (1, 'a')`),
+  );
+  assert.deepStrictEqual(
+    (await pool.execute.query(SQL`SELECT id FROM t`)).rows,
+    [{ id: 1n }],
+  );
+});

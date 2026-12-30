@@ -13,6 +13,7 @@ import {
   createConnection,
   databaseTransaction,
   executeInNestedTransaction,
+  InvalidOperationError,
   mapSQLQueryResult,
   rejectSQLTimeouts,
   sqlExecutor,
@@ -35,7 +36,10 @@ import type {
   SQLExecutorCapabilities,
   SQLQueryOptions,
 } from '../../../core';
-import { mapDuckDBError } from '../errors/errorMapper';
+import {
+  isAbortedTransactionError,
+  mapDuckDBError,
+} from '../errors/errorMapper';
 import { duckdbFormatter } from '../sql/formatter';
 import { bindParameters } from './parameters';
 
@@ -217,6 +221,19 @@ const runTransactionStatement = async (
   }
 };
 
+const ensureNotAborted = async (
+  client: Promise<DuckDBClient>,
+): Promise<void> => {
+  try {
+    await (await client).run('SELECT 1');
+  } catch (error) {
+    if (!isAbortedTransactionError(error)) throw mapDuckDBError(error);
+    throw new InvalidOperationError(
+      'Transaction was rolled back because a statement in it failed. Let the error leave the transaction',
+    );
+  }
+};
+
 const duckdbTransaction =
   (connection: () => DuckDBConnection, serializer: JSONSerializer) =>
   (
@@ -227,6 +244,7 @@ const duckdbTransaction =
 
     const commitOrRollBack = async () => {
       try {
+        await ensureNotAborted(client);
         await runTransactionStatement(client, 'COMMIT');
       } catch (commitError) {
         await runTransactionStatement(client, 'ROLLBACK').catch(() => {});
