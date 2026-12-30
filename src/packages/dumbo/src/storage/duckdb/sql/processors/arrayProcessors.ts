@@ -19,7 +19,7 @@ export const DuckDBArrayProcessor: SQLProcessor<SQLArray> = SQLProcessor({
 
 export const DuckDBInProcessor: SQLProcessor<SQLIn> = SQLProcessor({
   canHandle: 'SQL_IN',
-  handle: ({ column, values, mode }, context) => {
+  handle: ({ column, values, mode: requestedMode }, context) => {
     const { builder, mapper, serializer } = context;
 
     if (!SQLArray.check(values))
@@ -30,15 +30,17 @@ export const DuckDBInProcessor: SQLProcessor<SQLIn> = SQLProcessor({
       return;
     }
 
+    const items = mapper.mapValue(values.value, serializer) as unknown[];
+    const mode =
+      requestedMode ??
+      (items.some((item) => typeof item === 'string') ? 'params' : 'native');
+
     if (SQLIdentifier.check(column))
       builder.addSQL(mapper.mapValue(column, serializer) as string);
     else processSQLToken(column, context);
 
     builder.addSQL(mode === 'params' ? ' IN (' : ' = ANY (');
-    processSQLToken(
-      SQLArray.from({ value: values.value, mode: mode ?? 'native' }),
-      context,
-    );
+    processSQLToken(SQLArray.from({ value: values.value, mode }), context);
     builder.addSQL(')');
   },
 });

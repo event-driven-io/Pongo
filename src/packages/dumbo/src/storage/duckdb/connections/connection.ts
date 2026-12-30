@@ -357,12 +357,17 @@ export type DuckDBConnectionOptions = {
   transactionOptions?: DuckDBTransactionOptions | undefined;
 };
 
-const closeClient = (client: DuckDBClient): Promise<void> => {
+const stopRunningQuery = async (client: DuckDBClient): Promise<void> => {
+  client.interrupt();
+  await client.run('SELECT 1').catch(() => {});
+};
+
+const closeClient = async (client: DuckDBClient): Promise<void> => {
   try {
+    await stopRunningQuery(client);
     client.closeSync();
-    return Promise.resolve();
   } catch (error) {
-    return Promise.reject(mapDuckDBError(error));
+    throw mapDuckDBError(error);
   }
 };
 

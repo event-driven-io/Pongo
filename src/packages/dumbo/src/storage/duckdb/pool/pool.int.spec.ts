@@ -6,7 +6,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, it, vi } from 'vitest';
-import { DumboError, LockNotAvailableError, SQL, tracer } from '../../../core';
+import {
+  DumboError,
+  LockNotAvailableError,
+  QueryCanceledError,
+  SQL,
+  tracer,
+  type PoolCloseOptions,
+} from '../../../core';
 import { duckdbPool, type DuckDBPool } from './pool';
 
 const withDeadline = { timeout: 30000 };
@@ -163,6 +170,26 @@ const closeWaitsForRunningQuery = async (pool: DuckDBPool) => {
 
   assert.deepStrictEqual(order, ['query', 'close']);
   assert.deepStrictEqual(result.rows, [{ n: 50000000n }]);
+};
+
+const closeStopsRunningQuery = async (
+  pool: DuckDBPool,
+  options: PoolCloseOptions,
+) => {
+  await pool.execute.query(SQL`SELECT 1`);
+
+  const query = assert.rejects(
+    pool.execute.query(
+      SQL`SELECT max(sin(a.range * b.range)) FROM range(20000) a, range(10000) b`,
+    ),
+    (error) =>
+      DumboError.isInstanceOf(error, {
+        errorType: QueryCanceledError.ErrorType,
+      }),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await pool.close(options);
+  await query;
 };
 
 const operationAfterCloseIsRefused = async (pool: DuckDBPool) => {
@@ -357,6 +384,12 @@ describe('file', () => {
 
   it('close waits for a running query', withDeadline, () =>
     closeWaitsForRunningQuery(pool),
+  );
+
+  it.each([{ force: true }, { closeDeadline: 50 }])(
+    'close with %o stops a query that is still running',
+    withDeadline,
+    (options) => closeStopsRunningQuery(pool, options),
   );
 
   it('close waits for a running transaction', withDeadline, () =>
