@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, describe, it } from 'vitest';
+import { InvalidOperationError, SQL } from '../../core';
+import { duckdbPool, type DuckDBPool } from './pool/pool';
+
+const timeouts = { statementMS: 50 };
+
+describe('DuckDB timeout options', () => {
+  let pool: DuckDBPool;
+
+  beforeEach(() => {
+    pool = duckdbPool({ fileName: ':memory:' });
+  });
+
+  afterEach(() => pool.close());
+
+  it('rejects timeouts for a connection scope, on a new and on a reused connection', async () => {
+    const withTimeouts = () =>
+      pool.withConnection(
+        ({ execute }) => execute.query(SQL`SELECT 1`),
+        // @ts-expect-error DuckDB has no timeouts
+        { timeouts },
+      );
+
+    await assert.rejects(withTimeouts(), InvalidOperationError);
+    await pool.execute.query(SQL`SELECT 1`);
+    await assert.rejects(withTimeouts(), InvalidOperationError);
+  });
+
+  it('rejects timeouts for a transaction and runs none of it', async () => {
+    let hasRun = false;
+    await assert.rejects(
+      pool.withTransaction(
+        () => {
+          hasRun = true;
+          return Promise.resolve();
+        },
+        // @ts-expect-error DuckDB has no timeouts
+        { timeouts },
+      ),
+      InvalidOperationError,
+    );
+    assert.equal(hasRun, false);
+  });
+
+  it('rejects timeouts for a nested transaction', async () => {
+    await assert.rejects(
+      pool.withTransaction(
+        (transaction) =>
+          transaction.withTransaction(
+            ({ execute }) => execute.query(SQL`SELECT 1`),
+            // @ts-expect-error DuckDB has no timeouts
+            { timeouts },
+          ),
+        { allowNestedTransactions: true },
+      ),
+      InvalidOperationError,
+    );
+  });
+
+  it('rejects default transaction timeouts', async () => {
+    const configured = duckdbPool({
+      fileName: ':memory:',
+      transactionOptions: {
+        // @ts-expect-error DuckDB has no timeouts
+        timeouts,
+      },
+    });
+    try {
+      await assert.rejects(
+        configured.withTransaction(({ execute }) =>
+          execute.query(SQL`SELECT 1`),
+        ),
+        InvalidOperationError,
+      );
+    } finally {
+      await configured.close();
+    }
+  });
+});
