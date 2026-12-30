@@ -307,6 +307,26 @@ it('SQL.in finds rows by a list of values and none by an empty list', async () =
   assert.deepStrictEqual(await idsIn(SQL.in('id', [])), []);
 });
 
+it.each([
+  { type: 'UUID', value: '6f1c1b1e-8f0a-4c43-9a39-0d8b0a5f5a11' },
+  { type: 'TIMESTAMPTZ', value: new Date('2026-01-02T03:04:05.678Z') },
+  { type: 'TIMESTAMP', value: '2026-01-02 03:04:05' },
+  { type: 'DATE', value: '2026-01-02' },
+  { type: 'DECIMAL(9, 2)', value: '12.50' },
+  { type: 'DOUBLE', value: 1.5 },
+  { type: 'BOOLEAN', value: true },
+])('SQL.in finds rows by $type values', async ({ type, value }) => {
+  await pool.execute.command(
+    SQL`CREATE TABLE typed (value ${SQL.plain(type)})`,
+  );
+  await pool.execute.command(SQL`INSERT INTO typed VALUES (${value}), (NULL)`);
+
+  const { rowCount } = await pool.execute.query(
+    SQL`SELECT 1 FROM typed WHERE ${SQL.in('value', [value])}`,
+  );
+  assert.strictEqual(rowCount, 1);
+});
+
 it('rows from the native appender commit and roll back with the transaction', async () => {
   const append = (id: bigint) => async (transaction: DuckDBTransaction) => {
     const client = await transaction.connection.open();
