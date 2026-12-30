@@ -67,7 +67,18 @@ const streamInOwnTransaction = <ConnectionType extends PgConnection>(
         let hasFailed = false;
         await connection.execute.command(SQL`BEGIN`);
         try {
-          yield* connection.execute.stream<Result>(sql, options);
+          await setTimeouts(
+            await connection.open(),
+            options,
+            connection._connectionOptions.serializer,
+            'transaction',
+          );
+          yield* connection.execute.stream<Result>(sql, {
+            ...options,
+            timeouts: undefined,
+            timeoutMS: undefined,
+            lockTimeoutMS: undefined,
+          });
         } catch (error) {
           hasFailed = true;
           throw error;
