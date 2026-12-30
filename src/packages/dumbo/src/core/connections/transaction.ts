@@ -509,6 +509,7 @@ export const transactionFactoryWithAsyncAmbientConnection = <
       let conn: ConnectionType | null = null;
       let innerTx: InferTransactionFromConnection<ConnectionType> | null = null;
       let connectingPromise: Promise<void> | null = null;
+      let hasBegun = false;
 
       const ensureConnection = async () => {
         if (conn) return innerTx!;
@@ -560,9 +561,11 @@ export const transactionFactoryWithAsyncAmbientConnection = <
         begin: async () => {
           const tx = await ensureConnection();
           try {
-            return await tx.begin();
+            await tx.begin();
+            hasBegun = true;
           } catch (error) {
-            const connection = conn!;
+            if (hasBegun || !conn) throw error;
+            const connection = conn;
             conn = null;
             innerTx = null;
             connectingPromise = null;
