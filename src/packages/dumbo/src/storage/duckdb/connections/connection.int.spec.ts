@@ -352,6 +352,18 @@ it('SQL.in finds rows by a list of objects', async () => {
   assert.strictEqual(rowCount, 1);
 });
 
+it('several statements in one SQL give the result of the last one, and all of them run', async () => {
+  const queried = await pool.execute.query(
+    SQL`INSERT INTO t VALUES (1, 'a;b'); SELECT id FROM t; SELECT name FROM t; -- done`,
+  );
+  const changed = await pool.execute.command(
+    SQL`INSERT INTO t VALUES (2, 'b'); UPDATE t SET name = 'c'`,
+  );
+
+  assert.deepStrictEqual(queried.rows, [{ name: 'a;b' }]);
+  assert.strictEqual(changed.rowCount, 2);
+});
+
 it('SQL.in finds rows by a list of values and none by an empty list', async () => {
   await pool.execute.command(
     SQL`INSERT INTO t VALUES (1, 'a'), (2, 'b'), (3, 'c')`,
