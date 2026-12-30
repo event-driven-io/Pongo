@@ -174,6 +174,10 @@ await withRetry(() =>
 
 When two transactions insert the same new key at the same time, the later one can also fail with `UniqueConstraintError`, even with `ON CONFLICT`.
 
+### Failed statements in a transaction
+
+When a statement fails, DuckDB aborts the whole transaction, and it has no savepoints to go back to. Let the error leave the transaction. If your code catches it and carries on, `withTransaction` rolls back and throws `InvalidOperationError`, so lost changes never look saved.
+
 ### DuckDB migrations
 
 [Schema migrations](#schema-migrations) work on DuckDB, with these differences:

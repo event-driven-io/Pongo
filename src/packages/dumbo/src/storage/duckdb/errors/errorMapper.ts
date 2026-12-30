@@ -88,6 +88,10 @@ const mapIOError = (detail: string, error: MappedError): DumboError => {
   return new SystemError(error);
 };
 
+export const isAbortedTransactionError = (error: unknown): boolean =>
+  error instanceof Error &&
+  error.message.includes('Current transaction is aborted');
+
 export const mapDuckDBError = (error: unknown): DumboError => {
   if (DumboError.isInstanceOf<DumboError>(error)) return error;
 
