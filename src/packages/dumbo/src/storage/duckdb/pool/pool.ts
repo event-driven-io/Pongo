@@ -1,5 +1,5 @@
 import { DuckDBInstance } from '@duckdb/node-api';
-import type { ConnectionPool, SQLExecutor } from '../../../core';
+import type { ConnectionPool } from '../../../core';
 import {
   createConnectionPool,
   InvalidOperationError,
@@ -108,7 +108,9 @@ export const duckdbPool = (options: DuckDBPoolOptions): DuckDBPool => {
       }),
   });
 
-  const execute: SQLExecutor<never> = {
+  const execute: DuckDBPool['execute'] = {
+    explain: (sql, queryOptions) =>
+      operations.track(() => pool.execute.explain(sql, queryOptions)),
     query: (sql, queryOptions) =>
       operations.track(() => pool.execute.query(sql, queryOptions)),
     batchQuery: (sqls, queryOptions) =>

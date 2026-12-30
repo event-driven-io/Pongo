@@ -17,6 +17,7 @@ import {
 import type {
   BatchSQLCommandOptions,
   Connection,
+  ConnectionTypes,
   DatabaseConnectionOptions,
   DatabaseTransaction,
   DatabaseTransactionOptions,
@@ -26,6 +27,7 @@ import type {
   QueryResult,
   QueryResultRow,
   SQL,
+  SQLExecutorCapabilities,
   SQLQueryOptions,
 } from '../../../core';
 import { mapDuckDBError } from '../errors/errorMapper';
@@ -45,16 +47,18 @@ export type DuckDBTransaction = DatabaseTransaction<
 
 export type DuckDBConnection = Connection<
   DuckDBConnection,
-  DuckDBDriverType,
-  DuckDBClient,
-  DuckDBTransaction,
-  DatabaseConnectionOptions<DuckDBDriverType, never, DuckDBTransactionOptions>
+  ConnectionTypes<
+    DuckDBDriverType,
+    DuckDBClient,
+    DuckDBTransaction,
+    DatabaseConnectionOptions<DuckDBDriverType, never, DuckDBTransactionOptions>
+  >
 >;
 
 export type DuckDBSQLExecutor = DbSQLExecutor<
   DuckDBDriverType,
   DuckDBClient,
-  never
+  SQLExecutorCapabilities<never>
 >;
 
 type StatementKind = 'query' | 'command';
