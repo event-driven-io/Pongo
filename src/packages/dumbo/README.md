@@ -83,6 +83,21 @@ const duckdb = duckdbPool({ fileName: 'app.duckdb', maxConnections: 7 });
 
 Each running query holds one of Node's worker threads, which file system calls also use. Node has 4 by default, so keep `maxConnections` below that number, or start Node with a higher `UV_THREADPOOL_SIZE`.
 
+### Result values
+
+| DuckDB type                                                  | JavaScript value              |
+| ------------------------------------------------------------ | ----------------------------- |
+| `TINYINT`, `SMALLINT`, `INTEGER`, `FLOAT`, `DOUBLE`          | `number`                      |
+| `BIGINT`, `HUGEINT`, including `count(*)` and `sum(integer)` | `bigint`                      |
+| `DECIMAL`                                                    | `string`, so no digit is lost |
+| `DATE`, `TIMESTAMP`, `TIMESTAMPTZ`                           | `Date`                        |
+| `TIME`, `UUID`, `VARCHAR`                                    | `string`                      |
+| `JSON`                                                       | parsed value                  |
+| `LIST`, `ARRAY`                                              | array                         |
+| `STRUCT`                                                     | object                        |
+
+A `Date` holds milliseconds, so microseconds are cut off.
+
 ### Write conflicts
 
 DuckDB doesn't make writers wait for each other. When two transactions change the same row, or create the same table, the later one fails at once with `SerializationError`. Transactions that change different rows don't conflict. Dumbo doesn't retry for you, because only your code knows whether it's safe to run again. Run the whole transaction again, not only the failed statement:

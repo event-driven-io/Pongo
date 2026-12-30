@@ -1,8 +1,14 @@
 import type {
   DuckDBConnection as DuckDBClient,
+  DuckDBResultReader,
   DuckDBValue,
+  DuckDBValueConverter,
 } from '@duckdb/node-api';
-import { ResultReturnType } from '@duckdb/node-api';
+import {
+  DuckDBTypeId,
+  JSDuckDBValueConverter,
+  ResultReturnType,
+} from '@duckdb/node-api';
 import {
   BatchCommandNoChangesError,
   createConnection,
@@ -61,6 +67,34 @@ export type DuckDBSQLExecutor = DbSQLExecutor<
   SQLExecutorCapabilities<never>
 >;
 
+const convertValue: DuckDBValueConverter<unknown> = (value, type, converter) =>
+  value !== null &&
+  (type.typeId === DuckDBTypeId.DECIMAL || type.typeId === DuckDBTypeId.TIME)
+    ? String(value)
+    : JSDuckDBValueConverter(
+        value,
+        type,
+        converter as Parameters<typeof JSDuckDBValueConverter>[2],
+      );
+
+const readRows = (
+  reader: DuckDBResultReader,
+  serializer: JSONSerializer,
+): Record<string, unknown>[] => {
+  const rows = reader.convertRowObjects(convertValue);
+  const columnTypes = reader.columnTypes();
+  const jsonColumns = reader
+    .deduplicatedColumnNames()
+    .filter((_, index) => columnTypes[index]?.alias === 'JSON');
+
+  for (const row of rows)
+    for (const column of jsonColumns)
+      if (row[column] !== null)
+        row[column] = serializer.deserialize(row[column] as string);
+
+  return rows;
+};
+
 type StatementKind = 'query' | 'command';
 
 const runStatement = async <Result extends QueryResultRow>(
@@ -83,15 +117,15 @@ const runStatement = async <Result extends QueryResultRow>(
         ? await client.runAndReadAll(query, params as DuckDBValue[])
         : await client.runAndReadAll(query);
 
-    const changedRowsOnly =
-      kind === 'command' && reader.returnType === ResultReturnType.CHANGED_ROWS;
-    const rows = changedRowsOnly ? [] : (reader.getRowObjects() as Result[]);
+    const returnsRows =
+      kind === 'query' || reader.returnType === ResultReturnType.QUERY_RESULT;
+    const rows = returnsRows ? (readRows(reader, serializer) as Result[]) : [];
     const mappedRows = options?.mapping
       ? rows.map((row) => mapSQLQueryResult(row, options.mapping!))
       : rows;
 
     return {
-      rowCount: kind === 'command' ? reader.rowsChanged : mappedRows.length,
+      rowCount: returnsRows ? mappedRows.length : reader.rowsChanged,
       rows: mappedRows,
     };
   } catch (error) {
