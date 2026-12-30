@@ -327,6 +327,35 @@ it.each([
   assert.strictEqual(rowCount, 1);
 });
 
+it('SQL.in finds rows by a list that mixes numbers and bigints', async () => {
+  await pool.execute.command(
+    SQL`CREATE TABLE totals (id BIGINT, value DOUBLE)`,
+  );
+  await pool.execute.command(
+    SQL`INSERT INTO totals VALUES (1, 1.5), (${9007199254740993n}, 2), (3, 3)`,
+  );
+
+  const byId = await pool.execute.query(
+    SQL`SELECT id FROM totals WHERE ${SQL.in('id', [1, 9007199254740993n])} ORDER BY id`,
+  );
+  assert.deepStrictEqual(byId.rows, [{ id: 1n }, { id: 9007199254740993n }]);
+
+  const byValue = await pool.execute.query(
+    SQL`SELECT value FROM totals WHERE ${SQL.in('value', [1.5, 2n])} ORDER BY value`,
+  );
+  assert.deepStrictEqual(byValue.rows, [{ value: 1.5 }, { value: 2 }]);
+});
+
+it('SQL.in takes 200000 texts', async () => {
+  await pool.execute.command(SQL`INSERT INTO t VALUES (1, 'name-7')`);
+  const names = Array.from({ length: 200_000 }, (_, index) => `name-${index}`);
+
+  const { rowCount } = await pool.execute.query(
+    SQL`SELECT id FROM t WHERE ${SQL.in('name', names)}`,
+  );
+  assert.strictEqual(rowCount, 1);
+});
+
 it('rows from the native appender commit and roll back with the transaction', async () => {
   const append = (id: bigint) => async (transaction: DuckDBTransaction) => {
     const client = await transaction.connection.open();

@@ -112,6 +112,42 @@ const rowParser = (
   };
 };
 
+type DuckDBStatements = {
+  run: <Result>(statement: () => Promise<Result>) => Promise<Result>;
+  stop: (client: DuckDBClient) => Promise<void>;
+};
+
+const duckdbStatements = (): DuckDBStatements => {
+  const running = new Set<Promise<unknown>>();
+  let isStopped = false;
+
+  return {
+    run: async (statement) => {
+      if (isStopped)
+        throw new InvalidOperationError('DuckDB connection has been closed');
+
+      const result = statement();
+      running.add(result);
+      try {
+        return await result;
+      } finally {
+        running.delete(result);
+      }
+    },
+    stop: async (client) => {
+      isStopped = true;
+      client.interrupt();
+      const interrupting = setInterval(() => client.interrupt(), 10);
+      try {
+        await Promise.allSettled(running);
+        await client.run('SELECT 1').catch(() => {});
+      } finally {
+        clearInterval(interrupting);
+      }
+    },
+  };
+};
+
 type StatementKind = 'query' | 'command';
 
 const runStatement = async <Result extends QueryResultRow>(
@@ -119,6 +155,7 @@ const runStatement = async <Result extends QueryResultRow>(
   sql: SQL,
   kind: StatementKind,
   serializer: JSONSerializer,
+  statements: DuckDBStatements,
   options: SQLQueryOptions | undefined,
 ): Promise<QueryResult<Result>> => {
   const { query, params } = duckdbFormatter.format(sql, { serializer });
@@ -130,10 +167,11 @@ const runStatement = async <Result extends QueryResultRow>(
 
   try {
     const { values, types } = bindParameters(params);
-    const reader =
+    const reader = await statements.run(() =>
       params.length > 0
-        ? await client.runAndReadAll(query, values, types)
-        : await client.runAndReadAll(query);
+        ? client.runAndReadAll(query, values, types)
+        : client.runAndReadAll(query),
+    );
 
     const returnsRows =
       kind === 'query' || reader.returnType === ResultReturnType.QUERY_RESULT;
@@ -165,6 +203,7 @@ const runStatements = async <Result extends QueryResultRow>(
   sqls: SQL[],
   kind: StatementKind,
   serializer: JSONSerializer,
+  statements: DuckDBStatements,
   options: BatchSQLCommandOptions | undefined,
 ): Promise<QueryResult<Result>[]> => {
   rejectSQLTimeouts(options?.timeouts);
@@ -176,6 +215,7 @@ const runStatements = async <Result extends QueryResultRow>(
       sqls[i]!,
       kind,
       serializer,
+      statements,
       options,
     );
     results.push(result);
@@ -224,10 +264,12 @@ export async function* streamRows<Result extends QueryResultRow>(
   }
 }
 
-export const duckdbSQLExecutor = ({
+const duckdbSQLExecutor = ({
   serializer,
+  statements,
 }: {
   serializer: JSONSerializer;
+  statements: DuckDBStatements;
 }): DuckDBSQLExecutor => ({
   driverType: DuckDBDriverType,
   explain: async (client, sql, options) => {
@@ -236,6 +278,7 @@ export const duckdbSQLExecutor = ({
       [SQL`EXPLAIN (FORMAT json) ${sql}`],
       'query',
       serializer,
+      statements,
       options,
     );
     return parseDuckDBQueryPlan(result!.rows);
@@ -246,26 +289,56 @@ export const duckdbSQLExecutor = ({
     options?: SQLQueryOptions<never>,
   ) =>
     (
-      await runStatements<Result>(client, [sql], 'query', serializer, options)
+      await runStatements<Result>(
+        client,
+        [sql],
+        'query',
+        serializer,
+        statements,
+        options,
+      )
     )[0]!,
   batchQuery: <Result extends QueryResultRow = QueryResultRow>(
     client: DuckDBClient,
     sqls: SQL[],
     options?: SQLQueryOptions<never>,
-  ) => runStatements<Result>(client, sqls, 'query', serializer, options),
+  ) =>
+    runStatements<Result>(
+      client,
+      sqls,
+      'query',
+      serializer,
+      statements,
+      options,
+    ),
   command: async <Result extends QueryResultRow = QueryResultRow>(
     client: DuckDBClient,
     sql: SQL,
     options?: BatchSQLCommandOptions<never>,
   ) =>
     (
-      await runStatements<Result>(client, [sql], 'command', serializer, options)
+      await runStatements<Result>(
+        client,
+        [sql],
+        'command',
+        serializer,
+        statements,
+        options,
+      )
     )[0]!,
   batchCommand: <Result extends QueryResultRow = QueryResultRow>(
     client: DuckDBClient,
     sqls: SQL[],
     options?: BatchSQLCommandOptions<never>,
-  ) => runStatements<Result>(client, sqls, 'command', serializer, options),
+  ) =>
+    runStatements<Result>(
+      client,
+      sqls,
+      'command',
+      serializer,
+      statements,
+      options,
+    ),
   formatter: duckdbFormatter,
 });
 
@@ -294,7 +367,11 @@ const ensureNotAborted = async (
 };
 
 const duckdbTransaction =
-  (connection: () => DuckDBConnection, serializer: JSONSerializer) =>
+  (
+    connection: () => DuckDBConnection,
+    serializer: JSONSerializer,
+    statements: DuckDBStatements,
+  ) =>
   (
     context: DbClientTransactionContext<DuckDBClient, DuckDBTransactionOptions>,
   ): DuckDBTransaction => {
@@ -338,7 +415,7 @@ const duckdbTransaction =
       begin: lifecycle.begin,
       commit: lifecycle.commit,
       rollback: lifecycle.rollback,
-      execute: sqlExecutor(duckdbSQLExecutor({ serializer }), {
+      execute: sqlExecutor(duckdbSQLExecutor({ serializer, statements }), {
         connect: () => client,
       }),
       withTransaction: async (handle, nestedOptions) => {
@@ -357,24 +434,12 @@ export type DuckDBConnectionOptions = {
   transactionOptions?: DuckDBTransactionOptions | undefined;
 };
 
-const stopRunningQuery = async (client: DuckDBClient): Promise<void> => {
-  client.interrupt();
-  await client.run('SELECT 1').catch(() => {});
-};
-
-const closeClient = async (client: DuckDBClient): Promise<void> => {
-  try {
-    await stopRunningQuery(client);
-    client.closeSync();
-  } catch (error) {
-    throw mapDuckDBError(error);
-  }
-};
-
 export const duckdbConnection = (
   options: DuckDBConnectionOptions,
-): DuckDBConnection =>
-  createConnection<DuckDBConnection>({
+): DuckDBConnection => {
+  const statements = duckdbStatements();
+
+  return createConnection<DuckDBConnection>({
     driverType: DuckDBDriverType,
     connect: async () => {
       try {
@@ -383,7 +448,14 @@ export const duckdbConnection = (
         throw mapDuckDBError(error);
       }
     },
-    close: closeClient,
+    close: async (client) => {
+      try {
+        await statements.stop(client);
+        client.closeSync();
+      } catch (error) {
+        throw mapDuckDBError(error);
+      }
+    },
     transactionFactory: (connect, connection) =>
       transactionFactoryWithDbClient<
         DuckDBConnection,
@@ -391,9 +463,13 @@ export const duckdbConnection = (
       >({
         connect,
         defaultOptions: options.transactionOptions,
-        initTransaction: duckdbTransaction(connection, options.serializer),
+        initTransaction: duckdbTransaction(
+          connection,
+          options.serializer,
+          statements,
+        ),
       }),
-    executor: ({ serializer }) => duckdbSQLExecutor({ serializer }),
+    executor: ({ serializer }) => duckdbSQLExecutor({ serializer, statements }),
     serializer: options.serializer,
     connectionOptions: {
       driverType: DuckDBDriverType,
@@ -402,3 +478,4 @@ export const duckdbConnection = (
         : {}),
     },
   });
+};

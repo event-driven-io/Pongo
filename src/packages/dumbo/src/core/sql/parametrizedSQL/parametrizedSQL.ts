@@ -33,7 +33,7 @@ export const ParametrizedSQLBuilder = ({
         mapParamPlaceholder(params.length + i, value),
       );
       this.addSQL(`${placeholders.join(', ')}`);
-      params.push(...values);
+      for (const value of values) params.push(value);
       return this;
     },
     build(): ParametrizedSQL {

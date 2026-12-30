@@ -172,24 +172,41 @@ const closeWaitsForRunningQuery = async (pool: DuckDBPool) => {
   assert.deepStrictEqual(result.rows, [{ n: 50000000n }]);
 };
 
+const heavyQuery = SQL`SELECT max(sin(a.range * b.range)) FROM range(20000) a, range(10000) b`;
+
 const closeStopsRunningQuery = async (
   pool: DuckDBPool,
   options: PoolCloseOptions,
 ) => {
   await pool.execute.query(SQL`SELECT 1`);
 
-  const query = assert.rejects(
-    pool.execute.query(
-      SQL`SELECT max(sin(a.range * b.range)) FROM range(20000) a, range(10000) b`,
-    ),
-    (error) =>
-      DumboError.isInstanceOf(error, {
-        errorType: QueryCanceledError.ErrorType,
-      }),
+  const query = assert.rejects(pool.execute.query(heavyQuery), (error) =>
+    DumboError.isInstanceOf(error, {
+      errorType: QueryCanceledError.ErrorType,
+    }),
   );
   await new Promise((resolve) => setTimeout(resolve, 50));
   await pool.close(options);
   await query;
+};
+
+const closeStopsEveryQueryOnConnection = async (pool: DuckDBPool) => {
+  const errors: unknown[] = [];
+  const work = pool
+    .withConnection(async ({ execute }) => {
+      const run = () =>
+        execute.query(heavyQuery).catch((error: unknown) => {
+          errors.push(error);
+        });
+      await Promise.all([run(), run(), run()]);
+      await run();
+    })
+    .catch(() => {});
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await pool.close({ force: true });
+  await work;
+
+  assert.strictEqual(errors.length, 4);
 };
 
 const operationAfterCloseIsRefused = async (pool: DuckDBPool) => {
@@ -390,6 +407,12 @@ describe('file', () => {
     'close with %o stops a query that is still running',
     withDeadline,
     (options) => closeStopsRunningQuery(pool, options),
+  );
+
+  it(
+    'close by force stops every query on a connection and refuses new ones',
+    withDeadline,
+    () => closeStopsEveryQueryOnConnection(pool),
   );
 
   it('close waits for a running transaction', withDeadline, () =>
