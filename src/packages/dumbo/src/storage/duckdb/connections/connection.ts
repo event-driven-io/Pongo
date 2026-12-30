@@ -15,6 +15,7 @@ import {
   executeInNestedTransaction,
   InvalidOperationError,
   mapSQLQueryResult,
+  mayHaveSeveralStatements,
   rejectSQLTimeouts,
   SQL,
   sqlExecutor,
@@ -168,7 +169,7 @@ const runStatement = async <Result extends QueryResultRow>(
   try {
     const { values, types } = bindParameters(params);
     const reader = await statements.run(() =>
-      params.length > 0
+      params.length > 0 || mayHaveSeveralStatements(query)
         ? client.runAndReadAll(query, values, types)
         : client.runAndReadAll(query),
     );

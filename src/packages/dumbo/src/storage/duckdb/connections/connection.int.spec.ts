@@ -287,6 +287,83 @@ it('one INSERT writes many rows from arrays', async () => {
   ]);
 });
 
+const orderItems = [
+  { sku: 'a', qty: 2, note: `it's "new", [x]` },
+  { sku: 'b', tags: ['x', null] },
+];
+
+it.each([
+  { name: 'an array of objects', value: orderItems },
+  { name: 'arrays of objects in an array', value: [orderItems, []] },
+  { name: 'objects next to texts and numbers', value: ['x', 1, { a: 1 }] },
+  { name: 'an array of objects with a null', value: [{ a: 1 }, null] },
+  { name: 'an array of texts with a null', value: ['x', null] },
+])('a JSON column gives back $name as it was written', async ({ value }) => {
+  await pool.execute.command(SQL`CREATE TABLE orders (items JSON)`);
+  await pool.execute.command(SQL`INSERT INTO orders VALUES (${value})`);
+
+  const { rows } = await pool.execute.query(SQL`SELECT items FROM orders`);
+  assert.deepStrictEqual(rows, [{ items: value }]);
+});
+
+it.each([
+  { name: 'every item set', value: [{ sku: 'a', qty: 2 }] },
+  { name: 'a null item', value: [{ sku: 'a', qty: 2 }, null] },
+])(
+  'a STRUCT[] column takes an array of objects with $name',
+  async ({ value }) => {
+    await pool.execute.command(
+      SQL`CREATE TABLE orders (items STRUCT(sku VARCHAR, qty INTEGER)[])`,
+    );
+    await pool.execute.command(SQL`INSERT INTO orders VALUES (${value})`);
+
+    const { rows } = await pool.execute.query(SQL`SELECT items FROM orders`);
+    assert.deepStrictEqual(rows, [{ items: value }]);
+  },
+);
+
+it('unnest writes an array of objects as one JSON value per row, with JSON null for a null', async () => {
+  await pool.execute.command(SQL`CREATE TABLE details (value JSON)`);
+  await pool.execute.command(
+    SQL`INSERT INTO details SELECT unnest(${[{ a: 1 }, { b: 2 }]})`,
+  );
+  await pool.execute.command(
+    SQL`INSERT INTO details SELECT unnest(${[{ c: 3 }, null]})`,
+  );
+
+  const { rows } = await pool.execute.query(
+    SQL`SELECT value, value = 'null'::JSON AS is_json_null FROM details`,
+  );
+  assert.deepStrictEqual(rows, [
+    { value: { a: 1 }, is_json_null: false },
+    { value: { b: 2 }, is_json_null: false },
+    { value: { c: 3 }, is_json_null: false },
+    { value: null, is_json_null: true },
+  ]);
+});
+
+it('SQL.in finds rows by a list of objects', async () => {
+  await pool.execute.command(SQL`CREATE TABLE details (value JSON)`);
+  await pool.execute.command(SQL`INSERT INTO details VALUES (${{ a: 1 }})`);
+
+  const { rowCount } = await pool.execute.query(
+    SQL`SELECT 1 FROM details WHERE ${SQL.in('value', [{ a: 1 }, { b: 2 }])}`,
+  );
+  assert.strictEqual(rowCount, 1);
+});
+
+it('several statements in one SQL give the result of the last one, and all of them run', async () => {
+  const queried = await pool.execute.query(
+    SQL`INSERT INTO t VALUES (1, 'a;b'); SELECT id FROM t; SELECT name FROM t; -- done`,
+  );
+  const changed = await pool.execute.command(
+    SQL`INSERT INTO t VALUES (2, 'b'); UPDATE t SET name = 'c'`,
+  );
+
+  assert.deepStrictEqual(queried.rows, [{ name: 'a;b' }]);
+  assert.strictEqual(changed.rowCount, 2);
+});
+
 it('SQL.in finds rows by a list of values and none by an empty list', async () => {
   await pool.execute.command(
     SQL`INSERT INTO t VALUES (1, 'a'), (2, 'b'), (3, 'c')`,

@@ -7,13 +7,27 @@ import {
   type SQLIn,
 } from '../../../../core';
 
+const holdsObject = (item: unknown): boolean =>
+  Array.isArray(item)
+    ? item.some(holdsObject)
+    : typeof item === 'object' && item !== null && !(item instanceof Date);
+
 export const DuckDBArrayProcessor: SQLProcessor<SQLArray> = SQLProcessor({
   canHandle: 'SQL_ARRAY',
   handle: ({ value, mode }, { builder, mapper, serializer }) => {
-    const items = mapper.mapValue(value, serializer) as unknown[];
+    if (mode === 'params') {
+      builder.addParams(mapper.mapValue(value, serializer) as unknown[]);
+      return;
+    }
 
-    if (mode === 'params') builder.addParams(items);
-    else builder.addParam(items);
+    if (value.some(holdsObject)) {
+      builder.addSQL('CAST(');
+      builder.addParam(value.map((item) => serializer.serialize(item ?? null)));
+      builder.addSQL(' AS JSON[])');
+      return;
+    }
+
+    builder.addParam(mapper.mapValue(value, serializer));
   },
 });
 
