@@ -144,13 +144,32 @@ await duckdb.withConnection(async (connection) => {
   const client = await connection.open();
   const result = await client.stream('SELECT id, name FROM users');
 
-  for await (const rows of result.yieldRowObjectJs()) {
-    console.log(rows.length);
+  try {
+    for await (const rows of result.yieldRowObjectJs()) {
+      console.log(rows.length);
+    }
+  } finally {
+    result.closeSync();
   }
 });
 ```
 
-Primary keys and indexes slow down loading, and DuckDB rarely needs them for reading. Add them to keep data correct, not to make queries faster.
+Always close the result. Until then, its connection can't run another statement, even when the loop has already stopped.
+
+Primary keys and indexes slow down loading: inserting 2 million rows took 11 ms without them and 585 ms with a primary key on an auto-increment column. DuckDB rarely needs indexes for reading, so add keys to keep data correct, not to make queries faster. Create a unique index after a large first load instead of declaring it in the table.
+
+### Memory, threads and files
+
+By default, DuckDB uses all CPU cores and up to 80% of the machine's memory. Other processes, or a container with a memory limit, may need lower values. DuckDB recommends 1 to 4 GB of memory per thread:
+
+```ts
+const duckdb = duckdbPool({
+  fileName: 'app.duckdb',
+  instanceOptions: { threads: '2', memory_limit: '4GB' },
+});
+```
+
+A database file created by DuckDB 2.0 can't be opened by older versions.
 
 ### Result values
 
