@@ -45,7 +45,10 @@ const addObjectName = (name: string, context: SQLProcessorContext): void => {
 };
 
 const addTable = (
-  { databaseSchemaName, tableName }: SQLTableReference,
+  {
+    databaseSchemaName,
+    tableName,
+  }: Pick<SQLTableReference, 'databaseSchemaName' | 'tableName'>,
   context: SQLProcessorContext,
   addName: (name: string, context: SQLProcessorContext) => void,
 ): void => {
@@ -65,13 +68,12 @@ export const PostgreSQLTableReferenceProcessor: SQLProcessor<SQLTableReference> 
 export const PostgreSQLSequenceReferenceProcessor: SQLProcessor<SQLSequenceReference> =
   SQLProcessor({
     canHandle: 'SQL_SEQUENCE_REFERENCE',
-    handle: ({ databaseSchemaName, sequenceName }, context) => {
-      if (!isDefaultDatabaseSchema(databaseSchemaName)) {
-        addObjectName(databaseSchemaName, context);
-        context.builder.addSQL('.');
-      }
-      addObjectName(sequenceName, context);
-    },
+    handle: ({ databaseSchemaName, sequenceName }, context) =>
+      addTable(
+        { databaseSchemaName, tableName: sequenceName },
+        context,
+        addObjectName,
+      ),
   });
 
 export const PostgreSQLRenameTableProcessor: SQLProcessor<SQLRenameTable> =

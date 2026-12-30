@@ -1,5 +1,7 @@
 import {
+  CreateSequenceProcessor,
   defaultProcessorsRegistry,
+  NextValueProcessor,
   registerFormatter,
   SQLFormatter,
   SQLProcessorsRegistry,
@@ -19,6 +21,7 @@ import {
   DuckDBLikeProcessor,
   DuckDBRenameIndexProcessor,
   DuckDBRenameTableProcessor,
+  DuckDBSequenceReferenceProcessor,
   DuckDBTableReferenceProcessor,
 } from './processors';
 
@@ -38,6 +41,9 @@ const duckdbProcessorsRegistry = (): SQLProcessorsRegistry =>
       DuckDBCreateSchemaProcessor,
       DuckDBCreateTableProcessor,
       DuckDBRenameTableProcessor,
+      DuckDBSequenceReferenceProcessor,
+      CreateSequenceProcessor,
+      NextValueProcessor,
       DuckDBIndexReferenceProcessor,
       DuckDBDropIndexProcessor,
       DuckDBRenameIndexProcessor,

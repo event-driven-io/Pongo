@@ -5,9 +5,8 @@ import type {
   SQLIn,
   SQLLiteral,
   SQLNextValue,
-  SQLSequenceReference,
 } from '../tokens';
-import { isDefaultDatabaseSchema } from '../defaultDatabaseSchemaName';
+import { ParametrizedSQLBuilder } from '../parametrizedSQL';
 import { SQLArray, SQLIdentifier, SQLJSONList } from '../tokens';
 import {
   processSQLToken,
@@ -111,21 +110,6 @@ export const CreateTableProcessor: SQLProcessor<SQLCreateTable> = SQLProcessor({
   },
 });
 
-const sequenceName = (
-  { databaseSchemaName, sequenceName }: SQLSequenceReference,
-  { mapper }: SQLProcessorContext,
-): string =>
-  isDefaultDatabaseSchema(databaseSchemaName)
-    ? mapper.mapIdentifier(sequenceName)
-    : `${mapper.mapIdentifier(databaseSchemaName)}.${mapper.mapIdentifier(sequenceName)}`;
-
-export const SequenceReferenceProcessor: SQLProcessor<SQLSequenceReference> =
-  SQLProcessor({
-    canHandle: 'SQL_SEQUENCE_REFERENCE',
-    handle: (token: SQLSequenceReference, context: SQLProcessorContext) =>
-      context.builder.addSQL(sequenceName(token, context)),
-  });
-
 export const CreateSequenceProcessor: SQLProcessor<SQLCreateSequence> =
   SQLProcessor({
     canHandle: 'SQL_CREATE_SEQUENCE',
@@ -144,8 +128,13 @@ export const CreateSequenceProcessor: SQLProcessor<SQLCreateSequence> =
 
 export const NextValueProcessor: SQLProcessor<SQLNextValue> = SQLProcessor({
   canHandle: 'SQL_NEXT_VALUE',
-  handle: ({ sequence }: SQLNextValue, context: SQLProcessorContext) =>
+  handle: ({ sequence }: SQLNextValue, context: SQLProcessorContext) => {
+    const name = ParametrizedSQLBuilder({
+      mapParamPlaceholder: context.mapper.mapPlaceholder,
+    });
+    processSQLToken(sequence, { ...context, builder: name });
     context.builder.addSQL(
-      `nextval('${sequenceName(sequence, context).replaceAll("'", "''")}')`,
-    ),
+      `nextval('${name.build().query.replaceAll("'", "''")}')`,
+    );
+  },
 });

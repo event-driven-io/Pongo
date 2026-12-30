@@ -99,6 +99,18 @@ describe('sequence component', () => {
       });
   });
 
+  it('refuses a name PostgreSQL would shorten, in the migration and in a query', () => {
+    const long = sequence('s'.repeat(70));
+
+    for (const sql of [
+      ...long.migrations().flatMap(({ sqls }) => sqls),
+      SQL`SELECT ${long.nextValue}`,
+    ])
+      assert.throws(() =>
+        pgFormatter.format(sql, { serializer: JSONSerializer }),
+      );
+  });
+
   it('refuses sequences on SQLite and names the alternative', () => {
     for (const sql of [
       ...position.migrations().flatMap(({ sqls }) => sqls),

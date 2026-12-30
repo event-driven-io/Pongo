@@ -1,6 +1,8 @@
 import {
+  CreateSequenceProcessor,
   defaultProcessorsRegistry,
   mapSQLIdentifier,
+  NextValueProcessor,
   registerFormatter,
   SQLFormatter,
   SQLProcessorsRegistry,
@@ -41,6 +43,8 @@ const postgreSQLProcessorsRegistry = (): SQLProcessorsRegistry =>
       PostgreSQLExpandSQLInProcessor,
       PostgreSQLTableReferenceProcessor,
       PostgreSQLSequenceReferenceProcessor,
+      CreateSequenceProcessor,
+      NextValueProcessor,
       PostgreSQLCreateSchemaProcessor,
       PostgreSQLRenameTableProcessor,
       PostgreSQLIndexReferenceProcessor,

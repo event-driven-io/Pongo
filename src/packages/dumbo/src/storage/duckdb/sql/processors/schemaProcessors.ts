@@ -15,6 +15,7 @@ import {
   type SQLProcessorContext,
   type SQLRenameIndex,
   type SQLRenameTable,
+  type SQLSequenceReference,
   type SQLTableReference,
 } from '../../../../core';
 import { sequenceColumnType } from './columnProcessors';
@@ -34,6 +35,16 @@ export const DuckDBTableReferenceProcessor: SQLProcessor<SQLTableReference> =
     handle: ({ databaseSchemaName, tableName }, context) => {
       context.builder.addSQL(
         qualifiedName(databaseSchemaName, tableName, context),
+      );
+    },
+  });
+
+export const DuckDBSequenceReferenceProcessor: SQLProcessor<SQLSequenceReference> =
+  SQLProcessor({
+    canHandle: 'SQL_SEQUENCE_REFERENCE',
+    handle: ({ databaseSchemaName, sequenceName }, context) => {
+      context.builder.addSQL(
+        qualifiedName(databaseSchemaName, sequenceName, context),
       );
     },
   });
