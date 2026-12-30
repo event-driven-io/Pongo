@@ -83,6 +83,35 @@ const duckdb = duckdbPool({ fileName: 'app.duckdb', maxConnections: 7 });
 
 Each running query holds one of Node's worker threads, which file system calls also use. Node has 4 by default, so keep `maxConnections` below that number, or start Node with a higher `UV_THREADPOOL_SIZE`.
 
+### Write conflicts
+
+DuckDB doesn't make writers wait for each other. When two transactions change the same row, or create the same table, the later one fails at once with `SerializationError`. Transactions that change different rows don't conflict. Dumbo doesn't retry for you, because only your code knows whether it's safe to run again. Run the whole transaction again, not only the failed statement:
+
+```ts
+import { DumboError, SerializationError } from '@event-driven-io/dumbo';
+
+const withRetry = async <T>(run: () => Promise<T>, retries = 5): Promise<T> => {
+  try {
+    return await run();
+  } catch (error) {
+    const isConflict = DumboError.isInstanceOf(error, {
+      errorType: SerializationError.ErrorType,
+    });
+    if (!isConflict || retries === 0) throw error;
+    await new Promise((resolve) => setTimeout(resolve, Math.random() * 50));
+    return withRetry(run, retries - 1);
+  }
+};
+
+await withRetry(() =>
+  duckdb.withTransaction(({ execute }) =>
+    execute.command(SQL`UPDATE counters SET value = value + 1 WHERE id = 1`),
+  ),
+);
+```
+
+When two transactions insert the same new key at the same time, the later one can also fail with `IntegrityConstraintViolationError`, even with `ON CONFLICT`.
+
 ## Schema migrations
 
 Describe your schema as a schema component, bind it to a pool with `schemaComponentMigrator()`, and migrate:
