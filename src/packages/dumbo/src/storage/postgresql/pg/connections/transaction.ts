@@ -1,9 +1,12 @@
+import type pg from 'pg';
 import {
   DataError,
   databaseTransaction,
   executeInNestedTransaction,
+  InvalidOperationError,
   SQL,
   sqlExecutor,
+  tracer,
   type AnyConnection,
   type DatabaseTransaction,
   type DatabaseTransactionOptions,
@@ -11,6 +14,8 @@ import {
   type JSONSerializer,
   type InferTransactionFromConnection,
 } from '../../../../core';
+import { mapPostgresError } from '../../core/errors/errorMapper';
+import { pgFormatter } from '../../core/sql/formatter';
 import { isPgNativePool, pgSQLExecutor } from '../execute';
 import {
   restoreTimeouts,
@@ -74,6 +79,19 @@ const commitSQL = (
         '; ',
       );
 
+const commandTagOf = async (
+  client: PgClientOrPoolClient,
+  query: string,
+): Promise<string | undefined> => {
+  try {
+    const result: pg.QueryResult | pg.QueryResult[] = await client.query(query);
+    return [result].flat()[0]?.command;
+  } catch (error) {
+    tracer.error('db:sql:batch_command:execute:error', { error });
+    throw mapPostgresError(error);
+  }
+};
+
 export const pgTransaction =
   <ConnectionType extends AnyConnection = AnyConnection>(
     connection: () => ConnectionType,
@@ -134,7 +152,19 @@ export const pgTransaction =
             await execute.command(beginSQL(options));
         },
         commit: async () => {
-          await execute.command(commitSQL(previousTimeouts));
+          const client = await getClient;
+          const sql = commitSQL(previousTimeouts);
+          const { query } = pgFormatter.format(sql, { serializer });
+          tracer.info('db:sql:command', {
+            query,
+            params: [],
+            debugSQL: pgFormatter.describe(sql, { serializer }),
+          });
+
+          if ((await commandTagOf(client, query)) === 'ROLLBACK')
+            throw new InvalidOperationError(
+              'Transaction was rolled back because a statement in it failed. Let the error leave the transaction, or run the statement in a nested transaction with savepoints',
+            );
         },
         rollback: async () => {
           const client = await getClient;
