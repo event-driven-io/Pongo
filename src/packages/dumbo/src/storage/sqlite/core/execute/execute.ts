@@ -1,7 +1,8 @@
 import type { SQLTimeouts } from '../../../../core';
 import type { SQLiteDriverType } from '..';
-import type { JSONSerializer, SQLFormatter } from '../../../../core';
+import type { SQLFormatter } from '../../../../core';
 import {
+  JSONSerializer,
   mapSQLQueryResult,
   SQL,
   tracer,
@@ -17,6 +18,7 @@ import type { DumboError } from '../../../../core/errors';
 import type { SQLiteClient } from '../connections';
 import { mapSqliteError } from '../errors/errorMapper';
 import { sqliteFormatter } from '../sql/formatter';
+import { sqliteStatements } from '../sql/sqliteStatements';
 import {
   parseSQLiteQueryPlan,
   type SQLiteExplain,
@@ -40,7 +42,11 @@ export const sqliteQueryPlan = async (
   query: (sql: SQL) => Promise<QueryResult>,
   sql: SQL,
 ): Promise<SQLiteQueryPlan> => {
-  const result = await query(SQL`EXPLAIN QUERY PLAN ${sql}`);
+  const [first, ...others] = sqliteStatements(
+    sqliteFormatter.format(sql, { serializer: JSONSerializer }).query,
+  );
+  const explained = others.length > 0 ? SQL`${SQL.plain(first!)}` : sql;
+  const result = await query(SQL`EXPLAIN QUERY PLAN ${explained}`);
   return parseSQLiteQueryPlan(result.rows);
 };
 

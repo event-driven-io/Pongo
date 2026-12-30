@@ -4,6 +4,7 @@ import {
   BatchCommandNoChangesError,
   inBatches,
   mapSQLQueryResult,
+  mayHaveSeveralStatements,
   streamBatchSize,
   tracer,
   type BatchSQLCommandOptions,
@@ -166,7 +167,12 @@ export const pgSQLExecutor = ({
     sql: SQL,
     options?: SQLQueryOptions<PgTimeouts>,
   ): AsyncGenerator<Result[]> {
-    if (client.pipeline || client.getTransactionStatus() !== 'T') {
+    const { query, params } = pgFormatter.format(sql, { serializer });
+    if (
+      client.pipeline ||
+      client.getTransactionStatus() !== 'T' ||
+      (params.length === 0 && mayHaveSeveralStatements(query))
+    ) {
       const [result] = await executeBatch<Result>(
         client,
         [sql],
@@ -177,7 +183,6 @@ export const pgSQLExecutor = ({
       return;
     }
 
-    const { query, params } = pgFormatter.format(sql, { serializer });
     tracer.info('db:sql:query', {
       query,
       params,

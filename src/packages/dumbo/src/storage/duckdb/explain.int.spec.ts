@@ -1,6 +1,11 @@
 import assert from 'node:assert';
 import { afterAll, beforeAll, describe, it } from 'vitest';
-import { formatQueryPlan, SQL } from '../../core';
+import {
+  DumboError,
+  formatQueryPlan,
+  InvalidOperationError,
+  SQL,
+} from '../../core';
 import { duckdbPool, type DuckDBPool } from '../../duckdb';
 
 describe('Explain on DuckDB', () => {
@@ -25,6 +30,21 @@ describe('Explain on DuckDB', () => {
     assert.strictEqual(plan.dialect, 'DuckDB');
     assert.match(formatQueryPlan(plan), /ORDER_BY.*SEQ_SCAN on all\.users/);
     assert.deepStrictEqual(plan.lines, [formatQueryPlan(plan)]);
+  });
+
+  it('refuses several statements and runs none of them', async () => {
+    await assert.rejects(
+      pool.execute.explain(SQL`SELECT 1; DELETE FROM "my app"."all.users"`),
+      (error) =>
+        DumboError.isInstanceOf(error, {
+          errorType: InvalidOperationError.ErrorType,
+        }),
+    );
+
+    const { rows } = await pool.execute.query(
+      SQL`SELECT count(*) AS count FROM "my app"."all.users"`,
+    );
+    assert.deepStrictEqual(rows, [{ count: 1n }]);
   });
 
   it('does not run the explained statement', async () => {

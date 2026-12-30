@@ -82,6 +82,31 @@ export const streamTests = <ConnectionType extends AnyConnection>(options: {
       assert.strictEqual(batchCount, 0);
     });
 
+    it('gives the rows of the last statement, like query, when one SQL holds several', async () => {
+      const streamed = await read(
+        pool.execute.stream<Item>(
+          SQL`SELECT 'a;b' AS name; SELECT id, name FROM stream_items WHERE id > 2499 ORDER BY id`,
+        ),
+      );
+      const queried = await pool.execute.query<Item>(
+        SQL`SELECT 'c;d' AS name; SELECT id, name FROM stream_items WHERE id > 2499 ORDER BY id`,
+      );
+
+      assert.deepStrictEqual(streamed.ids, [2500]);
+      assert.deepStrictEqual(queried.rows, [{ id: 2500, name: 'item-2500' }]);
+    });
+
+    it('runs every statement of a command that holds several', async () => {
+      await pool.execute.command(
+        SQL`INSERT INTO stream_copies VALUES (-3); INSERT INTO stream_copies VALUES (-2)`,
+      );
+
+      const { rows } = await pool.execute.query(
+        SQL`SELECT id FROM stream_copies WHERE id IN (-3, -2) ORDER BY id`,
+      );
+      assert.deepStrictEqual(rows, [{ id: -3 }, { id: -2 }]);
+    });
+
     it('frees the connection when the loop stops early or throws', async () => {
       for (let i = 0; i < 20; i++) {
         for await (const rows of pool.execute.stream<Item>(allItems)) {

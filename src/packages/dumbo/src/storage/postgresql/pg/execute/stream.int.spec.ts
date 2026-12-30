@@ -125,6 +125,31 @@ describe('PostgreSQL', () => {
       assert.deepStrictEqual(await settings(), clean);
     });
 
+    it('lets several loops that write share one connection when each runs in its own transaction', async () => {
+      await pool.execute.command(
+        SQL`CREATE TABLE loop_writes (loop INTEGER, row_count INTEGER)`,
+      );
+
+      await Promise.all(
+        [1, 2, 3].map((loop) =>
+          pool.withTransaction(async ({ execute }) => {
+            for await (const rows of execute.stream<{ n: number }>(numbers))
+              await execute.command(
+                SQL`INSERT INTO loop_writes VALUES (${loop}, ${rows.length})`,
+              );
+          }),
+        ),
+      );
+
+      const { rows } = await pool.execute.query(
+        SQL`SELECT loop, CAST(sum(row_count) AS INTEGER) AS total FROM loop_writes GROUP BY loop ORDER BY loop`,
+      );
+      assert.deepStrictEqual(
+        rows,
+        [1, 2, 3].map((loop) => ({ loop, total: 5000 })),
+      );
+    });
+
     it('does not count the time the loop takes against the statement timeout', async () => {
       let read = 0;
       for await (const rows of pool.execute.stream(numbers, {

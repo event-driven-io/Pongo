@@ -7,6 +7,8 @@ import type { JSONSerializer } from '../../../../core';
 import {
   BatchCommandNoChangesError,
   DumboError,
+  InvalidOperationError,
+  mayHaveSeveralStatements,
   rejectSQLTimeouts,
   SQL,
   type Connection,
@@ -41,6 +43,7 @@ import {
 } from '../../core/connections/pragmas';
 import { mapSqliteError } from '../../core/errors/errorMapper';
 import { sqliteFormatter } from '../../core/sql/formatter';
+import { sqliteStatements } from '../../core/sql/sqliteStatements';
 
 export type SQLite3DriverType = SQLiteDriverType<'sqlite3'>;
 export const SQLite3DriverType: SQLite3DriverType = 'SQLite:sqlite3';
@@ -94,6 +97,24 @@ export type SQLite3ConnectionOptions = Omit<
 > & {
   timeouts?: SQLite3Timeouts | undefined;
 } & ((SQLite3ClientOptions & { client?: never }) | { client: SQLite3Client });
+
+const runUntilLast = async <Result>(
+  query: string,
+  params: SQLiteParameters[],
+  run: (statement: string) => Promise<Result>,
+): Promise<Result> => {
+  if (!mayHaveSeveralStatements(query)) return run(query);
+
+  const statements = sqliteStatements(query);
+  if (statements.length < 2) return run(query);
+  if (params.length > 0)
+    throw new InvalidOperationError(
+      'SQLite cannot run several statements with parameters in one SQL. Send each statement as its own SQL in a batch',
+    );
+
+  for (const statement of statements.slice(0, -1)) await run(statement);
+  return run(statements.at(-1)!);
+};
 
 const applyPragma = (
   database: sqlite3.Database,
@@ -330,9 +351,11 @@ export const sqlite3Client = (
         const { query, params } = sqliteFormatter.format(sql, {
           serializer,
         });
-        const result = await executeQuery<Result>(
+        const result = await runUntilLast(
           query,
           params as SQLiteParameters[],
+          (statement) =>
+            executeQuery<Result>(statement, params as SQLiteParameters[]),
         );
         return { rowCount: result.length, rows: result };
       } catch (error) {
@@ -350,9 +373,11 @@ export const sqlite3Client = (
           const { query, params } = sqliteFormatter.format(sql, {
             serializer,
           });
-          const result = await executeQuery<Result>(
+          const result = await runUntilLast(
             query,
             params as SQLiteParameters[],
+            (statement) =>
+              executeQuery<Result>(statement, params as SQLiteParameters[]),
           );
           results.push({ rowCount: result.length, rows: result });
         }
@@ -371,10 +396,15 @@ export const sqlite3Client = (
           serializer,
         });
 
-        return await executeCommand<Result>(
+        return await runUntilLast(
           query,
           params as SQLiteParameters[],
-          options,
+          (statement) =>
+            executeCommand<Result>(
+              statement,
+              params as SQLiteParameters[],
+              options,
+            ),
         );
       } catch (error) {
         throw mapSqliteError(error);
@@ -392,10 +422,15 @@ export const sqlite3Client = (
           const { query, params } = sqliteFormatter.format(sqls[i]!, {
             serializer,
           });
-          const result = await executeCommand<Result>(
+          const result = await runUntilLast(
             query,
             params as SQLiteParameters[],
-            options,
+            (statement) =>
+              executeCommand<Result>(
+                statement,
+                params as SQLiteParameters[],
+                options,
+              ),
           );
           results.push(result);
 

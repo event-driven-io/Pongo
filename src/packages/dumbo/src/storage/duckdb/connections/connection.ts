@@ -274,6 +274,15 @@ const duckdbSQLExecutor = ({
 }): DuckDBSQLExecutor => ({
   driverType: DuckDBDriverType,
   explain: async (client, sql, options) => {
+    const { query } = duckdbFormatter.format(sql, { serializer });
+    if (
+      mayHaveSeveralStatements(query) &&
+      (await client.extractStatements(query)).count > 1
+    )
+      throw new InvalidOperationError(
+        'DuckDB can only explain one statement at a time',
+      );
+
     const [result] = await runStatements(
       client,
       [SQL`EXPLAIN (FORMAT json) ${sql}`],

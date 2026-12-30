@@ -73,9 +73,26 @@ for await (const users of pool.execute.stream<{ id: number; name: string }>(
 }
 ```
 
-`stream` works on every driver, takes the same options as `query` and gives the same values. When the loop ends, stops early or throws, Dumbo closes the stream. Pass one statement per stream.
+`stream` works on every driver, takes the same options as `query` and gives the same values. When the loop ends, stops early or throws, Dumbo closes the stream.
 
-On PostgreSQL and DuckDB, a stream on the pool keeps one connection until it closes, so a loop that runs other statements on the pool needs a second one. When several such loops run at once, make the pool larger than the number of loops. If every connection belongs to a stream, all the loops wait for a free one and none can finish.
+To run other statements inside the loop, stream in a transaction and use its `execute` for them too. The whole loop then needs one connection, and its changes are saved together at the end:
+
+```ts
+await pool.withTransaction(async ({ execute }) => {
+  for await (const users of execute.stream<{ id: number }>(
+    SQL`SELECT id FROM users WHERE active`,
+  )) {
+    const ids = users.map(({ id }) => id);
+    await execute.command(
+      SQL`UPDATE users SET notified = true WHERE ${SQL.in('id', ids)}`,
+    );
+  }
+});
+```
+
+To save each change on its own instead, use `pool.withConnection` the same way. The table below shows which of them read in parts.
+
+Avoid mixing `pool.execute.stream` with other statements on the pool. On PostgreSQL and DuckDB, the stream keeps one connection until it closes, so the loop needs a second one. If every connection belongs to a stream, all the loops wait for a free one and none can finish.
 
 On PostgreSQL, `timeouts` limit each batch the stream reads, not the time your loop takes or the statements it runs.
 
@@ -90,6 +107,18 @@ Where a database can't read in parts, `stream` falls back to reading the whole r
 | PostgreSQL            | reads in parts         | reads in parts         | reads everything first   |
 | DuckDB                | reads in parts         | reads everything first | reads everything first   |
 | SQLite and Cloudflare | reads everything first | reads everything first | reads everything first   |
+
+## Several statements in one SQL
+
+`query`, `command` and `stream` run every statement and return the result of the last one:
+
+```ts
+const { rows } = await pool.execute.query(
+  SQL`CREATE TEMP TABLE numbers AS SELECT 1 AS n; SELECT n FROM numbers`,
+);
+```
+
+Use this without parameters: PostgreSQL and sqlite3 refuse several statements that have them. On PostgreSQL, `stream` reads the whole result first when the SQL has several statements. If a statement fails, the ones before it can stay saved, depending on the database, so use a transaction when they belong together. To get every result, or to use parameters, send the statements separately with `batchQuery` or `batchCommand`.
 
 ## Failed statements in a transaction
 
