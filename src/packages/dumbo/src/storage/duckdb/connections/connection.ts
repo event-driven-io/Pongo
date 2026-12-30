@@ -313,13 +313,15 @@ const duckdbTransaction =
 
     const lifecycle = databaseTransaction(
       {
-        begin: () =>
-          runTransactionStatement(
+        begin: async () => {
+          rejectSQLTimeouts(options.timeouts);
+          await runTransactionStatement(
             client,
             options.readonly
               ? 'BEGIN TRANSACTION READ ONLY'
               : 'BEGIN TRANSACTION',
-          ),
+          );
+        },
         commit: commitOrRollBack,
         rollback: () => runTransactionStatement(client, 'ROLLBACK'),
       },
@@ -339,8 +341,10 @@ const duckdbTransaction =
       execute: sqlExecutor(duckdbSQLExecutor({ serializer }), {
         connect: () => client,
       }),
-      withTransaction: (handle, nestedOptions) =>
-        executeInNestedTransaction(transaction, handle, nestedOptions),
+      withTransaction: async (handle, nestedOptions) => {
+        rejectSQLTimeouts(nestedOptions?.timeouts);
+        return executeInNestedTransaction(transaction, handle, nestedOptions);
+      },
       _transactionOptions: { ...options, allowNestedTransactions },
     };
 

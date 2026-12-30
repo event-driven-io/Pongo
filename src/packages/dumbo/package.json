@@ -144,7 +144,7 @@
   },
   "peerDependencies": {
     "@cloudflare/workers-types": "^5.20261202.1",
-    "@duckdb/node-api": "^2.0.0-r.1",
+    "@duckdb/node-api": "*",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.1",
     "sqlite3": "^6.0.1"
@@ -168,7 +168,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261202.1",
-    "@duckdb/node-api": "2.0.0-r.1",
+    "@duckdb/node-api": "2.0.1-r.2",
     "@types/node": "^24.19.4",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.1",

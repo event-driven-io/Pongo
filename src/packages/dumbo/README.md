@@ -52,7 +52,7 @@ A lock timeout throws `LockNotAvailableError`, and a statement timeout throws `Q
 
 sqlite3 applies `busyMS` when the connection opens. All callers of a sqlite3 pool can share one connection, so `busyMS` is set on the pool or connection only. Passing `timeouts` to a sqlite3 query, `withConnection()`, transaction, or migrator throws `InvalidOperationError`.
 
-Cloudflare D1 and Durable Object SQLite have no timeout settings. Their types have no `timeouts` fields, and passing them throws `InvalidOperationError`.
+Cloudflare D1, Durable Object SQLite and DuckDB have no timeout settings. Their types have no `timeouts` fields, and passing them throws `InvalidOperationError`.
 
 ### Other ways to set timeouts
 
@@ -111,7 +111,7 @@ await postgres.withTransaction(
 
 ## DuckDB
 
-Install `@duckdb/node-api` next to Dumbo and open a pool on a file or on `:memory:`:
+Install `@duckdb/node-api` 2.0 or newer next to Dumbo and open a pool on a file or on `:memory:`:
 
 ```ts
 import { duckdbPool } from '@event-driven-io/dumbo/duckdb';

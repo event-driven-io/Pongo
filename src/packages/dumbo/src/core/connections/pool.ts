@@ -326,7 +326,10 @@ export const createBoundedConnectionPool = <
           opts,
         ),
     },
-    withConnection: executeWithPooledConnection,
+    withConnection: async (handle, connectionOptions) => {
+      rejectSQLTimeouts(connectionOptions?.timeouts);
+      return executeWithPooledConnection(handle, connectionOptions);
+    },
     transaction: (transactionOptions) => {
       ensureOpen();
       return transactionFactoryWithAsyncAmbientConnection(
