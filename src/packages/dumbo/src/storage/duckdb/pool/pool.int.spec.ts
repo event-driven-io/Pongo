@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, it, vi } from 'vitest';
 import {
   DumboError,
+  InvalidOperationError,
   LockNotAvailableError,
   QueryCanceledError,
   SQL,
@@ -207,6 +208,22 @@ const closeStopsEveryQueryOnConnection = async (pool: DuckDBPool) => {
   await work;
 
   assert.strictEqual(errors.length, 4);
+};
+
+const secondBeginKeepsTransaction = async (pool: DuckDBPool) => {
+  await pool.execute.command(SQL`CREATE TABLE begun (id INTEGER)`);
+  const transaction = pool.transaction();
+  await transaction.begin();
+  await transaction.execute.command(SQL`INSERT INTO begun VALUES (1)`);
+
+  await Promise.all([
+    assert.rejects(transaction.begin(), InvalidOperationError),
+    assert.rejects(transaction.begin(), InvalidOperationError),
+  ]);
+  await transaction.commit();
+
+  const { rows } = await pool.execute.query(SQL`SELECT id FROM begun`);
+  assert.deepStrictEqual(rows, [{ id: 1 }]);
 };
 
 const operationAfterCloseIsRefused = async (pool: DuckDBPool) => {
@@ -413,6 +430,10 @@ describe('file', () => {
     'close by force stops every query on a connection and refuses new ones',
     withDeadline,
     () => closeStopsEveryQueryOnConnection(pool),
+  );
+
+  it('a second begin is refused and keeps the transaction', withDeadline, () =>
+    secondBeginKeepsTransaction(pool),
   );
 
   it('close waits for a running transaction', withDeadline, () =>
