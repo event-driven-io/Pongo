@@ -4,14 +4,47 @@ import {
   SQLFormatter,
   SQLProcessorsRegistry,
 } from '../../../core';
-import { DuckDBArrayProcessor, DuckDBInProcessor } from './processors';
+import {
+  DuckDBArrayProcessor,
+  DuckDBCastProcessor,
+  duckdbColumnProcessors,
+  DuckDBCreateSchemaProcessor,
+  DuckDBCreateTableProcessor,
+  DuckDBDropIndexProcessor,
+  DuckDBImmutableTimestampFunctionsProcessor,
+  DuckDBIndexReferenceProcessor,
+  DuckDBInProcessor,
+  DuckDBJSONDocumentIndexTargetProcessor,
+  DuckDBJSONPathTargetProcessor,
+  DuckDBLikeProcessor,
+  DuckDBRenameIndexProcessor,
+  DuckDBRenameTableProcessor,
+  DuckDBTableReferenceProcessor,
+} from './processors';
 
 let duckdbProcessors: SQLProcessorsRegistry | undefined;
 
 const duckdbProcessorsRegistry = (): SQLProcessorsRegistry =>
   (duckdbProcessors ??= SQLProcessorsRegistry({
     from: defaultProcessorsRegistry,
-  }).register(DuckDBArrayProcessor, DuckDBInProcessor));
+  })
+    .register(duckdbColumnProcessors)
+    .register(
+      DuckDBArrayProcessor,
+      DuckDBInProcessor,
+      DuckDBCastProcessor,
+      DuckDBLikeProcessor,
+      DuckDBTableReferenceProcessor,
+      DuckDBCreateSchemaProcessor,
+      DuckDBCreateTableProcessor,
+      DuckDBRenameTableProcessor,
+      DuckDBIndexReferenceProcessor,
+      DuckDBDropIndexProcessor,
+      DuckDBRenameIndexProcessor,
+      DuckDBJSONDocumentIndexTargetProcessor,
+      DuckDBJSONPathTargetProcessor,
+      DuckDBImmutableTimestampFunctionsProcessor,
+    ));
 
 const duckdbFormatter: SQLFormatter = SQLFormatter({
   processorsRegistry: {
@@ -21,6 +54,8 @@ const duckdbFormatter: SQLFormatter = SQLFormatter({
   valueMapper: {
     mapPlaceholder: (index: number): string => `$${index + 1}`,
     mapBigInt: (value: bigint): bigint => value,
+    mapIdentifier: (value: string): string =>
+      `"${value.replaceAll('"', '""')}"`,
   },
 });
 

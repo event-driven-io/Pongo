@@ -40,12 +40,12 @@ export const duckdbMetadata = {
   databaseType: 'DuckDB',
   defaultDatabaseName: 'memory',
   capabilities: {
-    supportsSchemas: false,
+    supportsSchemas: true,
     supportsFunctions: false,
     supportsMultipleDatabases: false,
     supportsTransactions: true,
   },
   tableExists,
-} as const satisfies DatabaseMetadata<false, false, false, true>;
+} as const satisfies DatabaseMetadata<false, true, false, true>;
 
 dumboDatabaseMetadataRegistry.register('DuckDB', duckdbMetadata);
