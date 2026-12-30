@@ -40,6 +40,14 @@ it('compares a column with a list of values', () => {
     format(SQL`${SQL.in('id', [1, 2], { mode: 'params' })}`),
     { query: '"id" IN ($1, $2)', params: [1, 2] },
   );
+  assert.deepStrictEqual(format(SQL`${SQL.in('id', ['a', 'b'])}`), {
+    query: '"id" IN ($1, $2)',
+    params: ['a', 'b'],
+  });
+  assert.deepStrictEqual(
+    format(SQL`${SQL.in('id', ['a', 'b'], { mode: 'native' })}`),
+    { query: '"id" = ANY ($1)', params: [['a', 'b']] },
+  );
   assert.deepStrictEqual(format(SQL`${SQL.in('id', [])}`), {
     query: '$1',
     params: [false],
