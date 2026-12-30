@@ -156,6 +156,54 @@ describe('PostgreSQL', () => {
       assert.deepStrictEqual(await settings(), clean);
     });
 
+    it.each([
+      {
+        name: 'stream',
+        run: async (timingOut: PgNativePool) => {
+          for await (const _ of timingOut.execute.stream(
+            SQL`SELECT pg_sleep(0.6)`,
+          ));
+        },
+      },
+      {
+        name: 'transaction',
+        run: (timingOut: PgNativePool) =>
+          timingOut.withTransaction(({ execute }) =>
+            execute.query(SQL`SELECT pg_sleep(0.6)`),
+          ),
+      },
+    ])(
+      'saves a write that follows a $name stopped by the client timeout',
+      async ({ name, run }) => {
+        await pool.execute.command(
+          SQL`CREATE TABLE ${SQL.identifier(`after_${name}`)} (id INT)`,
+        );
+        const nativePool = new pg.Pool({
+          connectionString: database.connectionString,
+          max: 1,
+          query_timeout: 200,
+        });
+        const timingOut = pgPool({
+          connectionString: database.connectionString,
+          pool: nativePool,
+        });
+        try {
+          await assert.rejects(run(timingOut));
+          await new Promise((resolve) => setTimeout(resolve, 700));
+          await timingOut.execute.command(
+            SQL`INSERT INTO ${SQL.identifier(`after_${name}`)} VALUES (1)`,
+          );
+        } finally {
+          await nativePool.end();
+        }
+
+        const { rows } = await pool.execute.query(
+          SQL`SELECT id FROM ${SQL.identifier(`after_${name}`)}`,
+        );
+        assert.deepStrictEqual(rows, [{ id: 1 }]);
+      },
+    );
+
     it('streams on a pool that opens a new client each time', async () => {
       const notPooled = pgPool({
         connectionString: database.connectionString,

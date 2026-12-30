@@ -40,15 +40,26 @@ export type PgAmbientConnectionPool = ConnectionPool<PgConnection>;
 export type PgPool =
   PgNativePool | PgAmbientClientPool | PgAmbientConnectionPool;
 
-const releasePoolClient = (
+const leaveTransaction = async (client: pg.PoolClient): Promise<unknown> => {
+  if (!['T', 'E'].includes(client.getTransactionStatus() ?? ''))
+    return undefined;
+  try {
+    await client.query('ROLLBACK');
+    return undefined;
+  } catch (error) {
+    return error;
+  }
+};
+
+const releasePoolClient = async (
   client: pg.PoolClient,
-  error?: unknown,
-): Promise<void> =>
-  Promise.resolve(
-    client.release(
-      error instanceof Error ? error : error === undefined ? undefined : true,
-    ),
+  closeError?: unknown,
+): Promise<void> => {
+  const error = closeError ?? (await leaveTransaction(client));
+  client.release(
+    error instanceof Error ? error : error === undefined ? undefined : true,
   );
+};
 
 const streamInOwnTransaction = <ConnectionType extends PgConnection>(
   pool: ConnectionPool<ConnectionType>,
