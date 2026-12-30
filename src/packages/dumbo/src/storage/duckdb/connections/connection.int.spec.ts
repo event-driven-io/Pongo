@@ -1,6 +1,7 @@
 import assert from 'node:assert';
 import { afterEach, beforeEach, it } from 'vitest';
 import {
+  BatchCommandNoChangesError,
   DumboError,
   InvalidOperationError,
   SerializationError,
@@ -169,4 +170,78 @@ it('the later of two transactions updating one row gets SerializationError and s
 
   const result = await pool.execute.query(SQL`SELECT name FROM t`);
   assert.deepStrictEqual(result.rows, [{ name: 'abc' }]);
+});
+
+it('a command with RETURNING gives the returned rows and their count', async () => {
+  const [inserted] = await pool.execute.batchCommand(
+    [SQL`INSERT INTO t VALUES (1, 'a'), (2, 'b') RETURNING id`],
+    { assertChanges: true },
+  );
+  const updated = await pool.execute.command(
+    SQL`UPDATE t SET name = 'c' WHERE id = 1 RETURNING name`,
+  );
+
+  assert.deepStrictEqual(inserted?.rows, [{ id: 1n }, { id: 2n }]);
+  assert.strictEqual(inserted?.rowCount, 2);
+  assert.deepStrictEqual(updated.rows, [{ name: 'c' }]);
+  assert.strictEqual(updated.rowCount, 1);
+});
+
+it('a command with RETURNING that changes nothing fails assertChanges', async () => {
+  await assert.rejects(
+    pool.execute.batchCommand(
+      [SQL`UPDATE t SET name = 'c' WHERE id = 1 RETURNING name`],
+      { assertChanges: true },
+    ),
+    (error) => error instanceof BatchCommandNoChangesError,
+  );
+});
+
+it('query results hold plain JavaScript values', async () => {
+  const result = await pool.execute.query(SQL`
+    SELECT
+      TIMESTAMP '2026-01-02 03:04:05.678' AS "timestamp",
+      TIMESTAMPTZ '2026-01-02 03:04:05.678+02' AS "timestamptz",
+      DATE '2026-01-02' AS "date",
+      TIME '03:04:05' AS "time",
+      1234567890123456.78::DECIMAL(18, 2) AS "decimal",
+      '18b04b27-73bd-4500-8b96-733d32a7952b'::UUID AS "uuid",
+      '{"name":"Ann","tags":["a"]}'::JSON AS "json",
+      [1.50, 2.25]::DECIMAL(4, 2)[] AS "list",
+      {'price': 1.50::DECIMAL(4, 2)} AS "struct",
+      42 AS "integer",
+      42::BIGINT AS "bigint",
+      NULL::JSON AS "nothing"
+  `);
+
+  assert.deepStrictEqual(result.rows, [
+    {
+      timestamp: new Date('2026-01-02T03:04:05.678Z'),
+      timestamptz: new Date('2026-01-02T01:04:05.678Z'),
+      date: new Date('2026-01-02T00:00:00.000Z'),
+      time: '03:04:05',
+      decimal: '1234567890123456.78',
+      uuid: '18b04b27-73bd-4500-8b96-733d32a7952b',
+      json: { name: 'Ann', tags: ['a'] },
+      list: ['1.50', '2.25'],
+      struct: { price: '1.50' },
+      integer: 42,
+      bigint: 42n,
+      nothing: null,
+    },
+  ]);
+});
+
+it('a stored date is read back as the same date', async () => {
+  const at = new Date('2026-01-02T03:04:05.678Z');
+  await pool.execute.command(
+    SQL`CREATE TABLE events (happened TIMESTAMP, happened_tz TIMESTAMPTZ)`,
+  );
+
+  await pool.execute.command(SQL`INSERT INTO events VALUES (${at}, ${at})`);
+  const result = await pool.execute.query(
+    SQL`SELECT happened, happened_tz FROM events WHERE happened = ${at} AND happened_tz = ${at}`,
+  );
+
+  assert.deepStrictEqual(result.rows, [{ happened: at, happened_tz: at }]);
 });
