@@ -121,6 +121,14 @@ await duckdb.execute.command(SQL`
 `);
 ```
 
+To look up rows by many values, use `SQL.in`. It sends numbers and booleans as one list. Texts and dates go as one parameter each, because DuckDB doesn't compare a list of texts with a `UUID`, date, timestamp or decimal column. For thousands of texts in a `VARCHAR` column, `native` sends them as one list too, which is about 10 times faster:
+
+```ts
+await duckdb.execute.query(
+  SQL`SELECT id FROM users WHERE ${SQL.in('name', names, { mode: 'native' })}`,
+);
+```
+
 For tens of thousands of rows, use DuckDB's appender. `connection.open()` gives the native connection, and the appended rows commit or roll back with the transaction:
 
 ```ts
