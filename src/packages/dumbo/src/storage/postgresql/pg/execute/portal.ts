@@ -2,11 +2,9 @@ import pg from 'pg';
 import type { QueryResultRow } from '../../../../core';
 import type { PgClientOrPoolClient } from '../connections';
 
-const { prepareValue } = (
-  pg as unknown as {
-    utils: { prepareValue: (value: unknown) => string | Buffer | null };
-  }
-).utils;
+type PgWithUtils = {
+  utils: { prepareValue: (value: unknown) => string | Buffer | null };
+};
 
 export type PgPortalBatch<Row> = { rows: Row[]; hasMore: boolean };
 
@@ -45,7 +43,8 @@ export const pgPortal = <Row extends QueryResultRow>(
 
   return {
     open: (text: string, params: unknown[]) => {
-      const values = params.map(prepareValue);
+      const { prepareValue } = (pg as unknown as PgWithUtils).utils;
+      const values = params.map((value) => prepareValue(value));
       return send((connection) => {
         connection.parse({ name: '', text, types: [] }, true);
         connection.bind({ portal: name, values }, true);
