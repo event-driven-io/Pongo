@@ -188,6 +188,24 @@ it('renames a table and an index', async () => {
   assert.deepStrictEqual(await indexNames(), ['customers_by_name']);
 });
 
+it('refuses a new auto-increment table under the old name of a renamed one', async () => {
+  const people = () =>
+    table('people', {
+      columns: { id: column('id', AutoIncrement({ primaryKey: true })) },
+    });
+  await schemaComponentMigrator({ pool, component: people() }).migrate();
+  await pool.execute.command(SQL`ALTER TABLE people RENAME TO customers`);
+
+  await assert.rejects(
+    pool.execute.batchCommand(
+      people()
+        .migrations()
+        .flatMap(({ sqls }) => sqls),
+    ),
+    /already owned by "customers"/,
+  );
+});
+
 it('one of two migrations running at once fails with SerializationError and passes when run again', async () => {
   const migrate = () =>
     schemaComponentMigrator({ pool, component: users }).migrate();
