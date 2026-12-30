@@ -139,11 +139,18 @@ describe('PostgreSQL transaction statement timeout', () => {
   });
 
   it('releases a usable connection and keeps the previous timeout when the handler swallows a failed statement', async () => {
-    await pool.withTransaction(
-      async ({ execute }) => {
-        await assert.rejects(() => execute.query(SQL`SELECT 1/0`), DataError);
-      },
-      { statementTimeoutMS: 50 },
+    await assert.rejects(
+      () =>
+        pool.withTransaction(
+          async ({ execute }) => {
+            await assert.rejects(
+              () => execute.query(SQL`SELECT 1/0`),
+              DataError,
+            );
+          },
+          { statementTimeoutMS: 50 },
+        ),
+      InvalidOperationError,
     );
 
     await pool.execute.query(SQL`SELECT 1`);

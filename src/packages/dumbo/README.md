@@ -61,6 +61,28 @@ Cloudflare D1 and Durable Object SQLite have no timeout settings. Their types ha
 
 To type the options yourself, pass the driver's timeout type, such as `SQLQueryOptions<PgTimeouts>`. Without it, `SQLQueryOptions` and the other common option types have no `timeouts` fields. Options inferred from a pool already have its timeout fields.
 
+## Failed statements in a transaction
+
+When a statement fails, PostgreSQL aborts the whole transaction. If your code catches the error and carries on, `withTransaction` rolls back and throws `InvalidOperationError`, so lost changes never look saved. To carry on after a failed statement, run it in a nested transaction with savepoints:
+
+```ts
+await postgres.withTransaction(
+  async (transaction) => {
+    await transaction.execute.command(
+      SQL`INSERT INTO users (id, name) VALUES (1, 'Ann')`,
+    );
+    try {
+      await transaction.withTransaction(({ execute }) =>
+        execute.command(SQL`INSERT INTO audit (user_id) VALUES (1)`),
+      );
+    } catch (error) {
+      console.warn('Audit entry was not saved', error);
+    }
+  },
+  { allowNestedTransactions: true, useSavepoints: true },
+);
+```
+
 ## DuckDB
 
 Install `@duckdb/node-api` next to Dumbo and open a pool on a file or on `:memory:`:
