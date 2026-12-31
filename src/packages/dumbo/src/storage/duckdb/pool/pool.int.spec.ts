@@ -226,6 +226,21 @@ const secondBeginKeepsTransaction = async (pool: DuckDBPool) => {
   assert.deepStrictEqual(rows, [{ id: 1 }]);
 };
 
+const nestedTransactionKeepsConnection = async (pool: DuckDBPool) => {
+  await pool.execute.command(SQL`CREATE TABLE nested (id INTEGER)`);
+  const transaction = pool.transaction({ allowNestedTransactions: true });
+  await transaction.begin();
+  await transaction.withTransaction(({ execute }) =>
+    execute.command(SQL`INSERT INTO nested VALUES (1)`),
+  );
+
+  await pool.execute.command(SQL`INSERT INTO nested VALUES (2)`);
+  await transaction.rollback();
+
+  const { rows } = await pool.execute.query(SQL`SELECT id FROM nested`);
+  assert.deepStrictEqual(rows, [{ id: 2 }]);
+};
+
 const operationAfterCloseIsRefused = async (pool: DuckDBPool) => {
   await pool.execute.query(SQL`SELECT 1`);
   await pool.close();
@@ -434,6 +449,12 @@ describe('file', () => {
 
   it('a second begin is refused and keeps the transaction', withDeadline, () =>
     secondBeginKeepsTransaction(pool),
+  );
+
+  it(
+    'a nested transaction keeps the connection of the outer one',
+    withDeadline,
+    () => nestedTransactionKeepsConnection(pool),
   );
 
   it('close waits for a running transaction', withDeadline, () =>

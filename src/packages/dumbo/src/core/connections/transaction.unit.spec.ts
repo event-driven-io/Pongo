@@ -1,6 +1,7 @@
 import assert from 'node:assert';
 import { describe, it } from 'vitest';
 import { emptySQLQueryPlan } from '../execute';
+import { SQL } from '../sql';
 import type { AnyConnection, Connection, ConnectionTypes } from './connection';
 import { InvalidOperationError } from '../errors';
 import {
@@ -1015,6 +1016,194 @@ describe('transactionFactoryWithAsyncAmbientConnection', () => {
       errorType: 'InvalidOperationError',
       errorCode: 400,
       message: 'Transaction not started',
+    });
+  });
+});
+
+describe('pool transaction factories', () => {
+  const setup = (failing: Partial<Record<'begin' | 'commit', Error>> = {}) => {
+    const calls: string[] = [];
+    const step = (name: 'begin' | 'commit' | 'rollback') => async () => {
+      calls.push(name);
+      await Promise.resolve();
+      const error = name === 'rollback' ? undefined : failing[name];
+      if (error) throw error;
+    };
+
+    const connect = (): TestConnection => {
+      const connection: TestConnection = {
+        ...makeConnection(),
+        close: () => {
+          calls.push('release');
+          return Promise.resolve();
+        },
+        ...transactionFactoryWithDbClient<
+          TestConnection,
+          DatabaseTransactionOptions
+        >({
+          connect: () => Promise.resolve(undefined),
+          initTransaction: ({ options, onTransactionFinished }) => {
+            const transaction: ReturnType<typeof makeTransaction> = {
+              ...makeTransaction(),
+              ...databaseTransaction(
+                {
+                  begin: step('begin'),
+                  commit: step('commit'),
+                  rollback: step('rollback'),
+                },
+                { ...options, onTransactionFinished },
+              ),
+              withTransaction: (handle, nestedOptions) =>
+                executeInNestedTransaction(transaction, handle, nestedOptions),
+              _transactionOptions: options,
+            };
+            return transaction;
+          },
+        }),
+      };
+      return connection;
+    };
+
+    return { calls, connect };
+  };
+
+  const factories = [
+    {
+      name: 'reusing connections',
+      create: (connect: () => TestConnection) =>
+        transactionFactoryWithAsyncAmbientConnection<TestConnection>(
+          fakeDriverType,
+          () => Promise.resolve(connect()),
+          (connection) => connection.close(),
+        ),
+    },
+    {
+      name: 'opening a new connection',
+      create: (connect: () => TestConnection) =>
+        transactionFactoryWithNewConnection<TestConnection>(connect),
+    },
+  ];
+
+  it('refuses to use a completed transaction instead of a connection someone else may hold', async () => {
+    const { calls, connect } = setup();
+    const tx = factories[0]!.create(connect).transaction();
+    await tx.begin();
+    await tx.commit();
+
+    await assert.rejects(tx.begin(), {
+      message: 'Cannot begin a transaction that has already completed.',
+    });
+    await assert.rejects(tx.commit(), {
+      message: 'Cannot commit a transaction that has already completed.',
+    });
+    await assert.rejects(tx.rollback(), {
+      message: 'Cannot roll back a transaction that has already completed.',
+    });
+    await assert.rejects(tx.execute.query(SQL`SELECT 1`), {
+      message: 'Transaction has already completed.',
+    });
+    assert.throws(() => tx.connection, {
+      message:
+        'Cannot use the connection of a transaction that has already completed.',
+    });
+    assert.deepStrictEqual(calls, ['begin', 'commit', 'release']);
+  });
+
+  it('begins again on another connection after begin failed', async () => {
+    const failing: { begin?: Error } = { begin: new Error('begin failed') };
+    const { calls, connect } = setup(failing);
+    const tx = factories[0]!.create(connect).transaction();
+
+    await assert.rejects(tx.begin(), failing.begin);
+    delete failing.begin;
+    await tx.begin();
+    await tx.commit();
+
+    assert.deepStrictEqual(calls, [
+      'begin',
+      'release',
+      'begin',
+      'commit',
+      'release',
+    ]);
+  });
+
+  describe.each(factories)('$name', ({ create }) => {
+    it.each(['commit', 'rollback'] as const)(
+      'releases the connection once after %s',
+      async (finish) => {
+        const { calls, connect } = setup();
+        const tx = create(connect).transaction();
+
+        await tx.begin();
+        await tx[finish]();
+        await tx.rollback().catch(() => {});
+
+        assert.deepStrictEqual(calls, ['begin', finish, 'release']);
+      },
+    );
+
+    it('keeps the connection until the outer transaction ends', async () => {
+      const { calls, connect } = setup();
+      const tx = create(connect).transaction({ allowNestedTransactions: true });
+
+      await tx.begin();
+      await tx.withTransaction(() => Promise.resolve());
+      await tx.begin();
+      await tx.rollback();
+      assert.deepStrictEqual(calls, ['begin']);
+
+      await tx.commit();
+      assert.deepStrictEqual(calls, ['begin', 'commit', 'release']);
+    });
+
+    it('releases the connection when withTransaction runs without begin()', async () => {
+      const { calls, connect } = setup();
+      const tx = create(connect).transaction({ allowNestedTransactions: true });
+
+      await tx.withTransaction(() => Promise.resolve());
+
+      assert.deepStrictEqual(calls, ['begin', 'commit', 'release']);
+    });
+
+    it('releases the connection when begin fails', async () => {
+      const failure = new Error('begin failed');
+      const { calls, connect } = setup({ begin: failure });
+      const tx = create(connect).transaction();
+
+      await assert.rejects(tx.begin(), failure);
+      await tx.rollback();
+
+      assert.deepStrictEqual(calls, ['begin', 'release']);
+    });
+
+    it('releases the connection when commit fails, and a rollback after it leaves that connection alone', async () => {
+      const failure = new Error('commit failed');
+      const { calls, connect } = setup({ commit: failure });
+      const tx = create(connect).transaction();
+
+      await tx.begin();
+      await assert.rejects(tx.commit(), failure);
+      await tx.rollback().catch(() => {});
+
+      assert.deepStrictEqual(calls, ['begin', 'commit', 'release']);
+    });
+
+    it('keeps the connection when a second begin is refused, also at the same time', async () => {
+      const { calls, connect } = setup();
+      const tx = create(connect).transaction();
+
+      const [first, second] = await Promise.allSettled([
+        tx.begin(),
+        tx.begin(),
+      ]);
+      await assert.rejects(tx.begin(), InvalidOperationError);
+      assert.strictEqual(first.status, 'fulfilled');
+      assert.strictEqual(second.status, 'rejected');
+      assert.deepStrictEqual(calls, ['begin']);
+
+      await tx.commit();
+      assert.deepStrictEqual(calls, ['begin', 'commit', 'release']);
     });
   });
 });

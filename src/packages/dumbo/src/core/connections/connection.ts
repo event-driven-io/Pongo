@@ -14,7 +14,7 @@ import type {
   AnyDatabaseTransaction,
   DatabaseTransactionOptions,
   InferTransactionOptionsFromTransaction,
-  WithDatabaseTransactionFactory,
+  WithConnectionTransactionFactory,
 } from './transaction';
 
 export type ConnectionTypes<
@@ -43,7 +43,7 @@ export interface Connection<
         Types['explain']
       >
     >,
-    WithDatabaseTransactionFactory<Self> {
+    WithConnectionTransactionFactory<Self> {
   driverType: Types['driverType'];
   open: (context?: AbortContext) => Promise<Types['dbClient']>;
   close: () => Promise<void>;
@@ -145,7 +145,7 @@ export type ConnectionTransactionFactory<
     context?: AbortContext,
   ) => Promise<InferDbClientFromConnection<ConnectionType>>,
   connection: () => ConnectionType,
-) => WithDatabaseTransactionFactory<ConnectionType>;
+) => WithConnectionTransactionFactory<ConnectionType>;
 
 export type ConnectionSQLExecutor<ConnectionType extends AnyConnection> =
   DbSQLExecutor<
