@@ -233,6 +233,7 @@ describe('DuckDB pool', () => {
         'close by force stops every query on a connection and refuses new ones',
         withDeadline,
         async () => {
+          await pool.execute.query(SQL`SELECT 1`);
           const errors: unknown[] = [];
           const work = pool
             .withConnection(async ({ execute }) => {
