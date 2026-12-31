@@ -15,9 +15,6 @@ import { Abort, type AbortContext, type AbortOptions } from '../taskProcessing';
 import type { SQLExecutorCapabilities, SQLExplainOptions } from './explain';
 import { rejectSQLTimeouts, type SQLTimeouts } from './timeouts';
 
-export const mayHaveSeveralStatements = (query: string): boolean =>
-  /;\s*\S/.test(query);
-
 export const mapColumnToJSON = (
   column: string,
   serializer: JSONSerializer,

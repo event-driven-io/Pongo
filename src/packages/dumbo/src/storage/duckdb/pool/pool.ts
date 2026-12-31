@@ -10,9 +10,9 @@ import {
   DuckDBDriverType,
   type DuckDBClient,
   type DuckDBConnection,
-  type DuckDBTransactionOptions,
 } from '../connections/connection';
 import { mapDuckDBError } from '../errors/errorMapper';
+import type { DuckDBTransactionOptions } from '../transactions/transaction';
 
 type DuckDBInstancePoolOptions = {
   fileName: string;
@@ -25,26 +25,27 @@ type DuckDBInstancePoolOptions = {
   connection?: never;
 } & JSONSerializationOptions;
 
-type NoDuckDBInstanceOptions = {
-  fileName?: never;
-  readonly?: never;
-  maxConnections?: never;
-  instanceOptions?: never;
-};
-
-type DuckDBClientPoolOptions = NoDuckDBInstanceOptions & {
+type DuckDBClientPoolOptions = {
   client: DuckDBClient;
   serializer?: JSONSerializer;
   transactionOptions?: DuckDBTransactionOptions;
   connection?: never;
+  fileName?: never;
+  readonly?: never;
+  maxConnections?: never;
+  instanceOptions?: never;
 } & JSONSerializationOptions;
 
-type DuckDBConnectionPoolOptions = NoDuckDBInstanceOptions & {
+type DuckDBConnectionPoolOptions = {
   connection: DuckDBConnection;
   serializer?: never;
   serialization?: never;
   transactionOptions?: never;
   client?: never;
+  fileName?: never;
+  readonly?: never;
+  maxConnections?: never;
+  instanceOptions?: never;
 };
 
 export type DuckDBPoolOptions =
@@ -91,7 +92,7 @@ const lazyInstance = (options: DuckDBInstancePoolOptions) => {
   };
 };
 
-const DuckDBDefaultMaxConnections = 3;
+const DefaultDuckDBMaxConnections = 3;
 
 export const duckdbPool = (options: DuckDBPoolOptions): DuckDBPool => {
   if (options.connection)
@@ -116,7 +117,7 @@ export const duckdbPool = (options: DuckDBPoolOptions): DuckDBPool => {
 
   const pool = createBoundedConnectionPool<DuckDBConnection>({
     driverType: DuckDBDriverType,
-    maxConnections: options.maxConnections ?? DuckDBDefaultMaxConnections,
+    maxConnections: options.maxConnections ?? DefaultDuckDBMaxConnections,
     getConnection: async (context) => {
       const connection = duckdbConnection({
         connect: async () => (await instance.get()).connect(),
