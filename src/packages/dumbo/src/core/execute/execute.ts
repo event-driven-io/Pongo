@@ -1,4 +1,5 @@
 import type {
+  AnyConnection,
   Connection,
   InferExecutorCapabilitiesFromConnection,
 } from '../connections';
@@ -276,10 +277,14 @@ export const sqlExecutorInNewConnection = <
 });
 
 export const sqlExecutorInAmbientConnection = <
-  ConnectionType extends Connection,
+  ConnectionType extends AnyConnection,
 >(options: {
   driverType: ConnectionType['driverType'];
-  connection: (context: AbortContext) => Promise<ConnectionType>;
+  connection: (
+    context: AbortContext,
+  ) => Promise<
+    WithSQLExecutor<InferExecutorCapabilitiesFromConnection<ConnectionType>>
+  >;
 }): SQLExecutor<InferExecutorCapabilitiesFromConnection<ConnectionType>> => ({
   explain: (sql, queryOptions) =>
     executeInAmbientConnection(
@@ -350,10 +355,7 @@ export const executeInNewConnection = async <
   }
 };
 
-export const executeInAmbientConnection = async <
-  ConnectionType extends Connection,
-  Result,
->(
+export const executeInAmbientConnection = async <ConnectionType, Result>(
   handle: (connection: ConnectionType) => Promise<Result>,
   options: {
     connection: (context: AbortContext) => Promise<ConnectionType>;

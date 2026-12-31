@@ -2,15 +2,18 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DuckDBInstance } from '@duckdb/node-api';
 import { afterEach, beforeEach, describe, it } from 'vitest';
 import {
   DumboError,
   InvalidOperationError,
+  JSONSerializer,
   SerializationError,
   SQL,
 } from '../../../core';
-import type { DuckDBTransaction } from '../connections/connection';
+import { duckdbConnection } from '../connections/connection';
 import { duckdbPool, type DuckDBPool } from '../pool/pool';
+import type { DuckDBTransaction } from './transaction';
 
 const withDeadline = { timeout: 30000 };
 
@@ -474,4 +477,457 @@ describe('DuckDB transactions', () => {
       },
     );
   });
+
+  const connectClient = async () =>
+    (await DuckDBInstance.create(':memory:')).connect();
+
+  const poolKinds = [
+    {
+      testName: 'with one connection',
+      open: () =>
+        Promise.resolve(
+          duckdbPool({ fileName: ':memory:', maxConnections: 1 }),
+        ),
+    },
+    {
+      testName: 'on a supplied client',
+      open: async () => duckdbPool({ client: await connectClient() }),
+    },
+    {
+      testName: 'on a supplied connection',
+      open: async () =>
+        duckdbPool({
+          connection: duckdbConnection({
+            client: await connectClient(),
+            serializer: JSONSerializer,
+          }),
+        }),
+    },
+  ];
+
+  describe.each(poolKinds)(
+    'a transaction from a pool $testName',
+    ({ open }) => {
+      const withPool = async (handle: (pool: DuckDBPool) => Promise<void>) => {
+        const pool = await open();
+        try {
+          await pool.execute.command(SQL`CREATE TABLE kept_rows (id INTEGER)`);
+          await handle(pool);
+        } finally {
+          await pool.close({ force: true });
+        }
+      };
+
+      const insert = ({ execute }: Pick<DuckDBPool, 'execute'>, id: number) =>
+        execute.command(
+          SQL`INSERT INTO kept_rows VALUES (${SQL.plain(`${id}`)})`,
+        );
+
+      const keptRows = async (pool: DuckDBPool) =>
+        (
+          await pool.execute.query<{ id: number }>(
+            SQL`SELECT id FROM kept_rows ORDER BY id`,
+          )
+        ).rows.map(({ id }) => Number(id));
+
+      const assertNextTransactionWorks = async (
+        pool: DuckDBPool,
+        expected: number[],
+      ) => {
+        await pool.withTransaction(async (next) => {
+          await insert(next, 100);
+        });
+        assert.deepStrictEqual(await keptRows(pool), [...expected, 100]);
+      };
+
+      it.each([
+        { outcome: 'commits', failure: undefined, expected: [1, 2] },
+        { outcome: 'rolls back', failure: new Error('stop'), expected: [] },
+      ])(
+        'stays open when a nested withTransaction ends, and then $outcome',
+        ({ failure, expected }) =>
+          withPool(async (pool) => {
+            const transaction = pool.transaction({
+              allowNestedTransactions: true,
+            });
+            const running = transaction.withTransaction(async () => {
+              await transaction.withTransaction(async () => {
+                await insert(transaction, 1);
+              });
+              await insert(transaction, 2);
+              if (failure) throw failure;
+            });
+
+            if (failure) await assert.rejects(running, failure);
+            else await running;
+
+            await assertNextTransactionWorks(pool, expected);
+          }),
+      );
+
+      it('is over when its withTransaction ends', () =>
+        withPool(async (pool) => {
+          const transaction = pool.transaction({
+            allowNestedTransactions: true,
+          });
+          await transaction.withTransaction(async () => {
+            await insert(transaction, 1);
+          });
+
+          await assert.rejects(insert(transaction, 2), InvalidOperationError);
+          await assert.rejects(transaction.begin(), InvalidOperationError);
+          await assertNextTransactionWorks(pool, [1]);
+        }));
+
+      it('gives withTransaction a transaction that is over when it ends', () =>
+        withPool(async (pool) => {
+          const transaction = pool.transaction({
+            allowNestedTransactions: true,
+          });
+          const given = await transaction.withTransaction((nested) =>
+            Promise.resolve({ result: nested, success: true }),
+          );
+
+          await assert.rejects(insert(given, 1), InvalidOperationError);
+          await assertNextTransactionWorks(pool, []);
+        }));
+
+      it('rejects timeouts in withTransaction', () =>
+        withPool(async (pool) => {
+          const transaction = pool.transaction({
+            allowNestedTransactions: true,
+          });
+          await assert.rejects(
+            transaction.withTransaction(
+              () => Promise.resolve(),
+              // @ts-expect-error DuckDB has no timeouts
+              { timeouts: { statementMS: 50 } },
+            ),
+            InvalidOperationError,
+          );
+          await transaction.rollback();
+
+          await assertNextTransactionWorks(pool, []);
+        }));
+
+      it('can begin after its withTransaction was refused', () =>
+        withPool(async (pool) => {
+          const transaction = pool.transaction();
+          await assert.rejects(
+            transaction.withTransaction(() => Promise.resolve()),
+            /allowNestedTransactions/,
+          );
+
+          await transaction.begin();
+          await insert(transaction, 1);
+          await transaction.commit();
+
+          await assertNextTransactionWorks(pool, [1]);
+        }));
+
+      it('gives its connection back every time it is refused and rolled back', () =>
+        withPool(async (pool) => {
+          for (let attempt = 0; attempt < 3; attempt++) {
+            const transaction = pool.transaction();
+            await assert.rejects(
+              transaction.withTransaction(() => Promise.resolve()),
+              /allowNestedTransactions/,
+            );
+            await transaction.rollback();
+          }
+
+          await assertNextTransactionWorks(pool, []);
+        }));
+
+      it.each(['commit', 'rollback'] as const)(
+        'leaves nothing behind for the next one when it never began, after %s',
+        (end) =>
+          withPool(async (pool) => {
+            const controller = new AbortController();
+            const transaction = pool.transaction({
+              abort: { signal: controller.signal },
+            });
+            await transaction.execute.query(SQL`SELECT 1`);
+            await transaction[end]().catch(() => {});
+            controller.abort(new Error('left behind'));
+
+            await assertNextTransactionWorks(pool, []);
+          }),
+      );
+
+      it('is rolled back when rollback is called while it still begins', () =>
+        withPool(async (pool) => {
+          const transaction = pool.transaction();
+          const beginning = transaction.begin();
+          await transaction.rollback();
+          await beginning;
+
+          await assertNextTransactionWorks(pool, []);
+        }));
+
+      it('gives its connection back when rolled back while its query still runs', () =>
+        withPool(async (pool) => {
+          const transaction = pool.transaction();
+          const running = transaction.execute.query(SQL`SELECT 1`);
+          await transaction.rollback().catch(() => {});
+          await running;
+
+          await assertNextTransactionWorks(pool, []);
+        }));
+
+      it('stays usable when a second begin at the same time is refused', () =>
+        withPool(async (pool) => {
+          const transaction = pool.transaction();
+          const [first, second] = await Promise.allSettled([
+            transaction.begin(),
+            transaction.begin(),
+          ]);
+          assert.strictEqual(first.status, 'fulfilled');
+          assert.strictEqual(second.status, 'rejected');
+
+          await insert(transaction, 1);
+          await transaction.commit();
+
+          await assertNextTransactionWorks(pool, [1]);
+        }));
+
+      it('leaves nothing behind for the next one when its withTransaction was refused', () =>
+        withPool(async (pool) => {
+          const controller = new AbortController();
+          const transaction = pool.transaction({
+            abort: { signal: controller.signal },
+          });
+          await assert.rejects(
+            transaction.withTransaction(() => Promise.resolve()),
+            /allowNestedTransactions/,
+          );
+          await transaction.rollback();
+          controller.abort(new Error('left behind'));
+
+          await assertNextTransactionWorks(pool, []);
+        }));
+
+      it('includes a query made before begin has finished', () =>
+        withPool(async (pool) => {
+          const transaction = pool.transaction();
+          await Promise.all([transaction.begin(), insert(transaction, 1)]);
+          await transaction.rollback();
+
+          await assertNextTransactionWorks(pool, []);
+        }));
+
+      it('keeps a query made right before commit', () =>
+        withPool(async (pool) => {
+          const transaction = pool.transaction();
+          await transaction.begin();
+          await Promise.all([insert(transaction, 1), transaction.commit()]);
+
+          await assertNextTransactionWorks(pool, [1]);
+        }));
+
+      it.each(['commit', 'rollback'] as const)(
+        'refuses a query made before %s has finished',
+        (end) =>
+          withPool(async (pool) => {
+            const transaction = pool.transaction();
+            await transaction.begin();
+            const [, late] = await Promise.allSettled([
+              transaction[end](),
+              insert(transaction, 1),
+            ]);
+
+            assert.strictEqual(late.status, 'rejected');
+            await assertNextTransactionWorks(pool, []);
+          }),
+      );
+
+      it.each(['commit', 'rollback'] as const)(
+        'refuses withTransaction after %s, also when it has not finished yet',
+        (end) =>
+          withPool(async (pool) => {
+            const transaction = pool.transaction({
+              allowNestedTransactions: true,
+            });
+            let hasRun = false;
+            const runNested = () =>
+              transaction.withTransaction(() => {
+                hasRun = true;
+                return Promise.resolve();
+              });
+            await transaction.begin();
+            const [, early] = await Promise.allSettled([
+              transaction[end](),
+              runNested(),
+            ]);
+
+            assert.strictEqual(early.status, 'rejected');
+            await assert.rejects(runNested(), InvalidOperationError);
+            assert.strictEqual(hasRun, false);
+            await assertNextTransactionWorks(pool, []);
+          }),
+      );
+
+      it('is over when it is committed inside its own withTransaction', () =>
+        withPool(async (pool) => {
+          const transaction = pool.transaction({
+            allowNestedTransactions: true,
+          });
+          const outcome = await transaction
+            .withTransaction(async () => {
+              await insert(transaction, 1);
+              await transaction.commit();
+            })
+            .then(String, String);
+
+          assert.doesNotMatch(outcome, /out of bounds/);
+          await assert.rejects(transaction.begin(), InvalidOperationError);
+
+          await assertNextTransactionWorks(pool, [1]);
+        }));
+
+      it('gives its connection back when it was aborted before begin', () =>
+        withPool(async (pool) => {
+          const controller = new AbortController();
+          const transaction = pool.transaction({
+            abort: { signal: controller.signal },
+          });
+          controller.abort(new Error('stopped'));
+          await assert.rejects(transaction.begin(), /stopped/);
+          await transaction.rollback();
+
+          await assertNextTransactionWorks(pool, []);
+        }));
+
+      it('begins only after a rollback called before it has finished', () =>
+        withPool(async (pool) => {
+          const transaction = pool.transaction();
+          await transaction.execute.query(SQL`SELECT 1`);
+          const [, begun] = await Promise.allSettled([
+            transaction.rollback(),
+            transaction.begin(),
+          ]);
+          if (begun.status === 'fulfilled') await transaction.commit();
+
+          await assertNextTransactionWorks(pool, []);
+        }));
+
+      it('gives its connection back when it is aborted during a nested transaction', () =>
+        withPool(async (pool) => {
+          const controller = new AbortController();
+          const transaction = pool.transaction({
+            allowNestedTransactions: true,
+            abort: { signal: controller.signal },
+          });
+          await transaction.begin();
+          await transaction.begin();
+          await insert(transaction, 1);
+          controller.abort(new Error('stopped'));
+          await assert.rejects(transaction.commit(), /stopped/);
+          await transaction.rollback();
+
+          await assertNextTransactionWorks(pool, []);
+        }));
+
+      it('does not make the next one read-only when it never began', () =>
+        withPool(async (pool) => {
+          const transaction = pool.transaction({ readonly: true });
+          await transaction.execute.query(SQL`SELECT 1`);
+          await transaction.rollback().catch(() => {});
+
+          await assertNextTransactionWorks(pool, []);
+        }));
+    },
+  );
+
+  it.each(['client', 'connection'] as const)(
+    'a read-only transaction nobody used does not make the next one read-only on a supplied %s',
+    async (kind) => {
+      const client = await connectClient();
+      const pool =
+        kind === 'client'
+          ? duckdbPool({ client })
+          : duckdbPool({
+              connection: duckdbConnection({
+                client,
+                serializer: JSONSerializer,
+              }),
+            });
+      await pool.execute.command(SQL`CREATE TABLE t (id INTEGER)`);
+
+      const unused = pool.transaction({ readonly: true });
+      await unused.execute.query(SQL`SELECT 1`);
+
+      await pool.withTransaction(({ execute }) =>
+        execute.command(SQL`INSERT INTO t VALUES (1)`),
+      );
+    },
+  );
+
+  it('a transaction can begin after its first query could not open the database', async () => {
+    const missing = path.join(directory, 'missing');
+    const pool = duckdbPool({
+      fileName: path.join(missing, 'test.duckdb'),
+      maxConnections: 1,
+    });
+    try {
+      const transaction = pool.transaction();
+      await assert.rejects(transaction.execute.query(SQL`SELECT 1`));
+      fs.mkdirSync(missing);
+
+      await transaction.begin();
+      await transaction.commit();
+      await pool.execute.query(SQL`SELECT 1`);
+    } finally {
+      await pool.close({ force: true });
+    }
+  });
+
+  it('refuses a transaction when the one open on the client has already failed', async () => {
+    const client = await connectClient();
+    const pool = duckdbPool({ client });
+    await client.run('BEGIN TRANSACTION');
+    await assert.rejects(client.run("SELECT error('failed')"));
+
+    await assert.rejects(
+      pool.withTransaction(() => Promise.resolve()),
+      /already has one open/,
+    );
+
+    await client.run('ROLLBACK');
+    await pool.withTransaction(() => Promise.resolve());
+  });
+
+  it('an ended transaction does not hand out a connection someone else may use', async () => {
+    const pool = duckdbPool({ fileName: ':memory:', maxConnections: 1 });
+    try {
+      const transaction = pool.transaction();
+      await transaction.begin();
+      await transaction.commit();
+
+      assert.throws(() => transaction.connection, /already completed/);
+    } finally {
+      await pool.close();
+    }
+  });
+
+  it.each(['fileName', 'client'] as const)(
+    'withTransaction of a pool transaction uses allowNestedTransactions of a pool with %s',
+    async (kind) => {
+      const transactionOptions = { allowNestedTransactions: true };
+      const pool =
+        kind === 'client'
+          ? duckdbPool({ client: await connectClient(), transactionOptions })
+          : duckdbPool({ fileName: ':memory:', transactionOptions });
+      try {
+        assert.strictEqual(
+          await pool
+            .transaction()
+            .withTransaction(() => Promise.resolve('done')),
+          'done',
+        );
+      } finally {
+        await pool.close();
+      }
+    },
+  );
 });

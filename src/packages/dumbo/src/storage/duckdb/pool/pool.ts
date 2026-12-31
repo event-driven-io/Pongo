@@ -131,6 +131,11 @@ export const duckdbPool = (options: DuckDBPoolOptions): DuckDBPool => {
 
   return {
     ...pool,
+    transaction: (transactionOptions) =>
+      pool.transaction({
+        ...options.transactionOptions,
+        ...transactionOptions,
+      }),
     close: async (closeOptions) => {
       try {
         await pool.close(closeOptions);

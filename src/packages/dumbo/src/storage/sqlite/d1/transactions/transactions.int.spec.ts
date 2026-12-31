@@ -3,7 +3,7 @@ import assert from 'assert';
 import { Miniflare } from 'miniflare';
 import { afterEach, beforeEach, describe, it } from 'vitest';
 import { d1Pool } from '..';
-import { SQL } from '../../../../core';
+import { InvalidOperationError, SQL } from '../../../../core';
 
 describe('D1 Transactions', () => {
   let mf: Miniflare;
@@ -617,5 +617,61 @@ describe('D1 Transactions', () => {
         await pool.close();
       }
     });
+  });
+
+  describe('a transaction from the pool', () => {
+    const withPool = async (
+      handle: (pool: ReturnType<typeof d1Pool>) => Promise<void>,
+    ) => {
+      const pool = d1Pool({
+        database,
+        transactionOptions: { mode: 'session_based' },
+      });
+      try {
+        await pool.execute.command(SQL`CREATE TABLE kept_rows (id INTEGER)`);
+        await handle(pool);
+      } finally {
+        await pool.close();
+      }
+    };
+
+    const keptRows = async (pool: ReturnType<typeof d1Pool>) =>
+      (
+        await pool.execute.query<{ id: number }>(
+          SQL`SELECT id FROM kept_rows ORDER BY id`,
+        )
+      ).rows.map(({ id }) => id);
+
+    it('is over after commit', () =>
+      withPool(async (pool) => {
+        const transaction = pool.transaction();
+        await transaction.begin();
+        await transaction.execute.command(
+          SQL`INSERT INTO kept_rows VALUES (1)`,
+        );
+        await transaction.commit();
+
+        await assert.rejects(
+          transaction.execute.command(SQL`INSERT INTO kept_rows VALUES (2)`),
+          InvalidOperationError,
+        );
+        assert.deepStrictEqual(await keptRows(pool), [1]);
+      }));
+
+    it('stays open when a nested withTransaction ends', () =>
+      withPool(async (pool) => {
+        const transaction = pool.transaction({ allowNestedTransactions: true });
+        await transaction.withTransaction(async () => {
+          await transaction.withTransaction(async ({ execute }) => {
+            await execute.command(SQL`INSERT INTO kept_rows VALUES (1)`);
+          });
+          await transaction.execute.command(
+            SQL`INSERT INTO kept_rows VALUES (2)`,
+          );
+        });
+
+        await assert.rejects(transaction.begin(), InvalidOperationError);
+        assert.deepStrictEqual(await keptRows(pool), [1, 2]);
+      }));
   });
 });
