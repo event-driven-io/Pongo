@@ -11,7 +11,6 @@ import {
   type DatabaseTransaction,
   type DatabaseTransactionOptions,
   type JSONSerializer,
-  type TransactionFinishedHandler,
   type TransactionResult,
 } from '../../../../core';
 import {
@@ -43,7 +42,7 @@ type TransactionContext = {
   options: CloudflareDurableObjectSQLiteTransactionOptions;
   runStorageTransaction: RunStorageTransaction;
   serializer: JSONSerializer;
-} & TransactionFinishedHandler;
+};
 
 type ActiveLifecycle = {
   status: 'active';
@@ -187,9 +186,6 @@ const createTransaction = (
   const transactionLifecycle = databaseTransaction(lifecycle, {
     abort: context.options.abort,
     allowNestedTransactions: context.options.allowNestedTransactions ?? false,
-    onTransactionFinished: () => {
-      if (!lifecycle.isIdle()) context.onTransactionFinished?.();
-    },
   });
 
   return {
@@ -272,7 +268,6 @@ export const cloudflareDurableObjectSQLiteTransaction = (
   return (
     getClient: Promise<CloudflareDurableObjectSQLiteClient>,
     factoryOptions?: CloudflareDurableObjectSQLiteTransactionOptions,
-    handler?: TransactionFinishedHandler,
   ): CloudflareDurableObjectSQLiteTransaction => {
     rejectSQLTimeouts(factoryOptions?.timeouts);
     return createTransaction({
@@ -281,7 +276,6 @@ export const cloudflareDurableObjectSQLiteTransaction = (
       options: factoryOptions ?? {},
       runStorageTransaction,
       serializer,
-      onTransactionFinished: handler?.onTransactionFinished,
     });
   };
 };
@@ -306,19 +300,13 @@ export const cloudflareDurableObjectSQLiteTransactionFactory =
 
     const transactionWithOptions = (
       options: CloudflareDurableObjectSQLiteTransactionOptions,
-      handler?: TransactionFinishedHandler,
     ) => {
       Abort.throwIfAborted(options);
-      return initTransaction(
-        connect({ abort: Abort.from(options) }),
-        options,
-        handler,
-      );
+      return initTransaction(connect({ abort: Abort.from(options) }), options);
     };
 
     return {
-      transaction: (options, handler) =>
-        transactionWithOptions(resolveOptions(options), handler),
+      transaction: (options) => transactionWithOptions(resolveOptions(options)),
       withTransaction: (handle, options) => {
         const resolvedOptions = resolveOptions(options);
         const abortRejection = Abort.rejectIfAborted(resolvedOptions);

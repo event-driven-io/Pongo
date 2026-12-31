@@ -22,6 +22,7 @@ import type {
   WithConnectionOptions,
 } from './connection';
 import {
+  transactionFactoryWithAmbientConnection,
   transactionFactoryWithAsyncAmbientConnection,
   transactionFactoryWithNewConnection,
   type WithDatabaseTransactionFactory,
@@ -74,8 +75,15 @@ export const createAmbientConnectionPool = <
   return createConnectionPool<ConnectionType>({
     driverType,
     getConnection: () => connection,
+    connection: (options) => {
+      Abort.throwIfAborted(options);
+      return Promise.resolve(
+        wrapPooledConnection(connection, () => Promise.resolve()),
+      );
+    },
     execute: connection.execute,
-    transaction: (options) => connection.transaction(options),
+    transaction: transactionFactoryWithAmbientConnection(() => connection)
+      .transaction,
     withConnection: <Result>(
       handle: (
         connection: ConnectionType,

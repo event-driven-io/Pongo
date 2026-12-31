@@ -1184,7 +1184,7 @@ describe('pool transaction factories', () => {
 
       await tx.begin();
       await assert.rejects(tx.commit(), failure);
-      await tx.rollback().catch(() => {});
+      await tx.rollback();
 
       assert.deepStrictEqual(calls, ['begin', 'commit', 'release']);
     });

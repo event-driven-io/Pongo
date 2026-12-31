@@ -234,4 +234,89 @@ describe('PostgreSQL transaction recovery', () => {
 
     await assertConnectionIsReusable();
   });
+
+  it('refuses to use an ended transaction, so it cannot write in the next one', async () => {
+    const table = SQL.identifier('ended_transaction_writes');
+    await nativePool.query(
+      'CREATE TABLE IF NOT EXISTS ended_transaction_writes (id INT)',
+    );
+    try {
+      const ended = pool.transaction();
+      await ended.begin();
+      await ended.commit();
+
+      await pool.withTransaction(async ({ execute }) => {
+        await execute.command(SQL`INSERT INTO ${table} VALUES (1)`);
+        await assert.rejects(
+          ended.execute.command(SQL`INSERT INTO ${table} VALUES (2)`),
+          InvalidOperationError,
+        );
+        await assert.rejects(ended.rollback(), InvalidOperationError);
+      });
+
+      const { rows } = await pool.execute.query(SQL`SELECT id FROM ${table}`);
+      assert.deepStrictEqual(rows, [{ id: 1 }]);
+    } finally {
+      await nativePool.query('DROP TABLE ended_transaction_writes');
+    }
+  });
+
+  it('refuses to begin an ended transaction again and leaves no transaction open', async () => {
+    const transaction = pool.transaction();
+    await transaction.begin();
+    await transaction.commit();
+
+    await assert.rejects(transaction.begin(), InvalidOperationError);
+
+    await assertConnectionIsReusable();
+  });
+
+  it('refuses to begin an ended transaction again on a supplied client', async () => {
+    const client = await nativePool.connect();
+    const clientPool = pgPool({
+      connectionString: database.connectionString,
+      client,
+    });
+    try {
+      const transaction = clientPool.transaction();
+      await transaction.begin();
+      await transaction.commit();
+
+      await assert.rejects(transaction.begin(), InvalidOperationError);
+
+      assert.strictEqual(client.getTransactionStatus(), 'I');
+    } finally {
+      await clientPool.close();
+      client.release();
+    }
+  });
+
+  it('begins again on a connection of its own after begin failed, and rolls it back', async () => {
+    const broken = await nativePool.connect();
+    await broken.query('BEGIN');
+    await assert.rejects(broken.query('SELECT missing_column'));
+    broken.release();
+
+    const transaction = pool.transaction();
+    await assert.rejects(transaction.begin(), /current transaction is aborted/);
+    await nativePool.query('ROLLBACK');
+
+    await transaction.begin();
+    assert.strictEqual(nativePool.idleCount, 0);
+    assert.strictEqual(nativeClient.getTransactionStatus(), 'T');
+    await transaction.rollback();
+
+    await assertConnectionIsReusable();
+  });
+
+  it('a rollback after a refused commit keeps the commit error and leaves no transaction open', async () => {
+    const transaction = pool.transaction();
+    await transaction.begin();
+    await assert.rejects(transaction.execute.query(SQL`SELECT missing_column`));
+
+    await assert.rejects(transaction.commit(), InvalidOperationError);
+    await transaction.rollback();
+
+    await assertConnectionIsReusable();
+  });
 });

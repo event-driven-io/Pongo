@@ -67,7 +67,12 @@ export const sqliteTransaction =
         },
         commit: async () => {
           const client = (await getClient) as SQLiteClientOrPoolClient;
-          await client.command(SQL`COMMIT`);
+          try {
+            await client.command(SQL`COMMIT`);
+          } catch (commitError) {
+            await client.command(SQL`ROLLBACK`).catch(() => {});
+            throw commitError;
+          }
         },
         rollback: async () => {
           const client = (await getClient) as SQLiteClientOrPoolClient;

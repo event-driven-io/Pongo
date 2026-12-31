@@ -4,7 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { afterEach, describe, it } from 'vitest';
 import { sqlite3Pool } from '..';
-import { DataError, SQL } from '../../../../core';
+import { DataError, InvalidOperationError, SQL } from '../../../../core';
 import { InMemorySQLiteDatabase, type SQLiteTransactionMode } from '../../core';
 
 describe('SQLite3 Transactions', () => {
@@ -1326,4 +1326,95 @@ describe('SQLite3 Transactions', () => {
       await blockerPool.close();
     }
   });
+
+  describe.each(testCases)(
+    'transactions that end with an error with $testName database',
+    ({ fileName }) => {
+      const withDatabase = async (
+        handle: (pool: ReturnType<typeof sqlite3Pool>) => Promise<void>,
+      ) => {
+        const pool = sqlite3Pool({ fileName });
+        try {
+          await pool.execute.command(
+            SQL`CREATE TABLE parents (id INTEGER PRIMARY KEY)`,
+          );
+          await pool.execute.command(
+            SQL`CREATE TABLE children (parent_id INTEGER REFERENCES parents(id) DEFERRABLE INITIALLY DEFERRED)`,
+          );
+          await handle(pool);
+        } finally {
+          await pool.close();
+        }
+      };
+
+      const parentIds = async (pool: ReturnType<typeof sqlite3Pool>) =>
+        (
+          await pool.execute.query<{ id: number }>(
+            SQL`SELECT id FROM parents ORDER BY id`,
+          )
+        ).rows.map(({ id }) => id);
+
+      const refusedAtCommit = SQL`INSERT INTO children (parent_id) VALUES (99)`;
+
+      it('a refused commit rolls back, so a rollback after it is harmless and the next transaction works', () =>
+        withDatabase(async (pool) => {
+          const transaction = pool.transaction();
+          await transaction.begin();
+          await transaction.execute.command(
+            SQL`INSERT INTO parents (id) VALUES (1)`,
+          );
+          await transaction.execute.command(refusedAtCommit);
+
+          await assert.rejects(transaction.commit(), /FOREIGN KEY/);
+          await transaction.rollback();
+
+          await pool.withTransaction(({ execute }) =>
+            execute.command(SQL`INSERT INTO parents (id) VALUES (2)`),
+          );
+          assert.deepStrictEqual(await parentIds(pool), [2]);
+        }));
+
+      it('a commit refused in withTransaction leaves the pool usable', () =>
+        withDatabase(async (pool) => {
+          await assert.rejects(
+            pool.withTransaction(({ execute }) =>
+              execute.command(refusedAtCommit),
+            ),
+            /FOREIGN KEY/,
+          );
+
+          await pool.withTransaction(({ execute }) =>
+            execute.command(SQL`INSERT INTO parents (id) VALUES (2)`),
+          );
+          assert.deepStrictEqual(await parentIds(pool), [2]);
+        }));
+
+      it('ending a transaction whose begin was refused leaves the running one alone', () =>
+        withDatabase(async (pool) => {
+          const running = pool.transaction();
+          const refused = pool.transaction();
+          await running.begin();
+          await running.execute.command(
+            SQL`INSERT INTO parents (id) VALUES (1)`,
+          );
+
+          await assert.rejects(refused.begin(), /allowNestedTransactions/);
+          await assert.rejects(refused.commit(), InvalidOperationError);
+          await refused.rollback();
+
+          await running.execute.command(
+            SQL`INSERT INTO parents (id) VALUES (2)`,
+          );
+          await running.commit();
+          assert.deepStrictEqual(await parentIds(pool), [1, 2]);
+
+          await refused.begin();
+          await refused.execute.command(
+            SQL`INSERT INTO parents (id) VALUES (3)`,
+          );
+          await refused.commit();
+          assert.deepStrictEqual(await parentIds(pool), [1, 2, 3]);
+        }));
+    },
+  );
 });
