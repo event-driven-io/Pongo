@@ -606,6 +606,32 @@ describe('DuckDB pool', () => {
   });
 
   describe('connection limit', () => {
+    it('keeps every connection usable, whenever a request for one is aborted', async () => {
+      const pool = duckdbPool({ fileName: ':memory:', maxConnections: 1 });
+      try {
+        await pool.execute.query(SQL`SELECT 1`);
+        for (let steps = 0; steps < 20; steps++) {
+          const controller = new AbortController();
+          const requested = pool.connection({
+            abort: { signal: controller.signal },
+          });
+          for (let step = 0; step < steps; step++) await Promise.resolve();
+          controller.abort(new Error('stopped'));
+          await requested.then(
+            (connection) => connection.close(),
+            () => {},
+          );
+
+          await pool.withConnection(
+            ({ execute }) => execute.query(SQL`SELECT 1`),
+            { abort: { signal: AbortSignal.timeout(1000) } },
+          );
+        }
+      } finally {
+        await pool.close({ force: true });
+      }
+    });
+
     const mostTransactionsAtOnce = async (pool: DuckDBPool) => {
       let running = 0;
       let most = 0;
