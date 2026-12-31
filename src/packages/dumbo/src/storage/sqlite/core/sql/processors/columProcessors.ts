@@ -1,5 +1,5 @@
 import {
-  commonColumnType,
+  mapDefaultColumnType,
   mapDefaultSQLColumnProcessors,
   type DefaultSQLColumnProcessors,
   type DefaultSQLColumnToken,
@@ -43,7 +43,7 @@ const mapColumnType = (
       columnSQL = 'DATETIME';
       break;
     default:
-      columnSQL = commonColumnType(token);
+      columnSQL = mapDefaultColumnType(token);
   }
   builder.addSQL(columnSQL);
 };

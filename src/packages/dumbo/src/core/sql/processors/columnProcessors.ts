@@ -24,17 +24,17 @@ export type DefaultSQLColumnProcessors = {
   [key in keyof SQLColumnTypeTokens]: SQLProcessor<SQLColumnTypeTokens[key]>;
 } & { Column: SQLProcessor<SQLColumnToken> };
 
-export type CommonSQLColumnToken =
-  | BigIntegerToken
-  | BooleanToken
-  | IntegerToken
-  | NumericToken
-  | TextToken
-  | TimestampToken
-  | TimestamptzToken
-  | VarcharToken;
-
-export const commonColumnType = (token: CommonSQLColumnToken): string => {
+export const mapDefaultColumnType = (
+  token:
+    | BigIntegerToken
+    | BooleanToken
+    | IntegerToken
+    | NumericToken
+    | TextToken
+    | TimestampToken
+    | TimestamptzToken
+    | VarcharToken,
+): string => {
   const { sqlTokenType } = token;
   switch (sqlTokenType) {
     case 'SQL_COLUMN_BIGINT':

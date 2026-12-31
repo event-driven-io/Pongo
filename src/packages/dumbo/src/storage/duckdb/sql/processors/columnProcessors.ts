@@ -1,7 +1,7 @@
 import {
   AutoIncrementSQLColumnToken,
   BigSerialToken,
-  commonColumnType,
+  mapDefaultColumnType,
   InvalidOperationError,
   mapDefaultSQLColumnProcessors,
   SerialToken,
@@ -41,7 +41,7 @@ const mapColumnType = (
       columnSQL = 'JSON';
       break;
     default:
-      columnSQL = commonColumnType(token);
+      columnSQL = mapDefaultColumnType(token);
   }
   builder.addSQL(columnSQL);
 };

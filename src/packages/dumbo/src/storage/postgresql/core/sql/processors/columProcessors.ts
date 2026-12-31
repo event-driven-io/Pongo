@@ -1,5 +1,5 @@
 import {
-  commonColumnType,
+  mapDefaultColumnType,
   isTokenizedSQL,
   mapDefaultSQLColumnProcessors,
   processSQL,
@@ -37,7 +37,7 @@ const mapColumnType = (
       columnSQL = 'BIGSERIAL';
       break;
     default:
-      columnSQL = commonColumnType(token);
+      columnSQL = mapDefaultColumnType(token);
   }
   builder.addSQL(columnSQL);
 };
