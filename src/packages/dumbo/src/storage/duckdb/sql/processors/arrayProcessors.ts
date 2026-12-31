@@ -31,7 +31,7 @@ export const DuckDBArrayProcessor: SQLProcessor<SQLArray> = SQLProcessor({
   },
 });
 
-export const DuckDBInProcessor: SQLProcessor<SQLIn> = SQLProcessor({
+export const DuckDBExpandSQLInProcessor: SQLProcessor<SQLIn> = SQLProcessor({
   canHandle: 'SQL_IN',
   handle: ({ column, values, mode: requestedMode }, context) => {
     const { builder, mapper, serializer } = context;

@@ -4,6 +4,7 @@ import {
   createAmbientConnectionPool,
   createBoundedConnectionPool,
   JSONSerializer,
+  rejectSQLTimeouts,
 } from '../../../core';
 import {
   duckdbConnection,
@@ -19,6 +20,7 @@ type DuckDBInstancePoolOptions = {
   readonly?: boolean;
   maxConnections?: number;
   instanceOptions?: Record<string, string>;
+  timeouts?: never;
   serializer?: JSONSerializer;
   transactionOptions?: DuckDBTransactionOptions;
   client?: never;
@@ -34,6 +36,7 @@ type DuckDBClientPoolOptions = {
   readonly?: never;
   maxConnections?: never;
   instanceOptions?: never;
+  timeouts?: never;
 } & JSONSerializationOptions;
 
 type DuckDBConnectionPoolOptions = {
@@ -46,6 +49,7 @@ type DuckDBConnectionPoolOptions = {
   readonly?: never;
   maxConnections?: never;
   instanceOptions?: never;
+  timeouts?: never;
 };
 
 export type DuckDBPoolOptions =
@@ -95,6 +99,8 @@ const lazyInstance = (options: DuckDBInstancePoolOptions) => {
 const DefaultDuckDBMaxConnections = 3;
 
 export const duckdbPool = (options: DuckDBPoolOptions): DuckDBPool => {
+  rejectSQLTimeouts(options.timeouts);
+
   if (options.connection)
     return createAmbientConnectionPool<DuckDBConnection>({
       driverType: DuckDBDriverType,

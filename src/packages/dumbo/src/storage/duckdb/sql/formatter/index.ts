@@ -12,7 +12,7 @@ import {
   DuckDBDropIndexProcessor,
   DuckDBImmutableTimestampFunctionsProcessor,
   DuckDBIndexReferenceProcessor,
-  DuckDBInProcessor,
+  DuckDBExpandSQLInProcessor,
   DuckDBJSONDocumentIndexTargetProcessor,
   DuckDBJSONPathTargetProcessor,
   DuckDBRenameIndexProcessor,
@@ -29,7 +29,7 @@ const duckdbProcessorsRegistry = (): SQLProcessorsRegistry =>
     .register(duckdbColumnProcessors)
     .register(
       DuckDBArrayProcessor,
-      DuckDBInProcessor,
+      DuckDBExpandSQLInProcessor,
       DuckDBTableReferenceProcessor,
       DuckDBCreateSchemaProcessor,
       DuckDBCreateTableProcessor,

@@ -1,6 +1,8 @@
+import { DuckDBInstance } from '@duckdb/node-api';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'vitest';
-import { InvalidOperationError, SQL } from '../../../core';
+import { InvalidOperationError, JSONSerializer, SQL } from '../../../core';
+import { duckdbConnection } from './connection';
 import { duckdbPool, type DuckDBPool } from '../pool/pool';
 
 const timeouts = { statementMS: 50 };
@@ -13,6 +15,23 @@ describe('DuckDB timeout options', () => {
   });
 
   afterEach(() => pool.close());
+
+  it('rejects timeouts for a pool', async () => {
+    const client = await (await DuckDBInstance.create(':memory:')).connect();
+    const connection = duckdbConnection({ client, serializer: JSONSerializer });
+
+    for (const options of [
+      { fileName: ':memory:', timeouts },
+      { client, timeouts },
+      { connection, timeouts },
+    ])
+      assert.throws(
+        // @ts-expect-error DuckDB has no timeouts
+        () => duckdbPool(options),
+        InvalidOperationError,
+      );
+    client.closeSync();
+  });
 
   it('rejects timeouts for a connection scope, on a new and on a reused connection', async () => {
     const withTimeouts = () =>

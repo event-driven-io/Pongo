@@ -235,6 +235,7 @@ Tests often need to check that a migration created what it should. Dumbo provide
 
 - `@event-driven-io/dumbo/postgresql`: `schemaExists`, `tableExists`, `columnExists`, `functionExists`, `indexExists`, and `sequenceExists`.
 - `@event-driven-io/dumbo/sqlite`: `tableExists`, `columnExists`, and `indexExists`.
+- `@event-driven-io/dumbo/duckdb`: `tableExists`.
 
 Pass `{ databaseSchemaName }` to look in a specific database schema:
 
@@ -244,7 +245,7 @@ await columnExists(pool.execute, 'users', 'email', {
 });
 ```
 
-Without it, PostgreSQL looks in every schema on the `search_path`, and SQLite looks for the plain table name.
+Without it, PostgreSQL looks in every schema on the `search_path`, DuckDB looks in the current schema, and SQLite looks for the plain table name.
 
 In PostgreSQL migrations, `createFunctionIfDoesNotExistSQL()` creates a function only when the database schema doesn't have it yet:
 
@@ -284,7 +285,7 @@ const duckdb = duckdbPool({ fileName: 'app.duckdb', maxConnections: 7 });
 
 Each running query holds one of Node's worker threads, which file system calls also use. Node has 4 by default, so keep `maxConnections` below that number, or start Node with a higher `UV_THREADPOOL_SIZE`.
 
-To run everything on a connection you already have, pass a native DuckDB connection as `client`, or a Dumbo connection as `connection`. Use such a pool for one task at a time, because parallel requests would share its transaction. Open the file for it with `DuckDBInstance.fromCache`, as `fileName` does. `DuckDBInstance.create` opens a second instance, and the two lose each other's writes.
+To run everything on a connection you already have, pass a native DuckDB connection as `client`, or a Dumbo connection as `connection`. Closing the pool leaves it open. Use such a pool for one task at a time, because parallel requests would share its transaction. Open the file for it with `DuckDBInstance.fromCache`, as `fileName` does. `DuckDBInstance.create` opens a second instance, and the two lose each other's writes.
 
 ### Loading and reading many rows
 
