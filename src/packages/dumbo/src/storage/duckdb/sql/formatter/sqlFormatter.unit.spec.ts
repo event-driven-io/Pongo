@@ -5,8 +5,8 @@ import {
   dumboSchema,
   JSONSerializer,
   SQL,
-} from '../../../core';
-import { duckdbFormatter } from './formatter';
+} from '../../../../core';
+import { duckdbFormatter } from '.';
 
 it('formats parameters as $1, $2 in order and keeps their values', () => {
   const { query, params } = duckdbFormatter.format(

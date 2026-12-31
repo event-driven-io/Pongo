@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'vitest';
-import { InvalidOperationError, SQL } from '../../core';
-import { duckdbPool, type DuckDBPool } from './pool/pool';
+import { InvalidOperationError, SQL } from '../../../core';
+import { duckdbPool, type DuckDBPool } from '../pool/pool';
 
 const timeouts = { statementMS: 50 };
 

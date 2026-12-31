@@ -3,7 +3,7 @@ import {
   registerFormatter,
   SQLFormatter,
   SQLProcessorsRegistry,
-} from '../../../core';
+} from '../../../../core';
 import {
   DuckDBArrayProcessor,
   duckdbColumnProcessors,
@@ -18,7 +18,7 @@ import {
   DuckDBRenameIndexProcessor,
   DuckDBRenameTableProcessor,
   DuckDBTableReferenceProcessor,
-} from './processors';
+} from '../processors';
 
 let duckdbProcessors: SQLProcessorsRegistry | undefined;
 
