@@ -10,6 +10,7 @@ import {
 } from '@duckdb/node-api';
 import {
   BatchCommandNoChangesError,
+  createAmbientConnection,
   createConnection,
   databaseTransaction,
   executeInNestedTransaction,
@@ -26,6 +27,7 @@ import type {
   BatchSQLCommandOptions,
   Connection,
   ConnectionTypes,
+  CreateConnectionOptions,
   DatabaseConnectionOptions,
   DatabaseTransaction,
   DatabaseTransactionOptions,
@@ -386,8 +388,10 @@ const duckdbTransaction =
     return transaction;
   };
 
-export type DuckDBConnectionOptions = {
-  connect: () => Promise<DuckDBClient>;
+export type DuckDBConnectionOptions = (
+  | { connect: () => Promise<DuckDBClient>; client?: never }
+  | { client: DuckDBClient; connect?: never }
+) & {
   serializer: JSONSerializer;
   transactionOptions?: DuckDBTransactionOptions | undefined;
 };
@@ -396,9 +400,38 @@ export const duckdbConnection = (
   options: DuckDBConnectionOptions,
 ): DuckDBConnection => {
   const statements = duckdbStatements();
+  const { serializer, transactionOptions } = options;
+
+  const connectionOptions: Omit<
+    CreateConnectionOptions<DuckDBConnection>,
+    'connect' | 'close'
+  > = {
+    driverType: DuckDBDriverType,
+    transactionFactory: (connect, connection) =>
+      transactionFactoryWithDbClient<
+        DuckDBConnection,
+        DuckDBTransactionOptions
+      >({
+        connect,
+        defaultOptions: transactionOptions,
+        initTransaction: duckdbTransaction(connection, serializer, statements),
+      }),
+    executor: ({ serializer }) => duckdbSQLExecutor({ serializer, statements }),
+    serializer,
+    connectionOptions: {
+      driverType: DuckDBDriverType,
+      ...(transactionOptions ? { transactionOptions } : {}),
+    },
+  };
+
+  if (options.client)
+    return createAmbientConnection<DuckDBConnection>({
+      ...connectionOptions,
+      client: options.client,
+    });
 
   return createConnection<DuckDBConnection>({
-    driverType: DuckDBDriverType,
+    ...connectionOptions,
     connect: async () => {
       try {
         return await options.connect();
@@ -413,27 +446,6 @@ export const duckdbConnection = (
       } catch (error) {
         throw mapDuckDBError(error);
       }
-    },
-    transactionFactory: (connect, connection) =>
-      transactionFactoryWithDbClient<
-        DuckDBConnection,
-        DuckDBTransactionOptions
-      >({
-        connect,
-        defaultOptions: options.transactionOptions,
-        initTransaction: duckdbTransaction(
-          connection,
-          options.serializer,
-          statements,
-        ),
-      }),
-    executor: ({ serializer }) => duckdbSQLExecutor({ serializer, statements }),
-    serializer: options.serializer,
-    connectionOptions: {
-      driverType: DuckDBDriverType,
-      ...(options.transactionOptions
-        ? { transactionOptions: options.transactionOptions }
-        : {}),
     },
   });
 };

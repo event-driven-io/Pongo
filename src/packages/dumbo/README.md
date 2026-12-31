@@ -105,6 +105,19 @@ const duckdb = duckdbPool({ fileName: 'app.duckdb', maxConnections: 7 });
 
 Each running query holds one of Node's worker threads, which file system calls also use. Node has 4 by default, so keep `maxConnections` below that number, or start Node with a higher `UV_THREADPOOL_SIZE`.
 
+If you already have a native DuckDB connection, pass it as `client`. To reuse a Dumbo connection, pass it as `connection`. Closing the pool leaves either of them open:
+
+```ts
+import { DuckDBInstance } from '@duckdb/node-api';
+
+const instance = await DuckDBInstance.create('app.duckdb');
+const client = await instance.connect();
+
+const duckdb = duckdbPool({ client });
+```
+
+Everything the pool runs then goes through this one connection, so a write from another request can end up in your open transaction and roll back with it. Use such a pool for one task at a time, and a pool with `fileName` for parallel work.
+
 ### Loading and reading many rows
 
 DuckDB is built for a few large statements, not many small ones. An `INSERT` per row takes about 1 ms each, even inside one transaction. Send the rows as arrays, one per column, and `unnest` them in a single statement. This is about 200 times faster, and `RETURNING` and `ON CONFLICT` still work:

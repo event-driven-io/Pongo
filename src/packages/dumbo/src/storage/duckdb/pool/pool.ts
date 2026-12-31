@@ -1,33 +1,66 @@
 import { DuckDBInstance } from '@duckdb/node-api';
 import type { ConnectionPool } from '../../../core';
-import { createBoundedConnectionPool, JSONSerializer } from '../../../core';
+import {
+  createAmbientConnectionPool,
+  createBoundedConnectionPool,
+  JSONSerializer,
+} from '../../../core';
 import {
   duckdbConnection,
   DuckDBDriverType,
+  type DuckDBClient,
   type DuckDBConnection,
   type DuckDBTransactionOptions,
 } from '../connections/connection';
 import { mapDuckDBError } from '../errors/errorMapper';
 
-export type DuckDBPoolOptions = {
+type DuckDBInstancePoolOptions = {
   fileName: string;
   readonly?: boolean;
   maxConnections?: number;
   instanceOptions?: Record<string, string>;
   serializer?: JSONSerializer;
   transactionOptions?: DuckDBTransactionOptions;
+  client?: never;
+  connection?: never;
 };
+
+type NoDuckDBInstanceOptions = {
+  fileName?: never;
+  readonly?: never;
+  maxConnections?: never;
+  instanceOptions?: never;
+};
+
+type DuckDBClientPoolOptions = NoDuckDBInstanceOptions & {
+  client: DuckDBClient;
+  serializer?: JSONSerializer;
+  transactionOptions?: DuckDBTransactionOptions;
+  connection?: never;
+};
+
+type DuckDBConnectionPoolOptions = NoDuckDBInstanceOptions & {
+  connection: DuckDBConnection;
+  serializer?: never;
+  transactionOptions?: never;
+  client?: never;
+};
+
+export type DuckDBPoolOptions =
+  | DuckDBInstancePoolOptions
+  | DuckDBClientPoolOptions
+  | DuckDBConnectionPoolOptions;
 
 export type DuckDBPool = ConnectionPool<DuckDBConnection>;
 
 const toInstanceOptions = (
-  options: DuckDBPoolOptions,
+  options: DuckDBInstancePoolOptions,
 ): Record<string, string> => ({
   ...options.instanceOptions,
   ...(options.readonly ? { access_mode: 'READ_ONLY' } : {}),
 });
 
-const lazyInstance = (options: DuckDBPoolOptions) => {
+const lazyInstance = (options: DuckDBInstancePoolOptions) => {
   let instance: Promise<DuckDBInstance> | undefined;
 
   const create = async (): Promise<DuckDBInstance> => {
@@ -60,7 +93,24 @@ const lazyInstance = (options: DuckDBPoolOptions) => {
 const DuckDBDefaultMaxConnections = 3;
 
 export const duckdbPool = (options: DuckDBPoolOptions): DuckDBPool => {
+  if (options.connection)
+    return createAmbientConnectionPool<DuckDBConnection>({
+      driverType: DuckDBDriverType,
+      connection: options.connection,
+    });
+
   const serializer = options.serializer ?? JSONSerializer;
+
+  if (options.client)
+    return createAmbientConnectionPool<DuckDBConnection>({
+      driverType: DuckDBDriverType,
+      connection: duckdbConnection({
+        client: options.client,
+        serializer,
+        transactionOptions: options.transactionOptions,
+      }),
+    });
+
   const instance = lazyInstance(options);
 
   const pool = createBoundedConnectionPool<DuckDBConnection>({

@@ -2,9 +2,15 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DuckDBInstance } from '@duckdb/node-api';
 import { afterEach, beforeEach, describe, it } from 'vitest';
-import { DumboError, SQL } from '../../../core';
+import { DumboError, JSONSerializer, SQL } from '../../../core';
 import { duckdbPool, type DuckDBPool } from '../pool/pool';
+import {
+  duckdbConnection,
+  type DuckDBClient,
+  type DuckDBConnection,
+} from './connection';
 
 const withDeadline = { timeout: 30000 };
 
@@ -31,6 +37,18 @@ const createTableWithRow = async (fileName: string) => {
   } finally {
     await pool.close();
   }
+};
+
+const assertUsesConnection = async (
+  pool: DuckDBPool,
+  connection: DuckDBConnection,
+) => {
+  const client = await connection.open();
+  await client.run('CREATE TEMP TABLE marker (id INTEGER)');
+  const { rows } = await pool.execute.query(
+    SQL`SELECT count(*) AS count FROM marker`,
+  );
+  assert.deepStrictEqual(rows, [{ count: 0n }]);
 };
 
 const isReadOnlyRefusal = (error: unknown) =>
@@ -117,6 +135,292 @@ describe('DuckDB connections', () => {
       },
     );
   });
+
+  describe.each(databases)(
+    'duckdbPool on a supplied client with $testName database',
+    ({ file }) => {
+      let instance: DuckDBInstance;
+      let client: DuckDBClient;
+
+      const clientIds = async () =>
+        (await client.runAndReadAll('SELECT id FROM ids ORDER BY id'))
+          .getRowObjectsJS()
+          .map(({ id }) => id);
+
+      beforeEach(async () => {
+        instance = await DuckDBInstance.create(
+          file ? path.join(directory, file) : ':memory:',
+        );
+        client = await instance.connect();
+        await client.run('CREATE TABLE ids (id INTEGER)');
+      });
+
+      afterEach(() => {
+        client.closeSync();
+        instance.closeSync();
+      });
+
+      it('connects using client', withDeadline, async () => {
+        const pool = duckdbPool({ client });
+        const connection = await pool.connection();
+
+        try {
+          await connection.execute.command(SQL`INSERT INTO ids VALUES (1)`);
+          assert.strictEqual(await connection.open(), client);
+        } finally {
+          await connection.close();
+          await pool.close();
+        }
+
+        assert.deepStrictEqual(await clientIds(), [1]);
+      });
+
+      it(
+        'does not close a supplied client when the pool closes',
+        withDeadline,
+        async () => {
+          const pool = duckdbPool({ client });
+          const connection = await pool.connection();
+          await connection.execute.query(SQL`SELECT 1`);
+          await connection.close();
+
+          await pool.execute.command(SQL`INSERT INTO ids VALUES (1)`);
+          await pool.close({ force: true });
+
+          await client.run('INSERT INTO ids VALUES (2)');
+          assert.deepStrictEqual(await clientIds(), [1, 2]);
+        },
+      );
+
+      it(
+        'writes in the transaction the client has already begun',
+        withDeadline,
+        async () => {
+          const pool = duckdbPool({ client });
+
+          await client.run('BEGIN');
+          await pool.execute.command(SQL`INSERT INTO ids VALUES (1)`);
+          await client.run('ROLLBACK');
+
+          assert.deepStrictEqual(await clientIds(), []);
+          await pool.close();
+        },
+      );
+
+      it(
+        'a pool command inside the transaction callback rolls back with it',
+        withDeadline,
+        async () => {
+          const pool = duckdbPool({ client });
+
+          await assert.rejects(
+            pool.withTransaction(async ({ execute }) => {
+              await execute.command(SQL`INSERT INTO ids VALUES (1)`);
+              await pool.execute.command(SQL`INSERT INTO ids VALUES (2)`);
+              throw new Error('handler failed');
+            }),
+            /handler failed/,
+          );
+
+          assert.deepStrictEqual(await clientIds(), []);
+          await pool.close();
+        },
+      );
+
+      it(
+        'refuses a second transaction and keeps the running one',
+        withDeadline,
+        async () => {
+          const pool = duckdbPool({ client });
+
+          await pool.withTransaction(async ({ execute }) => {
+            await execute.command(SQL`INSERT INTO ids VALUES (1)`);
+            await assert.rejects(
+              pool.withTransaction(() => Promise.resolve()),
+              /allowNestedTransactions/,
+            );
+            await execute.command(SQL`INSERT INTO ids VALUES (2)`);
+          });
+
+          assert.deepStrictEqual(await clientIds(), [1, 2]);
+          await pool.close();
+        },
+      );
+
+      it(
+        'applies the pool transaction options to a supplied client',
+        withDeadline,
+        async () => {
+          const pool = duckdbPool({
+            client,
+            transactionOptions: { allowNestedTransactions: true },
+          });
+
+          await pool.withTransaction((transaction) =>
+            transaction.withTransaction(({ execute }) =>
+              execute.command(SQL`INSERT INTO ids VALUES (1)`),
+            ),
+          );
+
+          assert.deepStrictEqual(await clientIds(), [1]);
+          await pool.close();
+        },
+      );
+    },
+  );
+
+  describe.each(databases)(
+    'duckdbPool on an ambient connection with $testName database',
+    ({ file }) => {
+      let ambientPool: DuckDBPool;
+
+      beforeEach(() => {
+        ambientPool = duckdbPool({
+          fileName: file ? path.join(directory, file) : ':memory:',
+        });
+      });
+
+      afterEach(() => ambientPool.close());
+
+      it(
+        'connects using connected ambient connected connection from pool',
+        withDeadline,
+        async () => {
+          const ambientConnection = await ambientPool.connection();
+          await ambientConnection.open();
+          const pool = duckdbPool({ connection: ambientConnection });
+
+          try {
+            await assertUsesConnection(pool, ambientConnection);
+          } finally {
+            await pool.close();
+            await ambientConnection.close();
+          }
+        },
+      );
+
+      it(
+        'connects using connected ambient connected connection and using transaction on pool',
+        withDeadline,
+        async () => {
+          const instance = await DuckDBInstance.create(':memory:');
+          const ambientConnection = duckdbConnection({
+            connect: () => instance.connect(),
+            serializer: JSONSerializer,
+          });
+          await ambientConnection.open();
+
+          try {
+            const pool = duckdbPool({ connection: ambientConnection });
+            try {
+              await pool.withTransaction(async (tx) => {
+                await tx.execute.query(SQL`SELECT 1`);
+              });
+            } finally {
+              await pool.close();
+            }
+
+            await ambientConnection.withTransaction(async (tx) => {
+              await tx.execute.query(SQL`SELECT 1`);
+            });
+          } finally {
+            await ambientConnection.close();
+            instance.closeSync();
+          }
+        },
+      );
+
+      it(
+        'withConnection on ambient pool does not close the ambient connection',
+        withDeadline,
+        async () => {
+          const ambientConnection = await ambientPool.connection();
+          const pool = duckdbPool({ connection: ambientConnection });
+
+          try {
+            await pool.withConnection((connection) =>
+              connection.execute.query(SQL`SELECT 1`),
+            );
+            await pool.close({ force: true });
+
+            await ambientConnection.execute.query(SQL`SELECT 1`);
+          } finally {
+            await ambientConnection.close();
+          }
+        },
+      );
+
+      it(
+        'connects using connected ambient not-connected connection',
+        withDeadline,
+        async () => {
+          const instance = await DuckDBInstance.create(':memory:');
+          const ambientConnection = duckdbConnection({
+            connect: () => instance.connect(),
+            serializer: JSONSerializer,
+          });
+          const pool = duckdbPool({ connection: ambientConnection });
+
+          try {
+            await assertUsesConnection(pool, ambientConnection);
+          } finally {
+            await pool.close();
+            await ambientConnection.close();
+            instance.closeSync();
+          }
+        },
+      );
+
+      it(
+        'connects using ambient connected connection with transaction',
+        withDeadline,
+        async () => {
+          await createTable(ambientPool);
+          const ambientConnection = await ambientPool.connection();
+
+          try {
+            await assert.rejects(
+              ambientConnection.withTransaction(async () => {
+                const pool = duckdbPool({ connection: ambientConnection });
+                await pool.execute.command(SQL`INSERT INTO t VALUES (1, 'a')`);
+                await pool.close();
+                throw new Error('handler failed');
+              }),
+              /handler failed/,
+            );
+          } finally {
+            await ambientConnection.close();
+          }
+
+          assert.deepStrictEqual(await readRows(ambientPool), []);
+        },
+      );
+
+      it(
+        'connects using ambient connection in withConnection scope',
+        withDeadline,
+        () =>
+          ambientPool.withConnection(async (ambientConnection) => {
+            const pool = duckdbPool({ connection: ambientConnection });
+            await assertUsesConnection(pool, ambientConnection);
+            await pool.close();
+          }),
+      );
+
+      it(
+        'connects using ambient connection in withConnection and withTransaction scope',
+        withDeadline,
+        () =>
+          ambientPool.withConnection((ambientConnection) =>
+            ambientConnection.withTransaction<void>(async () => {
+              const pool = duckdbPool({ connection: ambientConnection });
+              await assertUsesConnection(pool, ambientConnection);
+              await pool.close();
+            }),
+          ),
+      );
+    },
+  );
 
   describe('duckdbPool with read-only file database', () => {
     let pool: DuckDBPool;
