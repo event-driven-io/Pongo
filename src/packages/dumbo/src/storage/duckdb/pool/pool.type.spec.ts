@@ -1,4 +1,5 @@
 import { describe, it } from 'vitest';
+import { JSONSerializer } from '../../../core';
 import type { DuckDBClient, DuckDBConnection } from '../connections/connection';
 import type { DuckDBPoolOptions } from './pool';
 
@@ -32,5 +33,11 @@ describe('DuckDBPoolOptions', () => {
     accept({ client, instanceOptions: { threads: '2' } });
     // @ts-expect-error a connection has its own transaction options
     accept({ connection, transactionOptions: {} });
+    // @ts-expect-error a connection has its own serializer
+    accept({ connection, serializer: JSONSerializer });
+    // @ts-expect-error a connection has its own serializer
+    accept({ connection, serialization: { serializer: JSONSerializer } });
+    // @ts-expect-error a connection is already connected to its file
+    accept({ connection, fileName: ':memory:' });
   });
 });

@@ -326,11 +326,34 @@ const ensureNotAborted = async (
   }
 };
 
+const transactionId = async (
+  client: Promise<DuckDBClient>,
+): Promise<unknown> => {
+  const reader = await (
+    await client
+  ).runAndReadAll('SELECT txid_current() AS id');
+  return reader.getRowObjects()[0]?.id;
+};
+
+const ensureNoOpenTransaction = async (
+  client: Promise<DuckDBClient>,
+): Promise<void> => {
+  try {
+    if ((await transactionId(client)) !== (await transactionId(client))) return;
+  } catch (error) {
+    if (!isAbortedTransactionError(error)) throw mapDuckDBError(error);
+  }
+  throw new InvalidOperationError(
+    'Cannot start a transaction: the supplied DuckDB client already has one open. Commit it or roll it back first',
+  );
+};
+
 const duckdbTransaction =
   (
     connection: () => DuckDBConnection,
     serializer: JSONSerializer,
     statements: DuckDBStatements,
+    beforeBegin: (client: Promise<DuckDBClient>) => Promise<void>,
   ) =>
   (
     context: DbClientTransactionContext<DuckDBClient, DuckDBTransactionOptions>,
@@ -352,6 +375,7 @@ const duckdbTransaction =
       {
         begin: async () => {
           rejectSQLTimeouts(options.timeouts);
+          await beforeBegin(client);
           await runTransactionStatement(
             client,
             options.readonly
@@ -414,7 +438,12 @@ export const duckdbConnection = (
       >({
         connect,
         defaultOptions: transactionOptions,
-        initTransaction: duckdbTransaction(connection, serializer, statements),
+        initTransaction: duckdbTransaction(
+          connection,
+          serializer,
+          statements,
+          options.client ? ensureNoOpenTransaction : () => Promise.resolve(),
+        ),
       }),
     executor: ({ serializer }) => duckdbSQLExecutor({ serializer, statements }),
     serializer,

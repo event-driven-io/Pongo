@@ -1,5 +1,5 @@
 import { DuckDBInstance } from '@duckdb/node-api';
-import type { ConnectionPool } from '../../../core';
+import type { ConnectionPool, JSONSerializationOptions } from '../../../core';
 import {
   createAmbientConnectionPool,
   createBoundedConnectionPool,
@@ -23,7 +23,7 @@ type DuckDBInstancePoolOptions = {
   transactionOptions?: DuckDBTransactionOptions;
   client?: never;
   connection?: never;
-};
+} & JSONSerializationOptions;
 
 type NoDuckDBInstanceOptions = {
   fileName?: never;
@@ -37,11 +37,12 @@ type DuckDBClientPoolOptions = NoDuckDBInstanceOptions & {
   serializer?: JSONSerializer;
   transactionOptions?: DuckDBTransactionOptions;
   connection?: never;
-};
+} & JSONSerializationOptions;
 
 type DuckDBConnectionPoolOptions = NoDuckDBInstanceOptions & {
   connection: DuckDBConnection;
   serializer?: never;
+  serialization?: never;
   transactionOptions?: never;
   client?: never;
 };
@@ -99,7 +100,7 @@ export const duckdbPool = (options: DuckDBPoolOptions): DuckDBPool => {
       connection: options.connection,
     });
 
-  const serializer = options.serializer ?? JSONSerializer;
+  const serializer = options.serializer ?? JSONSerializer.from(options);
 
   if (options.client)
     return createAmbientConnectionPool<DuckDBConnection>({

@@ -66,6 +66,10 @@ it('writes a cast and patterns with backslash escapes', () => {
     format(SQL`${SQL.cast(SQL`a`, SQL.column.type.Integer)}`).query,
     'CAST(a AS INTEGER)',
   );
+  assert.deepStrictEqual(format(SQL`${SQL.like(SQL`a`, 'x%')}`), {
+    query: "a LIKE $1 ESCAPE '\\'",
+    params: ['x%'],
+  });
   assert.deepStrictEqual(format(SQL`${SQL.like(SQL`a`, ['x%', '5\\%'])}`), {
     query: "(a LIKE $1 ESCAPE '\\' OR a LIKE $2 ESCAPE '\\')",
     params: ['x%', '5\\%'],

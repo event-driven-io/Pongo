@@ -142,6 +142,44 @@ describe('DuckDB transactions', () => {
         },
       );
 
+      it(
+        'a second commit at the same time is refused and does not end a transaction of someone else',
+        withDeadline,
+        async () => {
+          const single = duckdbPool({
+            fileName: file ? path.join(directory, file) : ':memory:',
+            maxConnections: 1,
+          });
+          try {
+            await single.execute.command(
+              SQL`CREATE TABLE committed (id INTEGER)`,
+            );
+            for (let id = 0; id < 20; id++) {
+              const transaction = single.transaction();
+              await transaction.begin();
+
+              const [first, second] = await Promise.allSettled([
+                transaction.commit(),
+                transaction.commit(),
+                single.withTransaction(({ execute }) =>
+                  execute.command(SQL`INSERT INTO committed VALUES (${id})`),
+                ),
+              ]);
+
+              assert.strictEqual(first.status, 'fulfilled');
+              assert.strictEqual(second.status, 'rejected');
+            }
+
+            const { rows } = await single.execute.query(
+              SQL`SELECT count(*) AS count FROM committed`,
+            );
+            assert.deepStrictEqual(rows, [{ count: 20n }]);
+          } finally {
+            await single.close();
+          }
+        },
+      );
+
       it('a COMMIT refused for a duplicate key rejects with the commit error and leaves the connection usable', async () => {
         const first = await pool.connection();
         const second = await pool.connection();
@@ -377,6 +415,29 @@ describe('DuckDB transactions', () => {
           );
         },
       );
+    },
+  );
+
+  it(
+    'a rollback after the database could not be opened does nothing, and the transaction can begin later',
+    withDeadline,
+    async () => {
+      const folder = path.join(directory, 'missing');
+      const pool = duckdbPool({ fileName: path.join(folder, 'test.duckdb') });
+      try {
+        const transaction = pool.transaction();
+        await assert.rejects(transaction.execute.query(SQL`SELECT 1`));
+        await transaction.rollback();
+
+        fs.mkdirSync(folder);
+        await transaction.begin();
+        await transaction.execute.command(SQL`CREATE TABLE t (id INTEGER)`);
+        await transaction.commit();
+
+        await pool.execute.query(SQL`SELECT id FROM t`);
+      } finally {
+        await pool.close();
+      }
     },
   );
 
