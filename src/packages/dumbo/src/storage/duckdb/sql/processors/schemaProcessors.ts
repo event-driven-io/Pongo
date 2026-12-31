@@ -1,12 +1,13 @@
 import {
+  CreateTableProcessor,
   InvalidOperationError,
   isDefaultDatabaseSchema,
   processSQLToken,
   SQL,
   SQLColumnToken,
+  SQLCreateTable,
   SQLProcessor,
   type SQLCreateSchema,
-  type SQLCreateTable,
   type SQLDropIndex,
   type SQLImmutableTimestampFunctions,
   type SQLIndexReference,
@@ -81,14 +82,10 @@ export const DuckDBCreateTableProcessor: SQLProcessor<SQLCreateTable> =
       for (const sequence of sequences)
         builder.addSQL(`CREATE SEQUENCE IF NOT EXISTS ${sequence}; `);
 
-      builder.addSQL('CREATE TABLE IF NOT EXISTS ');
-      processSQLToken(table, context);
-      builder.addSQL(' (');
-      tableColumns.forEach((column, index) => {
-        if (index > 0) builder.addSQL(', ');
-        processSQLToken(column, context);
-      });
-      builder.addSQL(')');
+      CreateTableProcessor.handle(
+        SQLCreateTable.from({ table, columns: tableColumns }),
+        context,
+      );
 
       for (const sequence of sequences) {
         builder.addSQL(`; ALTER SEQUENCE ${sequence} OWNED BY `);

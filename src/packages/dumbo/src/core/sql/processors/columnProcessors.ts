@@ -5,9 +5,17 @@ import {
 } from '../../errors';
 import type {
   AutoIncrementSQLColumnToken,
+  BigIntegerToken,
+  BooleanToken,
   DefaultSQLColumnToken,
+  IntegerToken,
+  NumericToken,
   SQLColumnToken,
   SQLColumnTypeTokens,
+  TextToken,
+  TimestampToken,
+  TimestamptzToken,
+  VarcharToken,
 } from '../tokens';
 import { SQLIdentifier, SQLPlain, SQLToken } from '../tokens';
 import { SQLProcessor, type SQLProcessorContext } from './sqlProcessor';
@@ -15,6 +23,47 @@ import { SQLProcessor, type SQLProcessorContext } from './sqlProcessor';
 export type DefaultSQLColumnProcessors = {
   [key in keyof SQLColumnTypeTokens]: SQLProcessor<SQLColumnTypeTokens[key]>;
 } & { Column: SQLProcessor<SQLColumnToken> };
+
+export type CommonSQLColumnToken =
+  | BigIntegerToken
+  | BooleanToken
+  | IntegerToken
+  | NumericToken
+  | TextToken
+  | TimestampToken
+  | TimestamptzToken
+  | VarcharToken;
+
+export const commonColumnType = (token: CommonSQLColumnToken): string => {
+  const { sqlTokenType } = token;
+  switch (sqlTokenType) {
+    case 'SQL_COLUMN_BIGINT':
+      return 'BIGINT';
+    case 'SQL_COLUMN_BOOLEAN':
+      return 'BOOLEAN';
+    case 'SQL_COLUMN_INTEGER':
+      return 'INTEGER';
+    case 'SQL_COLUMN_NUMERIC':
+      return 'NUMERIC';
+    case 'SQL_COLUMN_TEXT':
+      return 'TEXT';
+    case 'SQL_COLUMN_TIMESTAMP':
+      return 'TIMESTAMP';
+    case 'SQL_COLUMN_TIMESTAMPTZ':
+      return 'TIMESTAMPTZ';
+    case 'SQL_COLUMN_VARCHAR':
+      return typeof token.length === 'number'
+        ? `VARCHAR (${token.length})`
+        : 'VARCHAR';
+    default: {
+      const exhaustiveCheck: never = sqlTokenType;
+      throw new InvalidOperationError(
+        // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
+        `Unknown column type: ${exhaustiveCheck}`,
+      );
+    }
+  }
+};
 
 const inlineDefault = (
   value: unknown,

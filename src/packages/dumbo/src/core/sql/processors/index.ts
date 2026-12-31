@@ -1,8 +1,10 @@
 import {
+  CastProcessor,
   CreateTableProcessor,
   ExpandArrayProcessor,
   ExpandSQLInProcessor,
   FormatIdentifierProcessor,
+  LikeProcessor,
   MapLiteralProcessor,
 } from './defaultProcessors';
 import { SQLProcessorsRegistry } from './sqlProcessorRegistry';
@@ -24,6 +26,8 @@ const globalDefaultProcessorsRegistry = () =>
       MapLiteralProcessor,
       ExpandArrayProcessor,
       ExpandSQLInProcessor,
+      CastProcessor,
+      LikeProcessor,
       CreateTableProcessor,
     ));
 

@@ -1,7 +1,15 @@
 import { DataError, NotRegisteredError } from '../../errors';
-import type { SQLCreateTable, SQLIn, SQLLiteral } from '../tokens';
+import { isTokenizedSQL } from '../tokenizedSQL';
+import type {
+  SQLCast,
+  SQLCreateTable,
+  SQLIn,
+  SQLLike,
+  SQLLiteral,
+} from '../tokens';
 import { SQLArray, SQLIdentifier, SQLJSONList } from '../tokens';
 import {
+  processSQL,
   processSQLToken,
   SQLProcessor,
   type SQLProcessorContext,
@@ -84,6 +92,34 @@ export const MapLiteralProcessor: SQLProcessor<SQLLiteral> = SQLProcessor({
     token: SQLLiteral,
     { builder, mapper, serializer }: SQLProcessorContext,
   ) => builder.addParam(mapper.mapValue(token.value, serializer)),
+});
+
+export const CastProcessor: SQLProcessor<SQLCast> = SQLProcessor({
+  canHandle: 'SQL_CAST',
+  handle: ({ value, type }, context) => {
+    context.builder.addSQL('CAST(');
+    if (isTokenizedSQL(value)) processSQL(value, context);
+    else processSQLToken(value, context);
+    context.builder.addSQL(' AS ');
+    processSQLToken(type, context);
+    context.builder.addSQL(')');
+  },
+});
+
+export const LikeProcessor: SQLProcessor<SQLLike> = SQLProcessor({
+  canHandle: 'SQL_LIKE',
+  handle: ({ value, patterns }, context) => {
+    if (patterns.length > 1) context.builder.addSQL('(');
+    patterns.forEach((pattern, index) => {
+      if (index > 0) context.builder.addSQL(' OR ');
+      if (isTokenizedSQL(value)) processSQL(value, context);
+      else processSQLToken(value, context);
+      context.builder.addSQL(' LIKE ');
+      context.builder.addParam(pattern);
+      context.builder.addSQL(" ESCAPE '\\'");
+    });
+    if (patterns.length > 1) context.builder.addSQL(')');
+  },
 });
 
 export const CreateTableProcessor: SQLProcessor<SQLCreateTable> = SQLProcessor({

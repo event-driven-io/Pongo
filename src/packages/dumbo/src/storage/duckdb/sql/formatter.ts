@@ -6,7 +6,6 @@ import {
 } from '../../../core';
 import {
   DuckDBArrayProcessor,
-  DuckDBCastProcessor,
   duckdbColumnProcessors,
   DuckDBCreateSchemaProcessor,
   DuckDBCreateTableProcessor,
@@ -16,7 +15,6 @@ import {
   DuckDBInProcessor,
   DuckDBJSONDocumentIndexTargetProcessor,
   DuckDBJSONPathTargetProcessor,
-  DuckDBLikeProcessor,
   DuckDBRenameIndexProcessor,
   DuckDBRenameTableProcessor,
   DuckDBTableReferenceProcessor,
@@ -32,8 +30,6 @@ const duckdbProcessorsRegistry = (): SQLProcessorsRegistry =>
     .register(
       DuckDBArrayProcessor,
       DuckDBInProcessor,
-      DuckDBCastProcessor,
-      DuckDBLikeProcessor,
       DuckDBTableReferenceProcessor,
       DuckDBCreateSchemaProcessor,
       DuckDBCreateTableProcessor,
