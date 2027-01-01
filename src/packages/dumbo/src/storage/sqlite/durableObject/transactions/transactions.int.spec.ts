@@ -944,6 +944,33 @@ describe('Cloudflare Durable Object SQLite transactions', () => {
     }
   });
 
+  it.each([
+    { outcome: 'commits', failure: undefined, expected: 2 },
+    { outcome: 'rolls back', failure: new Error('stop'), expected: 0 },
+  ])(
+    'a pool transaction stays open when a nested withTransaction ends, and then $outcome',
+    async ({ failure, expected }) => {
+      const transaction = pool.transaction({ allowNestedTransactions: true });
+      const running = transaction.withTransaction(async () => {
+        await transaction.withTransaction(async ({ execute }) => {
+          await execute.command(
+            SQL`INSERT INTO tx_items (id, value) VALUES (1, 'inner')`,
+          );
+        });
+        await transaction.execute.command(
+          SQL`INSERT INTO tx_items (id, value) VALUES (2, 'outer')`,
+        );
+        if (failure) throw failure;
+      });
+
+      if (failure) await assert.rejects(running, failure);
+      else await running;
+
+      await assert.rejects(transaction.begin(), InvalidOperationError);
+      assert.strictEqual(await countItems(pool), expected);
+    },
+  );
+
   it('treats a nested lifecycle rollback as a no-op without savepoints', async () => {
     const pool = cloudflareDurableObjectSQLitePool({
       storage,

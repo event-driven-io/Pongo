@@ -39,23 +39,23 @@ export class D1TransactionNotSupportedError extends Error {
   }
 }
 
-export const d1Transaction =
-  (connection: () => D1Connection) =>
-  (
+export const d1Transaction = (connection: () => D1Connection) => {
+  let sessionClient: D1Client | null = null;
+
+  return (
     context: DbClientTransactionContext<D1Client, D1TransactionOptions>,
   ): D1Transaction => {
     rejectSQLTimeouts(context.options.timeouts);
-    const { client: getClient, onTransactionFinished, options } = context;
+    const { getClient, transactions, options } = context;
     const allowNestedTransactions = options.allowNestedTransactions;
     const mode = options.mode;
 
     let client: D1Client | null = null;
-    let sessionClient: D1Client | null = null;
 
     const getDatabaseClient = async () => {
       if (client) return Promise.resolve(client);
 
-      client = await getClient;
+      client = await getClient();
       return client;
     };
 
@@ -81,7 +81,7 @@ export const d1Transaction =
       {
         abort: options.abort,
         allowNestedTransactions,
-        onTransactionFinished,
+        transactions,
       },
     );
 
@@ -91,16 +91,19 @@ export const d1Transaction =
       begin: transactionLifecycle.begin,
       commit: transactionLifecycle.commit,
       rollback: transactionLifecycle.rollback,
-      execute: sqlExecutor(d1SQLExecutor(), {
-        connect: () => {
-          if (!sessionClient) {
-            throw new InvalidOperationError(
-              'Transaction has not been started. Call begin() first.',
-            );
-          }
-          return Promise.resolve(sessionClient);
-        },
-      }),
+      isCompleted: transactionLifecycle.isCompleted,
+      execute: transactionLifecycle.executeIn(
+        sqlExecutor(d1SQLExecutor(), {
+          connect: () => {
+            if (!sessionClient) {
+              throw new InvalidOperationError(
+                'Transaction has not been started. Call begin() first.',
+              );
+            }
+            return Promise.resolve(sessionClient);
+          },
+        }),
+      ),
       withTransaction: async (handle, options) => {
         rejectSQLTimeouts(options?.timeouts);
         return executeInNestedTransaction(transaction, handle, options);
@@ -110,3 +113,4 @@ export const d1Transaction =
 
     return transaction;
   };
+};

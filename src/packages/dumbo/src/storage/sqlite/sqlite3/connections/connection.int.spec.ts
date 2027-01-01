@@ -961,7 +961,7 @@ describe('Node SQLite3 pool', () => {
         const secondConn = await pool.connection({ readonly: true });
         try {
           secondClient = await secondConn.open();
-          await firstConn.execute.query(SQL`SELECT 1 FROM test_reuse limit 1`);
+          await secondConn.execute.query(SQL`SELECT 1 FROM test_reuse limit 1`);
         } finally {
           await secondConn.close();
         }

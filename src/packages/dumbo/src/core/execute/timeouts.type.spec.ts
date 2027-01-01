@@ -230,6 +230,7 @@ describe('driver-specific timeout options', () => {
       Parameters<Pool['withTransaction']>[1]
     >;
     type ConnectionOptions = NonNullable<Parameters<Pool['withConnection']>[1]>;
+    type OpenConnectionOptions = NonNullable<Parameters<Pool['connection']>[0]>;
     type BatchOptions = NonNullable<
       Parameters<Pool['execute']['batchCommand']>[1]
     >;
@@ -247,6 +248,9 @@ describe('driver-specific timeout options', () => {
       Parameters<ReturnType<typeof migrator>['migrate']>[0]
     >;
 
+    expectTypeOf<OpenConnectionOptions['timeouts']>().toEqualTypeOf<
+      PgTimeouts | undefined
+    >();
     expectTypeOf<QueryOptions['timeouts']>().toEqualTypeOf<
       PgTimeouts | undefined
     >();

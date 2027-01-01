@@ -1,5 +1,6 @@
 import type { DurableObjectStorage } from '@cloudflare/workers-types';
 import {
+  createAmbientConnectionPool,
   createSingletonConnectionPool,
   InvalidOperationError,
   JSONSerializer,
@@ -41,49 +42,57 @@ export type CloudflareDurableObjectSQLiteConnectionPool =
 
 export const cloudflareDurableObjectSQLitePool = (
   options: CloudflareDurableObjectSQLitePoolOptions,
-): CloudflareDurableObjectSQLiteConnectionPool =>
-  createSingletonConnectionPool<CloudflareDurableObjectSQLiteConnection>({
-    driverType: CloudflareDurableObjectSQLiteDriverType,
-    getConnection: () => {
-      const serializer = JSONSerializer.from(options);
-      const sourceCount = [
-        options.storage,
-        options.client,
-        options.connection,
-      ].filter((source) => source !== undefined).length;
+): CloudflareDurableObjectSQLiteConnectionPool => {
+  const sourceCount = [
+    options.storage,
+    options.client,
+    options.connection,
+  ].filter((source) => source !== undefined).length;
 
-      if (sourceCount !== 1) {
-        throw new InvalidOperationError(
-          'Exactly one Cloudflare Durable Object SQLite storage, client, or connection is required',
-        );
-      }
+  if (sourceCount === 1 && options.connection)
+    return createAmbientConnectionPool<CloudflareDurableObjectSQLiteConnection>(
+      {
+        driverType: CloudflareDurableObjectSQLiteDriverType,
+        connection: options.connection,
+      },
+    );
 
-      if (options.connection) {
-        return options.connection;
-      }
+  return createSingletonConnectionPool<CloudflareDurableObjectSQLiteConnection>(
+    {
+      driverType: CloudflareDurableObjectSQLiteDriverType,
+      getConnection: () => {
+        const serializer = JSONSerializer.from(options);
 
-      const connectionOptions = {
-        serializer,
-        ...(options.transactionOptions
-          ? { transactionOptions: options.transactionOptions }
-          : {}),
-      };
+        if (sourceCount !== 1) {
+          throw new InvalidOperationError(
+            'Exactly one Cloudflare Durable Object SQLite storage, client, or connection is required',
+          );
+        }
 
-      if (options.client) {
+        const connectionOptions = {
+          serializer,
+          ...(options.transactionOptions
+            ? { transactionOptions: options.transactionOptions }
+            : {}),
+        };
+
+        if (options.client) {
+          return cloudflareDurableObjectSQLiteConnection({
+            ...connectionOptions,
+            client: options.client,
+          });
+        }
+
+        if (!options.storage)
+          throw new InvalidOperationError(
+            'Exactly one Cloudflare Durable Object SQLite storage, client, or connection is required',
+          );
+
         return cloudflareDurableObjectSQLiteConnection({
           ...connectionOptions,
-          client: options.client,
+          storage: options.storage,
         });
-      }
-
-      if (!options.storage)
-        throw new InvalidOperationError(
-          'Exactly one Cloudflare Durable Object SQLite storage, client, or connection is required',
-        );
-
-      return cloudflareDurableObjectSQLiteConnection({
-        ...connectionOptions,
-        storage: options.storage,
-      });
+      },
     },
-  });
+  );
+};

@@ -216,6 +216,7 @@ export const sqliteAmbientClientConnection = <
         InferTimeoutsFromConnection<SQLiteConnectionType>
       >(driverType, serializer, undefined, errorMapper),
     serializer,
+    connectionOptions: { transactionOptions: defaultOptions },
   });
 };
 
@@ -316,6 +317,7 @@ export function sqliteConnection<
         InferTimeoutsFromConnection<SQLiteConnectionType>
       >(options.driverType, serializer, undefined, undefined),
     serializer,
+    connectionOptions: { transactionOptions: defaultOptions },
   });
 }
 

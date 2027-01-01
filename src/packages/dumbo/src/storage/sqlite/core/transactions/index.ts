@@ -51,14 +51,14 @@ export const sqliteTransaction =
       SQLiteTransactionOptions
     >,
   ): InferTransactionFromConnection<ConnectionType> => {
-    const { client: getClient, onTransactionFinished, options } = context;
+    const { getClient, transactions, options } = context;
     const allowNestedTransactions = options.allowNestedTransactions ?? false;
     const useSavepoints = options.useSavepoints ?? false;
 
     const tx = databaseTransaction(
       {
         begin: async () => {
-          const client = (await getClient) as SQLiteClientOrPoolClient;
+          const client = (await getClient()) as SQLiteClientOrPoolClient;
           rejectSQLTimeouts(options.timeouts);
           const mode = options.mode ?? 'IMMEDIATE';
           if (!sqliteTransactionModes.includes(mode))
@@ -66,27 +66,32 @@ export const sqliteTransaction =
           await client.command(SQL`BEGIN ${SQL.plain(mode)} TRANSACTION`);
         },
         commit: async () => {
-          const client = (await getClient) as SQLiteClientOrPoolClient;
-          await client.command(SQL`COMMIT`);
+          const client = (await getClient()) as SQLiteClientOrPoolClient;
+          try {
+            await client.command(SQL`COMMIT`);
+          } catch (commitError) {
+            await client.command(SQL`ROLLBACK`).catch(() => {});
+            throw commitError;
+          }
         },
         rollback: async () => {
-          const client = (await getClient) as SQLiteClientOrPoolClient;
+          const client = (await getClient()) as SQLiteClientOrPoolClient;
           await client.command(SQL`ROLLBACK`);
         },
         savepoint: async (level) => {
-          const client = (await getClient) as SQLiteClientOrPoolClient;
+          const client = (await getClient()) as SQLiteClientOrPoolClient;
           await client.command(
             SQL`SAVEPOINT transaction${SQL.plain(level.toString())}`,
           );
         },
         releaseSavepoint: async (level) => {
-          const client = (await getClient) as SQLiteClientOrPoolClient;
+          const client = (await getClient()) as SQLiteClientOrPoolClient;
           await client.command(
             SQL`RELEASE transaction${SQL.plain(level.toString())}`,
           );
         },
         rollbackToSavepoint: async (level) => {
-          const client = (await getClient) as SQLiteClientOrPoolClient;
+          const client = (await getClient()) as SQLiteClientOrPoolClient;
           await client.command(
             SQL`ROLLBACK TO transaction${SQL.plain(level.toString())}`,
           );
@@ -95,7 +100,7 @@ export const sqliteTransaction =
       {
         abort: options.abort,
         allowNestedTransactions,
-        onTransactionFinished,
+        transactions,
         useSavepoints,
       },
     );
@@ -106,9 +111,12 @@ export const sqliteTransaction =
       begin: tx.begin,
       commit: tx.commit,
       rollback: tx.rollback,
-      execute: sqlExecutor(sqliteSQLExecutor(driverType, serializer), {
-        connect: () => getClient,
-      }),
+      isCompleted: tx.isCompleted,
+      execute: tx.executeIn(
+        sqlExecutor(sqliteSQLExecutor(driverType, serializer), {
+          connect: getClient,
+        }),
+      ),
       withTransaction: async (handle, options) => {
         rejectSQLTimeouts(options?.timeouts);
         return executeInNestedTransaction(transaction, handle, options);

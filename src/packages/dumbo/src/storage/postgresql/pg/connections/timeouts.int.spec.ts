@@ -1,3 +1,4 @@
+import { connectionTransactions } from '../../../../core';
 import {
   sharedPostgreSQLDatabase,
   type SharedPostgreSQLDatabase,
@@ -364,9 +365,9 @@ describe('PostgreSQL driver timeout options', () => {
       () => connection,
       JSONSerializer,
     )({
-      client: Promise.resolve(native),
+      getClient: () => Promise.resolve(native),
       options: {},
-      onTransactionFinished() {},
+      transactions: connectionTransactions(),
     });
     const backendPid = () =>
       single(
@@ -385,6 +386,35 @@ describe('PostgreSQL driver timeout options', () => {
       await native.end();
     }
   });
+
+  it('applies the timeouts of a connection until it is closed', async () => {
+    const connection = await pool.connection({ timeouts: { lockMS: 75 } });
+    assert.deepEqual(await single(connection.execute.query(settingsSQL)), {
+      statement_timeout: '4s',
+      lock_timeout: '75ms',
+    });
+    await connection.close();
+    assert.deepEqual(await single(pool.execute.query(settingsSQL)), {
+      statement_timeout: '4s',
+      lock_timeout: '2s',
+    });
+  });
+
+  it('applies the timeouts of a connection from a pool on an existing connection until it is closed', () =>
+    pool.withConnection(async (existing) => {
+      const connection = await pgPool({ connection: existing }).connection({
+        timeouts: { lockMS: 75 },
+      });
+      assert.deepEqual(await single(connection.execute.query(settingsSQL)), {
+        statement_timeout: '4s',
+        lock_timeout: '75ms',
+      });
+      await connection.close();
+      assert.deepEqual(await single(existing.execute.query(settingsSQL)), {
+        statement_timeout: '4s',
+        lock_timeout: '2s',
+      });
+    }));
 
   it('releases a connection once when it is closed twice', async () => {
     const connection = await pool.connection();

@@ -31,7 +31,7 @@ const sqlite = sqlite3Pool({
 
 ### PostgreSQL
 
-Queries, batches, `withConnection()`, transactions, and migrators also accept `timeouts`. Their values override the pool's values field by field. A transaction keeps its timeouts until it ends, and other overrides last for their call. Dumbo restores the pool's values before a connection goes back to the native pool, so pools with different timeouts can share one native pool. If the restore fails, Dumbo logs a warning and discards the connection.
+Queries, batches, `connection()`, `withConnection()`, transactions, and migrators also accept `timeouts`. Their values override the pool's values field by field. A transaction keeps its timeouts until it ends, a connection from `connection()` until it is closed, and other overrides last for their call. Dumbo restores the pool's values before a connection goes back to the native pool, so pools with different timeouts can share one native pool. If the restore fails, Dumbo logs a warning and discards the connection.
 
 ```ts
 await postgres.execute.query(SQL`SELECT * FROM users`, {
@@ -50,7 +50,7 @@ A lock timeout throws `LockNotAvailableError`, and a statement timeout throws `Q
 
 ### SQLite
 
-sqlite3 applies `busyMS` when the connection opens. All callers of a sqlite3 pool can share one connection, so `busyMS` is set on the pool or connection only. Passing `timeouts` to a sqlite3 query, `withConnection()`, transaction, or migrator throws `InvalidOperationError`.
+sqlite3 applies `busyMS` when the connection opens. All callers of a sqlite3 pool can share one connection, so `busyMS` is set on the pool or connection only. Passing `timeouts` to a sqlite3 query, `connection()`, `withConnection()`, transaction, or migrator throws `InvalidOperationError`.
 
 Cloudflare D1 and Durable Object SQLite have no timeout settings. Their types have no `timeouts` fields, and passing them throws `InvalidOperationError`.
 

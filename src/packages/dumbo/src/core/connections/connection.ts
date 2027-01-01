@@ -25,12 +25,16 @@ export type ConnectionTypes<
   ConnectionOptionsType extends DatabaseConnectionOptions<DriverType> =
     DatabaseConnectionOptions<DriverType>,
   Explain extends SQLExplain = SQLExplain,
+  QueryTimeouts extends SQLTimeouts = NonNullable<
+    ConnectionOptionsType['timeouts']
+  >,
 > = {
   driverType: DriverType;
   dbClient: DbClient;
   transaction: TransactionType;
   connectionOptions: ConnectionOptionsType;
   explain: Explain;
+  queryTimeouts: QueryTimeouts;
 };
 
 export interface Connection<
@@ -39,10 +43,7 @@ export interface Connection<
 >
   extends
     WithSQLExecutor<
-      SQLExecutorCapabilities<
-        NonNullable<Types['connectionOptions']['timeouts']>,
-        Types['explain']
-      >
+      SQLExecutorCapabilities<Types['queryTimeouts'], Types['explain']>
     >,
     WithDatabaseTransactionFactory<Self> {
   driverType: Types['driverType'];
@@ -83,7 +84,7 @@ export type InferExplainFromConnection<C extends AnyConnection> =
 
 export type InferExecutorCapabilitiesFromConnection<C extends AnyConnection> =
   SQLExecutorCapabilities<
-    InferTimeoutsFromConnection<C>,
+    InferConnectionTypes<C>['queryTimeouts'],
     InferExplainFromConnection<C>
   >;
 
@@ -120,12 +121,12 @@ export type WithConnectionOptions<Timeouts extends SQLTimeouts = never> =
 export interface WithConnectionFactory<
   ConnectionType extends AnyConnection = AnyConnection,
 > {
-  connection: (
-    options?: Omit<
-      WithConnectionOptions<InferTimeoutsFromConnection<ConnectionType>>,
-      'timeouts'
+  connection(
+    this: void,
+    options?: WithConnectionOptions<
+      InferTimeoutsFromConnection<ConnectionType>
     >,
-  ) => Promise<ConnectionType>;
+  ): Promise<ConnectionType>;
 
   withConnection<Result = unknown>(
     this: void,

@@ -1,3 +1,4 @@
+import { connectionTransactions } from '../../../core';
 import { describe, it } from 'vitest';
 import { assertRejectsDumboError } from '../../../testing/errorAssertions';
 import type { D1Client, D1Connection } from './connections';
@@ -21,8 +22,8 @@ describe('D1 errors', () => {
     } as unknown as D1Client;
 
     const transaction = d1Transaction(() => ({}) as D1Connection)({
-      client: Promise.resolve(client),
-      onTransactionFinished: () => {},
+      getClient: () => Promise.resolve(client),
+      transactions: connectionTransactions(),
       options: { mode: 'session_based' },
     });
 

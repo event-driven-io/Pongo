@@ -102,16 +102,17 @@ export const pgTransaction =
     context: DbClientTransactionContext<DbClient, PgTransactionOptions>,
   ): InferTransactionFromConnection<ConnectionType> => {
     const { options } = context;
+    let previousTimeouts: Awaited<ReturnType<typeof setTimeouts>>;
     let leasedClient: PgPoolClient | undefined;
     let timeoutRestoreFailed = false;
-    const getClient: Promise<PgClientOrPoolClient> = context.client.then(
-      async (client) => {
-        const source: PgPoolOrClient = client;
-        if (!isPgNativePool(source)) return source;
-        leasedClient = await source.connect();
-        return leasedClient;
-      },
-    );
+    const connect = async (): Promise<PgClientOrPoolClient> => {
+      const source: PgPoolOrClient = await context.getClient();
+      if (!isPgNativePool(source)) return source;
+      leasedClient = await source.connect();
+      return leasedClient;
+    };
+    let connecting: Promise<PgClientOrPoolClient> | undefined;
+    const getClient = () => (connecting ??= connect());
     const recordTimeoutRestoreError = (error: unknown) => {
       timeoutRestoreFailed = true;
       onTimeoutRestoreError?.(error);
@@ -119,24 +120,19 @@ export const pgTransaction =
     const onTransactionFinished = () => {
       leasedClient?.release(timeoutRestoreFailed ? true : undefined);
       leasedClient = undefined;
-      context.onTransactionFinished();
     };
     const allowNestedTransactions = options.allowNestedTransactions ?? false;
     const useSavepoints = options.useSavepoints ?? false;
-    let previousTimeouts: Awaited<ReturnType<typeof setTimeouts>>;
-    const execute = sqlExecutor(
-      pgSQLExecutor({
-        serializer,
-        onTimeoutRestoreError: recordTimeoutRestoreError,
-      }),
-      { connect: () => getClient },
-    );
+    const executor = pgSQLExecutor({
+      serializer,
+      onTimeoutRestoreError: recordTimeoutRestoreError,
+    });
 
     const tx = databaseTransaction(
       {
         begin: async () => {
           // Wait for the client so closing the connection after a rejected begin releases it.
-          const client = await getClient;
+          const client = await getClient();
           previousTimeouts = await setTimeouts(
             client,
             {
@@ -149,10 +145,10 @@ export const pgTransaction =
             beginSQL(options),
           );
           if (previousTimeouts === undefined)
-            await execute.command(beginSQL(options));
+            await executor.command(client, beginSQL(options));
         },
         commit: async () => {
-          const client = await getClient;
+          const client = await getClient();
           const sql = commitSQL(previousTimeouts);
           const { query } = pgFormatter.format(sql, { serializer });
           tracer.info('db:sql:command', {
@@ -167,19 +163,19 @@ export const pgTransaction =
             );
         },
         rollback: async () => {
-          const client = await getClient;
+          const client = await getClient();
           await client.query('ROLLBACK');
         },
         savepoint: async (level) => {
-          const client = await getClient;
+          const client = await getClient();
           await client.query(`SAVEPOINT pg_savepoint_${level}`);
         },
         releaseSavepoint: async (level) => {
-          const client = await getClient;
+          const client = await getClient();
           await client.query(`RELEASE SAVEPOINT pg_savepoint_${level}`);
         },
         rollbackToSavepoint: async (level) => {
-          const client = await getClient;
+          const client = await getClient();
           await client.query(`ROLLBACK TO SAVEPOINT pg_savepoint_${level}`);
         },
       },
@@ -187,6 +183,7 @@ export const pgTransaction =
         abort: options.abort,
         allowNestedTransactions,
         onTransactionFinished,
+        transactions: context.transactions,
         useSavepoints,
       },
     );
@@ -200,12 +197,17 @@ export const pgTransaction =
       begin: tx.begin,
       commit: tx.commit,
       rollback: tx.rollback,
-      execute,
+      isCompleted: tx.isCompleted,
+      execute: tx.executeIn(
+        sqlExecutor(executor, {
+          connect: getClient,
+        }),
+      ),
       withTransaction: (handle, options) =>
         executeInNestedTransaction(
           transaction,
           async (nested, nestedContext) => {
-            const client = await getClient;
+            const client = await getClient();
             const previous = await setTimeouts(
               client,
               { timeouts: options?.timeouts },

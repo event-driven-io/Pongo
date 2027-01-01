@@ -1,7 +1,3 @@
-import type {
-  Connection,
-  InferExecutorCapabilitiesFromConnection,
-} from '../connections';
 import { getDatabaseType, type DatabaseDriverType } from '../drivers';
 import {
   DumboError,
@@ -13,7 +9,7 @@ import type { JSONDeserializeOptions, JSONSerializer } from '../serializer';
 import type { SQL, SQLFormatter } from '../sql';
 import { Abort, type AbortContext, type AbortOptions } from '../taskProcessing';
 import type { SQLExecutorCapabilities, SQLExplainOptions } from './explain';
-import { rejectSQLTimeouts, type SQLTimeouts } from './timeouts';
+import type { SQLTimeouts } from './timeouts';
 
 export const mapColumnToJSON = (
   column: string,
@@ -199,6 +195,25 @@ export interface WithSQLExecutor<
   execute: SQLExecutor<Capabilities>;
 }
 
+export const sqlExecutorRunBy = <Capabilities extends SQLExecutorCapabilities>(
+  run: <Result>(
+    query: (executor: SQLExecutor<Capabilities>) => Promise<Result>,
+    options: AbortOptions | undefined,
+    access: 'read' | 'write',
+  ) => Promise<Result>,
+): SQLExecutor<Capabilities> => ({
+  explain: (sql, options) =>
+    run((execute) => execute.explain(sql, options), options, 'read'),
+  query: (sql, options) =>
+    run((execute) => execute.query(sql, options), options, 'read'),
+  batchQuery: (sqls, options) =>
+    run((execute) => execute.batchQuery(sqls, options), options, 'read'),
+  command: (sql, options) =>
+    run((execute) => execute.command(sql, options), options, 'write'),
+  batchCommand: (sqls, options) =>
+    run((execute) => execute.batchCommand(sqls, options), options, 'write'),
+});
+
 export const sqlExecutor = <
   DbClient = unknown,
   Capabilities extends SQLExecutorCapabilities = SQLExecutorCapabilities,
@@ -242,72 +257,6 @@ export const sqlExecutor = <
     ),
 });
 
-export const sqlExecutorInNewConnection = <
-  ConnectionType extends Connection,
->(options: {
-  driverType: ConnectionType['driverType'];
-  connection: (context: AbortContext) => Promise<ConnectionType>;
-}): SQLExecutor<InferExecutorCapabilitiesFromConnection<ConnectionType>> => ({
-  explain: (sql, queryOptions) =>
-    executeInNewConnection(
-      (connection) => connection.execute.explain(sql, queryOptions),
-      { ...options, abort: queryOptions?.abort },
-    ),
-  query: (sql, queryOptions) =>
-    executeInNewConnection(
-      (connection) => connection.execute.query(sql, queryOptions),
-      { ...options, abort: queryOptions?.abort },
-    ),
-  batchQuery: (sqls, queryOptions) =>
-    executeInNewConnection(
-      (connection) => connection.execute.batchQuery(sqls, queryOptions),
-      { ...options, abort: queryOptions?.abort },
-    ),
-  command: (sql, commandOptions) =>
-    executeInNewConnection(
-      (connection) => connection.execute.command(sql, commandOptions),
-      { ...options, abort: commandOptions?.abort },
-    ),
-  batchCommand: (sqls, commandOptions) =>
-    executeInNewConnection(
-      (connection) => connection.execute.batchCommand(sqls, commandOptions),
-      { ...options, abort: commandOptions?.abort },
-    ),
-});
-
-export const sqlExecutorInAmbientConnection = <
-  ConnectionType extends Connection,
->(options: {
-  driverType: ConnectionType['driverType'];
-  connection: (context: AbortContext) => Promise<ConnectionType>;
-}): SQLExecutor<InferExecutorCapabilitiesFromConnection<ConnectionType>> => ({
-  explain: (sql, queryOptions) =>
-    executeInAmbientConnection(
-      (connection) => connection.execute.explain(sql, queryOptions),
-      { ...options, abort: queryOptions?.abort },
-    ),
-  query: (sql, queryOptions) =>
-    executeInAmbientConnection(
-      (connection) => connection.execute.query(sql, queryOptions),
-      { ...options, abort: queryOptions?.abort },
-    ),
-  batchQuery: (sqls, queryOptions) =>
-    executeInAmbientConnection(
-      (connection) => connection.execute.batchQuery(sqls, queryOptions),
-      { ...options, abort: queryOptions?.abort },
-    ),
-  command: (sql, commandOptions) =>
-    executeInAmbientConnection(
-      (connection) => connection.execute.command(sql, commandOptions),
-      { ...options, abort: commandOptions?.abort },
-    ),
-  batchCommand: (sqls, commandOptions) =>
-    executeInAmbientConnection(
-      (connection) => connection.execute.batchCommand(sqls, commandOptions),
-      { ...options, abort: commandOptions?.abort },
-    ),
-});
-
 export const executeInNewDbClient = async <
   DbClient = unknown,
   Result = unknown,
@@ -329,39 +278,4 @@ export const executeInNewDbClient = async <
 
     throw error;
   }
-};
-
-export const executeInNewConnection = async <
-  ConnectionType extends Connection,
-  Result,
->(
-  handle: (connection: ConnectionType) => Promise<Result>,
-  options: {
-    connection: (context: AbortContext) => Promise<ConnectionType>;
-  } & AbortOptions,
-) => {
-  Abort.throwIfAborted(options);
-
-  const connection = await options.connection({ abort: Abort.from(options) });
-  try {
-    return await handle(connection);
-  } finally {
-    await connection.close();
-  }
-};
-
-export const executeInAmbientConnection = async <
-  ConnectionType extends Connection,
-  Result,
->(
-  handle: (connection: ConnectionType) => Promise<Result>,
-  options: {
-    connection: (context: AbortContext) => Promise<ConnectionType>;
-  } & AbortOptions & { timeouts?: SQLTimeouts | undefined },
-) => {
-  Abort.throwIfAborted(options);
-  rejectSQLTimeouts(options.timeouts);
-
-  const connection = await options.connection({ abort: Abort.from(options) });
-  return handle(connection);
 };

@@ -1,3 +1,4 @@
+import { connectionTransactions } from '../../../../core';
 import assert from 'node:assert/strict';
 import { describe, it } from 'vitest';
 import { InvalidOperationError } from '../../../../core';
@@ -9,9 +10,9 @@ describe('D1 nested transaction timeout options', () => {
   it('rejects unsupported timeouts before running the nested callback', async () => {
     const client = { withSession: () => Promise.resolve(client) } as D1Client;
     const transaction = d1Transaction(() => ({}) as D1Connection)({
-      client: Promise.resolve(client),
+      getClient: () => Promise.resolve(client),
       options: { mode: 'session_based', allowNestedTransactions: true },
-      onTransactionFinished() {},
+      transactions: connectionTransactions(),
     });
     await transaction.begin();
     let called = false;

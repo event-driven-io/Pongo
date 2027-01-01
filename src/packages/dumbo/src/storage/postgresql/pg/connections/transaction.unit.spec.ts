@@ -1,3 +1,4 @@
+import { connectionTransactions } from '../../../../core';
 import assert from 'assert';
 import { describe, it } from 'vitest';
 import {
@@ -41,9 +42,9 @@ const transactionFor = (client: PgClient, options: PgTransactionOptions) =>
     () => ({}) as AnyConnection,
     JSONSerializer,
   )({
-    client: Promise.resolve(client),
+    getClient: () => Promise.resolve(client),
     options,
-    onTransactionFinished: () => {},
+    transactions: connectionTransactions(),
   });
 
 describe('pg transaction', () => {

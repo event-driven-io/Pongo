@@ -5,6 +5,7 @@ import {
   tracer,
   transactionFactoryWithDbClient,
   type Connection,
+  type ConnectionTransactions,
   type DatabaseConnectionOptions,
   type DatabaseTransaction,
   type InferConnectionOptionsFromConnection,
@@ -37,6 +38,7 @@ export type PgClientConnection = Connection<
     transaction: DatabaseTransaction<PgClientConnection, PgTransactionOptions>;
     connectionOptions: PgClientConnectionOptions;
     explain: PostgreSQLExplain;
+    queryTimeouts: PgTimeouts;
   }
 >;
 
@@ -51,6 +53,7 @@ export type PgPoolClientConnection = Connection<
     >;
     connectionOptions: PgPoolClientConnectionOptions;
     explain: PostgreSQLExplain;
+    queryTimeouts: PgTimeouts;
   }
 >;
 
@@ -74,6 +77,7 @@ type PgConnectionConfiguration = DatabaseConnectionOptions<
   PgTransactionOptions
 > & {
   serializer: JSONSerializer;
+  transactions?: ConnectionTransactions | undefined;
 };
 
 export type PgClientConnectionOptions = PgClientOptions &
@@ -179,6 +183,7 @@ const createPgConnection = <ConnectionType extends PgConnection>(
           options.serializer,
           lifecycle.onTimeoutRestoreError,
         ),
+        transactions: options.transactions,
       }),
     executor: ({ serializer }) =>
       pgSQLExecutor({
