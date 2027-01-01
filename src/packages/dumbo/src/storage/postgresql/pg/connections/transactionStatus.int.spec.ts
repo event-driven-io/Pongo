@@ -13,7 +13,12 @@ import {
   expect,
   it,
 } from 'vitest';
-import { DataError, QueryCanceledError, SQL } from '../../../../core';
+import {
+  DataError,
+  InvalidOperationError,
+  QueryCanceledError,
+  SQL,
+} from '../../../../core';
 import { pgPool, type PgNativePool } from '.';
 
 describe('PostgreSQL transaction recovery', () => {
@@ -97,12 +102,81 @@ describe('PostgreSQL transaction recovery', () => {
   });
 
   it('returns an idle connection when the handler catches a failed statement', async () => {
-    await pool.withTransaction(async ({ execute }) => {
-      await assert.rejects(() => execute.query(SQL`SELECT 1 / 0`), DataError);
-      await expect.poll(() => nativeClient.getTransactionStatus()).toBe('E');
-    });
+    await assert.rejects(
+      () =>
+        pool.withTransaction(async ({ execute }) => {
+          await assert.rejects(
+            () => execute.query(SQL`SELECT 1 / 0`),
+            DataError,
+          );
+          await expect
+            .poll(() => nativeClient.getTransactionStatus())
+            .toBe('E');
+        }),
+      InvalidOperationError,
+    );
 
     await assertConnectionIsReusable();
+  });
+
+  it.each([
+    { name: 'without timeouts', options: {} },
+    { name: 'with timeouts', options: { timeouts: { statementMS: 5000 } } },
+  ])(
+    'refuses to commit when the handler catches a failed statement $name',
+    async ({ options }) => {
+      await pool.execute.command(
+        SQL`CREATE TABLE IF NOT EXISTS caught_failures (id INTEGER)`,
+      );
+
+      await assert.rejects(
+        () =>
+          pool.withTransaction(async ({ execute }) => {
+            await execute.command(SQL`INSERT INTO caught_failures VALUES (1)`);
+            await assert.rejects(
+              () => execute.query(SQL`SELECT 1 / 0`),
+              DataError,
+            );
+          }, options),
+        {
+          errorType: InvalidOperationError.ErrorType,
+          message: /rolled back because a statement in it failed/,
+        },
+      );
+
+      const { rows } = await pool.execute.query(
+        SQL`SELECT id FROM caught_failures`,
+      );
+      assert.deepStrictEqual(rows, []);
+      await assertConnectionIsReusable();
+    },
+  );
+
+  it('commits when a failed statement was rolled back to its savepoint', async () => {
+    await pool.execute.command(
+      SQL`CREATE TABLE IF NOT EXISTS recovered_failures (id INTEGER)`,
+    );
+
+    await pool.withTransaction(
+      async (transaction) => {
+        await transaction.execute.command(
+          SQL`INSERT INTO recovered_failures VALUES (1)`,
+        );
+        await assert.rejects(
+          () =>
+            transaction.withTransaction(({ execute }) =>
+              execute.query(SQL`SELECT 1 / 0`),
+            ),
+          DataError,
+        );
+      },
+      { allowNestedTransactions: true, useSavepoints: true },
+    );
+
+    const { rows } = await pool.execute.query(
+      SQL`SELECT id FROM recovered_failures`,
+    );
+    assert.deepStrictEqual(rows, [{ id: 1 }]);
   });
 
   it('recovers the outer transaction after rolling back a failed nested statement to its savepoint', async () => {
