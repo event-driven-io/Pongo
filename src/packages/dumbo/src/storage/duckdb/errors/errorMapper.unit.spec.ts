@@ -74,12 +74,18 @@ const mappings: { to: { ErrorType: string }; messages: string[] }[] = [
     messages: [
       'Out of Memory Error: could not allocate block of size 256.0 KiB (18.9 MiB/19.0 MiB used)',
       'IO Error: Could not write file "/tmp/a.duckdb": No space left on device',
+      'IO Error: Async write failed for range [offset=0, size=5]: {"exception_type":"IO","exception_message":"Could not write file \\"/tmp/a.csv\\": No space left on device","errno":"28"}',
     ],
   },
   {
     to: ConnectionError,
     messages: [
-      'HTTP Error: Unable to connect to URL "https://example.com/users.parquet": 503 (Service Unavailable)',
+      "HTTP Error: Request returned HTTP 503 for HTTP HEAD to 'https://example.com/users.csv'",
+      "HTTP Error: Request returned HTTP 429 for HTTP HEAD to 'https://example.com/users.csv'",
+      "IO Error: Could not connect to server error for HTTP HEAD to 'https://example.com/users.csv'",
+      "IO Error: Could not resolve hostname error for HTTP HEAD to 'https://example.com/not found.csv'",
+      "IO Error: Timeout was reached error for HTTP HEAD to 'https://example.com/users.csv'",
+      "IO Error: Could not establish connection error for HTTP HEAD to 'https://example.com/users.csv'",
     ],
   },
   { to: QueryCanceledError, messages: ['INTERRUPT Error: Interrupted!'] },
@@ -122,6 +128,8 @@ const mappings: { to: { ErrorType: string }; messages: string[] }[] = [
       'IO Error: Cannot open database "/tmp/a.duckdb" in read-only mode: database does not exist',
       'IO Error: The file "/tmp/a.duckdb" exists, but it is not a valid DuckDB database file!',
       'IO Error: Extension "/root/nope.duckdb_extension" not found.',
+      "HTTP Error: HTTP HEAD error on 'https://example.com/users.csv' (HTTP 404 Not Found)",
+      "HTTP Error: HTTP GET error on 'https://example.com/users.csv' (HTTP 403 Forbidden)",
     ],
   },
   {

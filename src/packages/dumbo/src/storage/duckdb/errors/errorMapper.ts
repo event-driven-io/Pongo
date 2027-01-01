@@ -72,11 +72,19 @@ const mapTransactionError = (
   return undefined;
 };
 
+const mapHTTPError = (detail: string, error: MappedError): DumboError =>
+  /' \(HTTP 4\d\d /.test(detail)
+    ? new InvalidOperationError(error)
+    : new ConnectionError(error);
+
 const mapIOError = (detail: string, error: MappedError): DumboError => {
+  if (/ error for HTTP [A-Z]+ to '/.test(detail))
+    return new ConnectionError(error);
+
   if (detail.startsWith('Could not set lock'))
     return new LockNotAvailableError(error);
 
-  if (detail.includes('No space left on device'))
+  if (error.message.includes('No space left on device'))
     return new InsufficientResourcesError(error);
 
   if (
@@ -124,7 +132,7 @@ export const mapDuckDBError = (error: unknown): DumboError => {
       return mapIOError(detail, mapped);
 
     case 'HTTP':
-      return new ConnectionError(mapped);
+      return mapHTTPError(detail, mapped);
 
     case 'Resource In Use':
       return new LockNotAvailableError(mapped);
