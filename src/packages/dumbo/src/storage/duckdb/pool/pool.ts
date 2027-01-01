@@ -26,8 +26,10 @@ import {
 } from '../execute/timeouts';
 import type { DuckDBTransactionOptions } from '../transactions/transaction';
 
-type DuckDBInstancePoolOptions = {
-  fileName: string;
+type DuckDBInstancePoolOptions = (
+  | { fileName: string; connectionString?: never }
+  | { connectionString: string; fileName?: never }
+) & {
   readonly?: boolean;
   maxConnections?: number;
   instanceOptions?: Record<string, string>;
@@ -44,6 +46,7 @@ type DuckDBClientPoolOptions = {
   transactionOptions?: DuckDBTransactionOptions;
   connection?: never;
   fileName?: never;
+  connectionString?: never;
   readonly?: never;
   maxConnections?: never;
   instanceOptions?: never;
@@ -57,6 +60,7 @@ type DuckDBConnectionPoolOptions = {
   transactionOptions?: never;
   client?: never;
   fileName?: never;
+  connectionString?: never;
   readonly?: never;
   maxConnections?: never;
   instanceOptions?: never;
@@ -83,7 +87,7 @@ const lazyInstance = (options: DuckDBInstancePoolOptions) => {
   const create = async (): Promise<DuckDBInstance> => {
     try {
       return await DuckDBInstance.fromCache(
-        options.fileName,
+        options.fileName ?? options.connectionString,
         toInstanceOptions(options),
       );
     } catch (error) {

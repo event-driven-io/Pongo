@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, it, vi } from 'vitest';
 import {
   DumboError,
+  InvalidOperationError,
   LockNotAvailableError,
   QueryCanceledError,
   SQL,
@@ -550,6 +551,39 @@ describe('DuckDB pool', () => {
 
       assert.strictEqual(fs.existsSync(missingDirectory), false);
     });
+  });
+
+  describe('connection string', () => {
+    it.each([
+      { format: 'a path', connectionString: (file: string) => file },
+      {
+        format: 'a file: URL',
+        connectionString: (file: string) => `file:${file}`,
+      },
+    ])(
+      'opens the same file from $format as from its file name',
+      async ({ connectionString }) => {
+        await createTableWithRow(fileName);
+        const pool = duckdbPool({
+          connectionString: connectionString(fileName),
+          readonly: true,
+        });
+
+        try {
+          const { rows } = await pool.execute.query(
+            SQL`SELECT id, name FROM t`,
+          );
+
+          assert.deepStrictEqual(rows, [{ id: 1n, name: 'a' }]);
+          await assert.rejects(
+            pool.execute.command(SQL`DELETE FROM t`),
+            InvalidOperationError,
+          );
+        } finally {
+          await pool.close();
+        }
+      },
+    );
   });
 
   describe('several pools in one process', () => {

@@ -35,9 +35,7 @@ it('canHandle matches only the DuckDB driver type', () => {
     false,
   );
   assert.strictEqual(
-    duckdbDumboDriver.canHandle({
-      connectionString: ':memory:',
-    } as never),
+    duckdbDumboDriver.canHandle({ connectionString: ':memory:' }),
     false,
   );
 });
@@ -71,6 +69,23 @@ it('importing the duckdb entry registers the driver', async () => {
     assert.strictEqual(pool.driverType, DuckDBDriverType);
     const result = await pool.execute.query(SQL`SELECT 1 AS one`);
     assert.deepStrictEqual(result.rows, [{ one: 1 }]);
+  } finally {
+    await pool.close();
+  }
+});
+
+it('dumbo opens DuckDB from a connection string with the DuckDB driver type', async () => {
+  const pool = dumbo({
+    driverType: DuckDBDriverType,
+    connectionString: ':memory:',
+  }) as DuckDBPool;
+
+  try {
+    assert.strictEqual(pool.driverType, DuckDBDriverType);
+    const { rows } = await pool.execute.query(
+      SQL`SELECT current_database() AS name`,
+    );
+    assert.deepStrictEqual(rows, [{ name: 'memory' }]);
   } finally {
     await pool.close();
   }

@@ -280,6 +280,20 @@ import { duckdbPool } from '@event-driven-io/dumbo/duckdb';
 const duckdb = duckdbPool({ fileName: 'app.duckdb' });
 ```
 
+`connectionString` works too, and takes the same values: a path, a `file:` URL with an absolute path, or `:memory:`. SQLite uses the same strings, so `dumbo()` needs the driver type to open DuckDB:
+
+```ts
+import { dumbo } from '@event-driven-io/dumbo';
+import { DuckDBDriverType } from '@event-driven-io/dumbo/duckdb';
+
+const duckdb = dumbo({
+  driverType: DuckDBDriverType,
+  connectionString: 'app.duckdb',
+});
+```
+
+DuckDB settings can't be a part of the connection string. Pass them as `instanceOptions`.
+
 Pools opened on the same file in one process share one DuckDB instance, so they see each other's writes. Give them the same options: DuckDB refuses to open a file twice with different ones, such as a read-only pool next to a writable one. Another process can't open the file while a writable pool is open. Each `:memory:` pool has its own database.
 
 ### Connections
