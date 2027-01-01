@@ -1,0 +1,46 @@
+import {
+  defaultProcessorsRegistry,
+  registerFormatter,
+  SQLFormatter,
+  SQLProcessorsRegistry,
+} from '../../../../core';
+import {
+  DuckDBArrayProcessor,
+  duckdbColumnProcessors,
+  DuckDBCreateTableProcessor,
+  DuckDBExpandSQLInProcessor,
+  DuckDBJSONDocumentIndexTargetProcessor,
+  DuckDBJSONPathTargetProcessor,
+} from '../processors';
+
+let duckdbProcessors: SQLProcessorsRegistry | undefined;
+
+const duckdbProcessorsRegistry = (): SQLProcessorsRegistry =>
+  (duckdbProcessors ??= SQLProcessorsRegistry({
+    from: defaultProcessorsRegistry,
+  })
+    .register(duckdbColumnProcessors)
+    .register(
+      DuckDBArrayProcessor,
+      DuckDBExpandSQLInProcessor,
+      DuckDBCreateTableProcessor,
+      DuckDBJSONDocumentIndexTargetProcessor,
+      DuckDBJSONPathTargetProcessor,
+    ));
+
+const duckdbFormatter: SQLFormatter = SQLFormatter({
+  processorsRegistry: {
+    get: (tokenType) => duckdbProcessorsRegistry().get(tokenType),
+    all: () => duckdbProcessorsRegistry().all(),
+  },
+  valueMapper: {
+    mapPlaceholder: (index: number): string => `$${index + 1}`,
+    mapBigInt: (value: bigint): bigint => value,
+    mapIdentifier: (value: string): string =>
+      `"${value.replaceAll('"', '""')}"`,
+  },
+});
+
+registerFormatter('DuckDB', duckdbFormatter);
+
+export { duckdbFormatter };

@@ -147,12 +147,7 @@ export const ensureSQLMigrations = async <ConnectionType extends AnyConnection>(
   >,
 ): Promise<void> => {
   const options = migratorOptionsFor(pool.driverType, partialOptions);
-  const history = await readMigrationHistory(
-    pool.driverType,
-    options.execute ?? pool.execute,
-    options.migrationTable,
-    migrationCommandOptions(options),
-  );
+  const history = await readAppliedMigrations(pool, options);
   const { pending } = await inspectSQLMigrations(
     pool.driverType,
     migrations,
@@ -177,12 +172,7 @@ export const runSQLMigrations = async <ConnectionType extends AnyConnection>(
   };
   validateMigrationDryRun(pool.driverType, options.dryRun);
 
-  const history = await readMigrationHistory(
-    pool.driverType,
-    options.execute ?? pool.execute,
-    options.migrationTable,
-    migrationCommandOptions(options),
-  );
+  const history = await readAppliedMigrations(pool, options);
   const { prepared, pending } = await inspectSQLMigrations(
     pool.driverType,
     migrations,
@@ -404,6 +394,32 @@ export const getMigrationHash = async (
 export const combineMigrations = (
   ...migration: Pick<SQLMigration, 'sqls'>[]
 ): SQL[] => migration.flatMap((m) => m.sqls);
+
+const readAppliedMigrations = (
+  pool: Dumbo,
+  options: MigratorOptions<SQLTimeouts>,
+): Promise<Map<string, string>> => {
+  const { driverType } = pool;
+  const { execute, timeouts, migrationTable } = options;
+  if (execute || !timeouts)
+    return readMigrationHistory(
+      driverType,
+      execute ?? pool.execute,
+      migrationTable,
+      migrationCommandOptions(options),
+    );
+
+  const { migrationTimeoutMS, lockTimeoutMS } = options;
+  const { statementMS, lockMS } = timeouts;
+  return pool.withConnection(
+    (connection) =>
+      readMigrationHistory(driverType, connection.execute, migrationTable, {
+        timeoutMS: statementMS === undefined ? migrationTimeoutMS : undefined,
+        lockTimeoutMS: lockMS === undefined ? lockTimeoutMS : undefined,
+      }),
+    { readonly: true, timeouts },
+  );
+};
 
 const readMigrationHistory = async (
   driverType: DatabaseDriverType,

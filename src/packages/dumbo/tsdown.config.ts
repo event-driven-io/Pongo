@@ -7,6 +7,7 @@ const entries = [
   'src/sqlite.ts',
   'src/sqlite3.ts',
   'src/cloudflare.ts',
+  'src/duckdb.ts',
 ];
 
 const sharedConfig = {

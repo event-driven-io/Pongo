@@ -160,7 +160,7 @@ export const sqlite3SingletonPool = <
 
   return {
     driverType: inner.driverType,
-    connection: inner.connection.bind(inner),
+    connection: inner.connection,
     transaction: inner.transaction.bind(inner),
     withConnection: (handle, connectionOptions) =>
       activeConnection() || !connectionOptions?.readonly

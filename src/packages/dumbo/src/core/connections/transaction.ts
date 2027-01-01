@@ -1,12 +1,18 @@
 import { InvalidOperationError } from '../errors';
 import {
   mergeSQLTimeouts,
+  sqlExecutorInAmbientConnection,
   type SQLExecutorCapabilities,
   type SQLExplain,
   type SQLTimeouts,
   type WithSQLExecutor,
 } from '../execute';
-import { Abort, type AbortContext, type AbortOptions } from '../taskProcessing';
+import {
+  Abort,
+  guardExclusiveAccess,
+  type AbortContext,
+  type AbortOptions,
+} from '../taskProcessing';
 import type {
   AnyConnection,
   InferDbClientFromConnection,
@@ -122,7 +128,12 @@ export const databaseTransaction = (
         counter.increment();
         await rootBegin;
         if (useSavepoints && backend.savepoint) {
-          await backend.savepoint(counter.level);
+          try {
+            await backend.savepoint(counter.level);
+          } catch (error) {
+            counter.decrement();
+            throw error;
+          }
         }
         return;
       }
@@ -295,7 +306,7 @@ export const executeInNestedTransaction = async <
     transaction: DatabaseTransactionType,
     context: AbortContext,
   ) => Promise<TransactionResult<Result> | Result>,
-  options?: TransactionOptionsType,
+  options?: NoInfer<TransactionOptionsType>,
   context?: AbortContext,
 ): Promise<Result> => {
   const resolvedOptions = Object.assign(
@@ -305,12 +316,8 @@ export const executeInNestedTransaction = async <
   );
   Abort.throwIfAborted(resolvedOptions);
 
-  const allowNestedTransactions =
-    resolvedOptions.allowNestedTransactions ?? false;
-
-  if (!allowNestedTransactions) {
+  if (!resolvedOptions.allowNestedTransactions)
     throw nestedTransactionNotAllowed();
-  }
 
   return executeInTransaction(
     transaction,
@@ -434,6 +441,184 @@ const wrapInConnectionClosure = async <
   }
 };
 
+const poolTransaction = <ConnectionType extends AnyConnection>({
+  driverType,
+  options,
+  transactionOptions,
+  connect,
+  close,
+  connection: initialConnection,
+  joinsConnection = false,
+}: {
+  driverType: ConnectionType['driverType'];
+  options: InferTransactionOptionsFromConnection<ConnectionType> | undefined;
+  transactionOptions: DatabaseTransactionOptions<SQLTimeouts>;
+  connect: () => ConnectionType | Promise<ConnectionType>;
+  close: (connection: ConnectionType) => void | Promise<void>;
+  connection?: ConnectionType;
+  joinsConnection?: boolean;
+}): InferTransactionFromConnection<ConnectionType> => {
+  type Transaction = InferTransactionFromConnection<ConnectionType>;
+
+  let connection = initialConnection;
+  let opened: Promise<Transaction> | undefined;
+  let isFinished = false;
+  let hasBegun = false;
+  let hasEnded = false;
+  let hasCommitFailed = false;
+
+  const ensureNotEnded = (operation: string) => {
+    if (hasEnded)
+      throw new InvalidOperationError(
+        `Cannot ${operation} a transaction that has already completed.`,
+      );
+  };
+
+  const open = (): Promise<Transaction> =>
+    (opened ??= (async () => {
+      try {
+        connection = await connect();
+        return connection.transaction(options);
+      } catch (error) {
+        opened = undefined;
+        throw error;
+      }
+    })());
+
+  const inOrder = guardExclusiveAccess({
+    maxQueueSize: Number.MAX_SAFE_INTEGER,
+  });
+
+  const releaseWhenFinished = async (run: () => Promise<void>) => {
+    isFinished = false;
+    try {
+      await run();
+    } finally {
+      if (isFinished) {
+        const transaction = opened;
+        opened = undefined;
+        if (transaction) {
+          await transaction;
+          await close(connection!);
+        }
+      }
+    }
+  };
+
+  const end = (run: () => Promise<void>) =>
+    releaseWhenFinished(async () => {
+      try {
+        await run();
+        hasEnded = isFinished;
+      } catch (error) {
+        hasEnded = isFinished && hasBegun;
+        throw error;
+      }
+    });
+
+  const levels = databaseTransaction(
+    {
+      begin: async () => (await open()).begin(),
+      commit: async () => (await open()).commit(),
+      rollback: async (error) => (await open()).rollback(error),
+      savepoint: async () => (await open()).begin(),
+      releaseSavepoint: async () => (await open()).commit(),
+      rollbackToSavepoint: async () => (await open()).rollback(),
+    },
+    {
+      abort: transactionOptions.abort,
+      allowNestedTransactions: true,
+      useSavepoints: true,
+      onTransactionFinished: () => {
+        isFinished = true;
+      },
+    },
+  );
+
+  const tx: DatabaseTransaction<ConnectionType> = {
+    driverType,
+    get connection() {
+      ensureNotEnded('use the connection of');
+      if (!connection)
+        throw new InvalidOperationError(
+          'Transaction not started - call begin() first',
+        );
+      return connection;
+    },
+    execute: sqlExecutorInAmbientConnection<ConnectionType>({
+      driverType,
+      connection: () =>
+        inOrder.execute(async () => {
+          if (hasEnded)
+            throw new InvalidOperationError(
+              'Transaction has already completed.',
+            );
+          return joinsConnection && !opened ? connection! : open();
+        }),
+    }),
+    begin: () =>
+      inOrder.execute(async () => {
+        ensureNotEnded('begin');
+        await releaseWhenFinished(levels.begin);
+        hasBegun = true;
+        hasCommitFailed = false;
+      }),
+    commit: () =>
+      inOrder.execute(async () => {
+        ensureNotEnded('commit');
+        if (!opened) throw new InvalidOperationError('Transaction not started');
+        try {
+          await end(levels.commit);
+        } catch (error) {
+          hasCommitFailed = isFinished;
+          throw error;
+        }
+      }),
+    rollback: (error) =>
+      inOrder.execute(async () => {
+        if (hasBegun && hasCommitFailed) return;
+        ensureNotEnded('roll back');
+        if (hasCommitFailed)
+          throw new InvalidOperationError(
+            'Cannot roll back a transaction that has not been started.',
+          );
+        if (!opened) return;
+        await end(() => levels.rollback(error));
+      }),
+    withTransaction: async <Result>(
+      handle: (
+        transaction: DatabaseTransaction<ConnectionType>,
+        context: AbortContext,
+      ) => Promise<TransactionResult<Result> | Result>,
+      nestedOptions?: DatabaseTransactionOptions<SQLTimeouts>,
+    ): Promise<Result> =>
+      executeInNestedTransaction(
+        tx,
+        nestedOptions?.timeouts === undefined
+          ? handle
+          : async (_, context) => {
+              let result: TransactionResult<Result> | Result;
+              await (
+                await open()
+              ).withTransaction(async () => {
+                result = await handle(tx, context);
+                return result;
+              }, nestedOptions);
+              return result!;
+            },
+        nestedOptions,
+      ),
+    _transactionOptions: transactionOptions,
+  };
+
+  return tx;
+};
+
+const withTransactionOf = <ConnectionType extends AnyConnection>(
+  connection: ConnectionType,
+): WithDatabaseTransactionFactory<ConnectionType>['withTransaction'] =>
+  connection.withTransaction as WithDatabaseTransactionFactory<ConnectionType>['withTransaction'];
+
 export const transactionFactoryWithNewConnection = <
   ConnectionType extends AnyConnection = AnyConnection,
 >(
@@ -442,27 +627,34 @@ export const transactionFactoryWithNewConnection = <
   transaction: (options) => {
     Abort.throwIfAborted(options);
 
-    const connection = connect({ abort: Abort.from(options) });
-    const transaction = connection.transaction(
-      options,
-    ) as InferTransactionFromConnection<ConnectionType>;
+    const connectNew = () => connect({ abort: Abort.from(options) });
+    const first = connectNew();
+    let next: ConnectionType | undefined = first;
 
-    return {
-      ...transaction,
-      commit: () =>
-        wrapInConnectionClosure(connection, () => transaction.commit()),
-      rollback: () =>
-        wrapInConnectionClosure(connection, () => transaction.rollback()),
-    };
+    return poolTransaction<ConnectionType>({
+      driverType: first.driverType,
+      options,
+      transactionOptions: {
+        ...first._connectionOptions.transactionOptions,
+        ...options,
+      },
+      connection: first,
+      connect: () => {
+        const connection = next ?? connectNew();
+        next = undefined;
+        return connection;
+      },
+      close: (connection) => connection.close(),
+    });
   },
   withTransaction: (handle, options) => {
     const abortRejection = Abort.rejectIfAborted(options);
     if (abortRejection) return abortRejection;
 
     const connection = connect({ abort: Abort.from(options) });
-    const withTx =
-      connection.withTransaction as WithDatabaseTransactionFactory<ConnectionType>['withTransaction'];
-    return wrapInConnectionClosure(connection, () => withTx(handle, options));
+    return wrapInConnectionClosure(connection, () =>
+      withTransactionOf(connection)(handle, options),
+    );
   },
 });
 
@@ -475,22 +667,28 @@ export const transactionFactoryWithAmbientConnection = <
     Abort.throwIfAborted(options);
 
     const connection = connect({ abort: Abort.from(options) });
-    const transaction = connection.transaction(options);
 
-    return {
-      ...transaction,
-      commit: () => transaction.commit(),
-      rollback: () => transaction.rollback(),
-    };
+    return poolTransaction<ConnectionType>({
+      driverType: connection.driverType,
+      options,
+      transactionOptions: {
+        ...connection._connectionOptions.transactionOptions,
+        ...options,
+      },
+      connection,
+      connect: () => connection,
+      close: () => {},
+      joinsConnection: true,
+    });
   },
   withTransaction: (handle, options) => {
     const abortRejection = Abort.rejectIfAborted(options);
     if (abortRejection) return abortRejection;
 
-    const connection = connect({ abort: Abort.from(options) });
-    const withTx =
-      connection.withTransaction as WithDatabaseTransactionFactory<ConnectionType>['withTransaction'];
-    return withTx(handle, options);
+    return withTransactionOf(connect({ abort: Abort.from(options) }))(
+      handle,
+      options,
+    );
   },
 });
 
@@ -499,109 +697,27 @@ export const transactionFactoryWithAsyncAmbientConnection = <
 >(
   driverType: ConnectionType['driverType'],
   connect: (context: AbortContext) => Promise<ConnectionType>,
-  close?: (connection: ConnectionType) => void | Promise<void>,
-): WithDatabaseTransactionFactory<ConnectionType> => {
-  close ??= () => Promise.resolve();
-  return {
-    transaction: (options) => {
-      Abort.throwIfAborted(options);
+  close: (connection: ConnectionType) => void | Promise<void> = () => {},
+): WithDatabaseTransactionFactory<ConnectionType> => ({
+  transaction: (options) => {
+    Abort.throwIfAborted(options);
 
-      let conn: ConnectionType | null = null;
-      let innerTx: InferTransactionFromConnection<ConnectionType> | null = null;
-      let connectingPromise: Promise<void> | null = null;
+    return poolTransaction<ConnectionType>({
+      driverType,
+      options,
+      transactionOptions: { ...options },
+      connect: () => connect({ abort: Abort.from(options) }),
+      close,
+    });
+  },
+  withTransaction: async (handle, options) => {
+    Abort.throwIfAborted(options);
 
-      const ensureConnection = async () => {
-        if (conn) return innerTx!;
-
-        if (!connectingPromise) {
-          connectingPromise = (async () => {
-            Abort.throwIfAborted(options);
-            conn = await connect({ abort: Abort.from(options) });
-            innerTx = conn.transaction(options);
-          })();
-        }
-
-        await connectingPromise;
-        return innerTx!;
-      };
-
-      const tx: DatabaseTransaction<ConnectionType> = {
-        driverType,
-        get connection() {
-          if (!conn) {
-            throw new InvalidOperationError(
-              'Transaction not started - call begin() first',
-            );
-          }
-          return conn;
-        },
-        execute: {
-          explain: async (sql, queryOptions) => {
-            const tx = await ensureConnection();
-            return tx.execute.explain(sql, queryOptions);
-          },
-          query: async (sql, queryOptions) => {
-            const tx = await ensureConnection();
-            return tx.execute.query(sql, queryOptions);
-          },
-          batchQuery: async (sqls, queryOptions) => {
-            const tx = await ensureConnection();
-            return tx.execute.batchQuery(sqls, queryOptions);
-          },
-          command: async (sql, commandOptions) => {
-            const tx = await ensureConnection();
-            return tx.execute.command(sql, commandOptions);
-          },
-          batchCommand: async (sqls, commandOptions) => {
-            const tx = await ensureConnection();
-            return tx.execute.batchCommand(sqls, commandOptions);
-          },
-        },
-        begin: async () => {
-          const tx = await ensureConnection();
-          return tx.begin();
-        },
-        commit: async () => {
-          if (!innerTx) {
-            throw new InvalidOperationError('Transaction not started');
-          }
-          try {
-            return await innerTx.commit();
-          } finally {
-            if (conn) await close(conn);
-          }
-        },
-        rollback: async (error?: unknown) => {
-          if (!innerTx) {
-            if (conn) await close(conn);
-            return;
-          }
-          try {
-            return await innerTx.rollback(error);
-          } finally {
-            if (conn) await close(conn);
-          }
-        },
-        withTransaction: (handle, options) =>
-          executeInNestedTransaction(tx, handle, options, {
-            abort: Abort.from(options),
-          }),
-        _transactionOptions: options ?? {},
-      };
-
-      return tx;
-    },
-    withTransaction: async (handle, options) => {
-      Abort.throwIfAborted(options);
-
-      const conn = await connect({ abort: Abort.from(options) });
-      try {
-        const withTx =
-          conn.withTransaction as WithDatabaseTransactionFactory<ConnectionType>['withTransaction'];
-        return await withTx(handle, options);
-      } finally {
-        await close(conn);
-      }
-    },
-  };
-};
+    const connection = await connect({ abort: Abort.from(options) });
+    try {
+      return await withTransactionOf(connection)(handle, options);
+    } finally {
+      await close(connection);
+    }
+  },
+});

@@ -158,11 +158,21 @@ export const guardBoundedAccess = <Resource>(
 
   const acquire = async (
     operationOptions?: TaskOperationOptions,
-  ): Promise<Resource> =>
-    processor.enqueue((taskContext) => acquireResource(taskContext), {
-      ...operationOptions,
-      releaseMode: 'manual',
-    });
+  ): Promise<Resource> => {
+    let acquired: { resource: Resource } | undefined;
+    try {
+      return await processor.enqueue(
+        async (taskContext) => {
+          acquired = { resource: await acquireResource(taskContext) };
+          return acquired.resource;
+        },
+        { ...operationOptions, releaseMode: 'manual' },
+      );
+    } catch (error) {
+      if (acquired) release(acquired.resource);
+      throw error;
+    }
+  };
 
   const getActiveResourceContext = (resource: Resource) => {
     const activeResourceContext = activeResourceContexts.get(resource);

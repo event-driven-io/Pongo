@@ -1,8 +1,18 @@
 import {
+  CastProcessor,
+  CreateSchemaProcessor,
+  CreateTableProcessor,
+  DropIndexProcessor,
   ExpandArrayProcessor,
   ExpandSQLInProcessor,
   FormatIdentifierProcessor,
+  ImmutableTimestampFunctionsProcessor,
+  IndexReferenceProcessor,
+  LikeProcessor,
   MapLiteralProcessor,
+  RenameIndexProcessor,
+  RenameTableProcessor,
+  TableReferenceProcessor,
 } from './defaultProcessors';
 import { SQLProcessorsRegistry } from './sqlProcessorRegistry';
 
@@ -23,6 +33,16 @@ const globalDefaultProcessorsRegistry = () =>
       MapLiteralProcessor,
       ExpandArrayProcessor,
       ExpandSQLInProcessor,
+      CastProcessor,
+      LikeProcessor,
+      CreateTableProcessor,
+      TableReferenceProcessor,
+      CreateSchemaProcessor,
+      RenameTableProcessor,
+      IndexReferenceProcessor,
+      DropIndexProcessor,
+      RenameIndexProcessor,
+      ImmutableTimestampFunctionsProcessor,
     ));
 
 export const defaultProcessorsRegistry: SQLProcessorsRegistry = {

@@ -5,8 +5,6 @@ import {
   SQLProcessorsRegistry,
 } from '../../../../../core/sql';
 import {
-  SQLiteCastProcessor,
-  SQLiteLikeProcessor,
   sqliteColumnProcessors,
   SQLiteCreateSchemaProcessor,
   SQLiteRenameTableProcessor,
@@ -17,8 +15,6 @@ import {
   SQLiteJSONPathTargetProcessor,
   SQLiteCollationProcessor,
   SQLiteDropIndexProcessor,
-  SQLiteRenameIndexProcessor,
-  SQLiteImmutableTimestampFunctionsProcessor,
   SQLiteTableReferenceProcessor,
 } from '../processors';
 
@@ -30,8 +26,6 @@ const sqliteSQLProcessorsRegistry = (): SQLProcessorsRegistry =>
   })
     .register(sqliteColumnProcessors)
     .register(
-      SQLiteCastProcessor,
-      SQLiteLikeProcessor,
       SQLiteTableReferenceProcessor,
       SQLiteCreateSchemaProcessor,
       SQLiteRenameTableProcessor,
@@ -42,8 +36,6 @@ const sqliteSQLProcessorsRegistry = (): SQLProcessorsRegistry =>
       SQLiteJSONPathTargetProcessor,
       SQLiteCollationProcessor,
       SQLiteDropIndexProcessor,
-      SQLiteRenameIndexProcessor,
-      SQLiteImmutableTimestampFunctionsProcessor,
     ));
 
 const sqliteFormatter: SQLFormatter = SQLFormatter({

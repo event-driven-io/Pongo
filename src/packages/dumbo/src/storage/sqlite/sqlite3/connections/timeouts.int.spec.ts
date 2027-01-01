@@ -155,6 +155,11 @@ describe('SQLite driver timeout options', () => {
       ),
       InvalidOperationError,
     );
+    await assert.rejects(
+      // @ts-expect-error sqlite3 supports busyMS only as a connection default
+      pool.connection({ timeouts: { busyMS: 50 } }),
+      InvalidOperationError,
+    );
   });
 
   it('rejects timeouts for a transaction', async () => {
