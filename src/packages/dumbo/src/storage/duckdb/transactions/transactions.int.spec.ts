@@ -592,6 +592,33 @@ describe('DuckDB transactions', () => {
           await assertNextTransactionWorks(pool, []);
         }));
 
+      it('applies the timeouts of withTransaction until it ends', () =>
+        withPool(async (pool) => {
+          const timeoutOf = async ({ execute }: Pick<DuckDBPool, 'execute'>) =>
+            (
+              await execute.query<{ timeout: number }>(
+                SQL`SELECT current_setting('max_execution_time')::INTEGER AS timeout`,
+              )
+            ).rows[0]!.timeout;
+          const transaction = pool.transaction({
+            allowNestedTransactions: true,
+            timeouts: { statementMS: 3000 },
+          });
+          await transaction.begin();
+          await transaction.withTransaction(
+            async (nested) => {
+              assert.strictEqual(await timeoutOf(nested), 500);
+              await insert(nested, 1);
+            },
+            { timeouts: { statementMS: 500 } },
+          );
+          assert.strictEqual(await timeoutOf(transaction), 3000);
+          await transaction.commit();
+
+          assert.strictEqual(await timeoutOf(pool), 0);
+          await assertNextTransactionWorks(pool, [1]);
+        }));
+
       it('can begin after its withTransaction was refused', () =>
         withPool(async (pool) => {
           const transaction = pool.transaction();
