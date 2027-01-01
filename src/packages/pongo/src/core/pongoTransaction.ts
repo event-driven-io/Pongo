@@ -95,7 +95,9 @@ export const pongoTransaction = (
       }
       cache.clear();
     },
-    databaseName,
+    get databaseName() {
+      return databaseName;
+    },
     isStarting: false,
     isCommitted,
     get isActive() {

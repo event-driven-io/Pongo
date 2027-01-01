@@ -1,5 +1,6 @@
 import type { JSONSerializer, SQL } from '@event-driven-io/dumbo';
 import {
+  getDatabaseMetadata,
   DefaultDatabaseSchemaName,
   schemaComponentMigrator,
   type AnyDumbo,
@@ -169,7 +170,22 @@ export const PongoDatabase = <
     };
     await (autoMigration === 'EnsureMigrated'
       ? migrator.ensureMigrated(migrationOptions)
-      : migrator.migrate(migrationOptions));
+      : migrator.migrate({
+          ...migrationOptions,
+          execute: await openTransactionExecutor(operationOptions),
+        }));
+  };
+
+  const openTransactionExecutor = async (
+    operationOptions?: CollectionOperationOptions,
+  ) => {
+    const isOpen =
+      operationOptions?.session?.transaction?.databaseName === databaseName;
+    const allowsOnlyOneWriter =
+      getDatabaseMetadata(driverType)?.capabilities.allowsOnlyOneWriter;
+    if (!isOpen || !allowsOnlyOneWriter) return undefined;
+
+    return (await enlistIntoTransactionIfActive(db, operationOptions))?.execute;
   };
 
   const migrate = async ({

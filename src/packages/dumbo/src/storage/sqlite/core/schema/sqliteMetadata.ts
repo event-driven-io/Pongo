@@ -12,6 +12,7 @@ export const sqliteMetadata = {
     supportsFunctions: false,
     supportsMultipleDatabases: false,
     supportsTransactions: true,
+    allowsOnlyOneWriter: true,
   },
   tableExists,
 } as const satisfies DatabaseMetadata<false, false, false, true>;
