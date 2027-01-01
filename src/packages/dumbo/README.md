@@ -83,7 +83,7 @@ await postgres.withTransaction(
 );
 ```
 
-Without `useSavepoints`, a nested transaction that fails or rolls back takes the whole transaction with it: the outer one throws `InvalidOperationError` when it commits, and nothing is saved.
+Here, if the audit entry can't be saved, Ann still is. That needs `useSavepoints: true`, which lets the database undo only the audit entry. Without it, `withTransaction` throws `InvalidOperationError` at the end and Ann isn't saved either, even though your code caught the error.
 
 ## Schema migrations
 
