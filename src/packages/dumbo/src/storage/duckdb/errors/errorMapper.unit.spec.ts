@@ -2,6 +2,7 @@ import assert from 'node:assert';
 import { describe, it } from 'vitest';
 import {
   CheckViolationError,
+  ConnectionError,
   DataError,
   DumboError,
   ForeignKeyViolationError,
@@ -75,6 +76,12 @@ const mappings: { to: { ErrorType: string }; messages: string[] }[] = [
       'IO Error: Could not write file "/tmp/a.duckdb": No space left on device',
     ],
   },
+  {
+    to: ConnectionError,
+    messages: [
+      'HTTP Error: Unable to connect to URL "https://example.com/users.parquet": 503 (Service Unavailable)',
+    ],
+  },
   { to: QueryCanceledError, messages: ['INTERRUPT Error: Interrupted!'] },
   {
     to: SystemError,
@@ -109,6 +116,7 @@ const mappings: { to: { ErrorType: string }; messages: string[] }[] = [
       'TransactionContext Error: cannot commit - no transaction is active',
       'IO Error: No files found that match the pattern "/nope.parquet"',
       'IO Error: Cannot open file "/nope/a.duckdb": No such file or directory',
+      'File Not Found Error: Cannot open file "/nope/a.duckdb": No such file or directory',
       'IO Error: Cannot open file "/root/a.duckdb": Permission denied',
       'IO Error: Could not read from file "/tmp": Is a directory',
       'IO Error: Cannot open database "/tmp/a.duckdb" in read-only mode: database does not exist',

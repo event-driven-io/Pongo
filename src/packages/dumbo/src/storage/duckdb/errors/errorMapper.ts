@@ -1,5 +1,6 @@
 import {
   CheckViolationError,
+  ConnectionError,
   DataError,
   DumboError,
   ForeignKeyViolationError,
@@ -122,6 +123,9 @@ export const mapDuckDBError = (error: unknown): DumboError => {
     case 'IO':
       return mapIOError(detail, mapped);
 
+    case 'HTTP':
+      return new ConnectionError(mapped);
+
     case 'Resource In Use':
       return new LockNotAvailableError(mapped);
 
@@ -151,6 +155,7 @@ export const mapDuckDBError = (error: unknown): DumboError => {
     case 'Connection':
     case 'Dependency':
     case 'Extension Autoloading':
+    case 'File Not Found':
     case 'Invalid Configuration':
     case 'Missing Extension':
     case 'Not implemented':
