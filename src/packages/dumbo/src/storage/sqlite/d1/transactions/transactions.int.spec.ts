@@ -658,17 +658,31 @@ describe('D1 Transactions', () => {
         assert.deepStrictEqual(await keptRows(pool), [1]);
       }));
 
+    it('closes the pool only after it has ended', () =>
+      withPool(async (pool) => {
+        const transaction = pool.transaction();
+        await transaction.begin();
+        let isClosed = false;
+        const closing = pool.close().then(() => (isClosed = true));
+        await new Promise((resolve) => setTimeout(resolve, 10));
+
+        const closedWhileOpen = isClosed;
+        await transaction.commit();
+        await closing;
+
+        assert.strictEqual(closedWhileOpen, false);
+      }));
+
     it('stays open when a nested withTransaction ends', () =>
       withPool(async (pool) => {
         const transaction = pool.transaction({ allowNestedTransactions: true });
-        await transaction.withTransaction(async () => {
-          await transaction.withTransaction(async ({ execute }) => {
-            await execute.command(SQL`INSERT INTO kept_rows VALUES (1)`);
-          });
-          await transaction.execute.command(
-            SQL`INSERT INTO kept_rows VALUES (2)`,
-          );
+        await transaction.withTransaction(async ({ execute }) => {
+          await execute.command(SQL`INSERT INTO kept_rows VALUES (1)`);
         });
+        await transaction.execute.command(
+          SQL`INSERT INTO kept_rows VALUES (2)`,
+        );
+        await transaction.commit();
 
         await assert.rejects(transaction.begin(), InvalidOperationError);
         assert.deepStrictEqual(await keptRows(pool), [1, 2]);

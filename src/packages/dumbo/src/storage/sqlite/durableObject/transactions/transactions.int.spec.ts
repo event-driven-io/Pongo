@@ -769,6 +769,21 @@ describe('Cloudflare Durable Object SQLite transactions', () => {
     assert.strictEqual(await countItems(pool), 0);
   });
 
+  it('closes the pool only after an open transaction has ended', async () => {
+    const pool = cloudflareDurableObjectSQLitePool({ storage });
+    const transaction = pool.transaction();
+    await transaction.begin();
+    let isClosed = false;
+    const closing = pool.close().then(() => (isClosed = true));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    const closedWhileOpen = isClosed;
+    await transaction.commit();
+    await closing;
+
+    assert.strictEqual(closedWhileOpen, false);
+  });
+
   it('serializes concurrent explicit lifecycle transactions', async () => {
     const first = pool.transaction();
     const second = pool.transaction();
@@ -834,36 +849,38 @@ describe('Cloudflare Durable Object SQLite transactions', () => {
     assert.strictEqual(await countItems(pool), 0);
   });
 
-  it('rejects execution and completion before begin', async () => {
+  it('begins with its first query when begin was not called', async () => {
     const transaction = pool.transaction();
 
-    await assert.rejects(
-      () => transaction.execute.query(SQL`SELECT 1`),
-      (error) => {
-        assert.ok(error instanceof InvalidOperationError);
-        assert.strictEqual(
-          error.message,
-          'Transaction has not been started. Call begin() first.',
-        );
-        return true;
-      },
+    await transaction.execute.command(
+      SQL`INSERT INTO tx_items (id, value) VALUES (1, 'rolled-back')`,
     );
-    await assert.rejects(
-      () => transaction.commit(),
-      /Cannot commit a transaction that has not been started/,
-    );
-    await assert.rejects(
-      () => transaction.rollback(),
-      /Cannot roll back a transaction that has not been started/,
-    );
+    await transaction.rollback();
+
+    assert.strictEqual(await countItems(pool), 0);
   });
+
+  it.each(['commit', 'rollback'] as const)(
+    'ends without an error when nothing was started, after %s',
+    async (end) => {
+      const transaction = pool.transaction();
+
+      await transaction[end]();
+
+      await assert.rejects(
+        transaction.execute.query(SQL`SELECT 1`),
+        InvalidOperationError,
+      );
+    },
+  );
 
   it('rejects invalid lifecycle ordering without hanging', async () => {
     const transaction = pool.transaction();
 
     await transaction.begin();
+    await transaction.begin();
     await assert.rejects(
-      () => transaction.begin(),
+      () => transaction.transaction().begin(),
       /Cannot start a nested transaction: allowNestedTransactions is false/,
     );
     await transaction.commit();
@@ -927,12 +944,12 @@ describe('Cloudflare Durable Object SQLite transactions', () => {
       await transaction.execute.command(
         SQL`INSERT INTO tx_items (id, value) VALUES (1, 'outer')`,
       );
-      await transaction.begin();
-      await transaction.execute.command(
+      const nested = transaction.transaction();
+      await nested.execute.command(
         SQL`INSERT INTO tx_items (id, value) VALUES (2, 'inner')`,
       );
 
-      await transaction.commit();
+      await nested.commit();
       await transaction.execute.command(
         SQL`INSERT INTO tx_items (id, value) VALUES (3, 'outer-after')`,
       );
@@ -951,27 +968,23 @@ describe('Cloudflare Durable Object SQLite transactions', () => {
     'a pool transaction stays open when a nested withTransaction ends, and then $outcome',
     async ({ failure, expected }) => {
       const transaction = pool.transaction({ allowNestedTransactions: true });
-      const running = transaction.withTransaction(async () => {
-        await transaction.withTransaction(async ({ execute }) => {
-          await execute.command(
-            SQL`INSERT INTO tx_items (id, value) VALUES (1, 'inner')`,
-          );
-        });
-        await transaction.execute.command(
-          SQL`INSERT INTO tx_items (id, value) VALUES (2, 'outer')`,
+      await transaction.withTransaction(async ({ execute }) => {
+        await execute.command(
+          SQL`INSERT INTO tx_items (id, value) VALUES (1, 'inner')`,
         );
-        if (failure) throw failure;
       });
-
-      if (failure) await assert.rejects(running, failure);
-      else await running;
+      await transaction.execute.command(
+        SQL`INSERT INTO tx_items (id, value) VALUES (2, 'outer')`,
+      );
+      if (failure) await transaction.rollback(failure);
+      else await transaction.commit();
 
       await assert.rejects(transaction.begin(), InvalidOperationError);
       assert.strictEqual(await countItems(pool), expected);
     },
   );
 
-  it('treats a nested lifecycle rollback as a no-op without savepoints', async () => {
+  it('saves nothing and refuses to commit when a nested transaction rolled back', async () => {
     const pool = cloudflareDurableObjectSQLitePool({
       storage,
       transactionOptions: { allowNestedTransactions: true },
@@ -984,21 +997,24 @@ describe('Cloudflare Durable Object SQLite transactions', () => {
       await transaction.execute.command(
         SQL`INSERT INTO tx_items (id, value) VALUES (1, 'outer')`,
       );
-      await transaction.begin();
-      await transaction.execute.command(
+      const nested = transaction.transaction();
+      await nested.execute.command(
         SQL`INSERT INTO tx_items (id, value) VALUES (2, 'inner')`,
       );
 
-      await transaction.rollback(new Error('nested rollback'));
+      await nested.rollback(new Error('nested rollback'));
       await transaction.execute.command(
         SQL`INSERT INTO tx_items (id, value) VALUES (3, 'outer-after')`,
       );
-      await transaction.commit();
+      await assert.rejects(
+        transaction.commit(),
+        /a nested transaction in it was rolled back/,
+      );
 
       const result = await pool.execute.query<{ id: number }>(
         SQL`SELECT id FROM tx_items ORDER BY id`,
       );
-      assert.deepStrictEqual(result.rows, [{ id: 1 }, { id: 2 }, { id: 3 }]);
+      assert.deepStrictEqual(result.rows, []);
     } finally {
       await pool.close();
     }

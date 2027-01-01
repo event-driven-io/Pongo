@@ -1,7 +1,6 @@
 import {
   databaseTransaction,
-  executeInNestedTransaction,
-  InvalidOperationError,
+  withTransactionFrom,
   rejectSQLTimeouts,
   sqlExecutor,
   type DatabaseTransaction,
@@ -42,11 +41,11 @@ export class D1TransactionNotSupportedError extends Error {
 export const d1Transaction = (connection: () => D1Connection) => {
   let sessionClient: D1Client | null = null;
 
-  return (
+  const createTransaction = (
     context: DbClientTransactionContext<D1Client, D1TransactionOptions>,
   ): D1Transaction => {
     rejectSQLTimeouts(context.options.timeouts);
-    const { getClient, transactions, options } = context;
+    const { getClient, parent, transactions, options } = context;
     const allowNestedTransactions = options.allowNestedTransactions;
     const mode = options.mode;
 
@@ -61,6 +60,9 @@ export const d1Transaction = (connection: () => D1Connection) => {
 
     const transactionLifecycle = databaseTransaction(
       {
+        execute: sqlExecutor(d1SQLExecutor(), {
+          connect: () => Promise.resolve(sessionClient!),
+        }),
         begin: async () => {
           if (mode !== 'session_based') {
             throw new D1TransactionNotSupportedError();
@@ -81,9 +83,18 @@ export const d1Transaction = (connection: () => D1Connection) => {
       {
         abort: options.abort,
         allowNestedTransactions,
+        parent,
         transactions,
       },
     );
+
+    const nested = (nestedOptions?: D1TransactionOptions) =>
+      createTransaction({
+        getClient,
+        options: { ...options, ...nestedOptions },
+        parent: transactionLifecycle,
+        transactions,
+      });
 
     const transaction: D1Transaction = {
       connection: connection(),
@@ -92,25 +103,14 @@ export const d1Transaction = (connection: () => D1Connection) => {
       commit: transactionLifecycle.commit,
       rollback: transactionLifecycle.rollback,
       isCompleted: transactionLifecycle.isCompleted,
-      execute: transactionLifecycle.executeIn(
-        sqlExecutor(d1SQLExecutor(), {
-          connect: () => {
-            if (!sessionClient) {
-              throw new InvalidOperationError(
-                'Transaction has not been started. Call begin() first.',
-              );
-            }
-            return Promise.resolve(sessionClient);
-          },
-        }),
-      ),
-      withTransaction: async (handle, options) => {
-        rejectSQLTimeouts(options?.timeouts);
-        return executeInNestedTransaction(transaction, handle, options);
-      },
+      execute: transactionLifecycle.execute,
+      transaction: nested,
+      withTransaction: withTransactionFrom(nested),
       _transactionOptions: options,
     };
 
     return transaction;
   };
+
+  return createTransaction;
 };

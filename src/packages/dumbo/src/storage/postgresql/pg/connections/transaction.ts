@@ -2,7 +2,7 @@ import type pg from 'pg';
 import {
   DataError,
   databaseTransaction,
-  executeInNestedTransaction,
+  withTransactionFrom,
   InvalidOperationError,
   SQL,
   sqlExecutor,
@@ -92,14 +92,15 @@ const executeCommit = async (
   }
 };
 
-export const pgTransaction =
-  <ConnectionType extends AnyConnection = AnyConnection>(
-    connection: () => ConnectionType,
-    serializer: JSONSerializer,
-    onTimeoutRestoreError?: (error: unknown) => void,
-  ) =>
-  <DbClient extends PgPoolOrClient = PgPoolOrClient>(
-    context: DbClientTransactionContext<DbClient, PgTransactionOptions>,
+export const pgTransaction = <
+  ConnectionType extends AnyConnection = AnyConnection,
+>(
+  connection: () => ConnectionType,
+  serializer: JSONSerializer,
+  onTimeoutRestoreError?: (error: unknown) => void,
+) => {
+  const createTransaction = (
+    context: DbClientTransactionContext<PgPoolOrClient, PgTransactionOptions>,
   ): InferTransactionFromConnection<ConnectionType> => {
     const { options } = context;
     let previousTimeouts: Awaited<ReturnType<typeof setTimeouts>>;
@@ -130,6 +131,21 @@ export const pgTransaction =
 
     const tx = databaseTransaction(
       {
+        execute: sqlExecutor(executor, { connect: getClient }),
+        setNestedTimeouts: async () => {
+          previousTimeouts = await setTimeouts(
+            await getClient(),
+            { timeouts: context.nestedTimeouts },
+            serializer,
+          );
+        },
+        restoreNestedTimeouts: async () =>
+          restoreTimeouts(
+            await getClient(),
+            previousTimeouts,
+            serializer,
+            recordTimeoutRestoreError,
+          ),
         begin: async () => {
           // Wait for the client so closing the connection after a rejected begin releases it.
           const client = await getClient();
@@ -183,10 +199,20 @@ export const pgTransaction =
         abort: options.abort,
         allowNestedTransactions,
         onTransactionFinished,
+        parent: context.parent,
         transactions: context.transactions,
         useSavepoints,
       },
     );
+
+    const nested = (nestedOptions?: PgTransactionOptions) =>
+      createTransaction({
+        getClient,
+        options: { ...options, ...nestedOptions },
+        nestedTimeouts: nestedOptions?.timeouts,
+        parent: tx,
+        transactions: context.transactions,
+      });
 
     const transaction: DatabaseTransaction<
       ConnectionType,
@@ -198,34 +224,9 @@ export const pgTransaction =
       commit: tx.commit,
       rollback: tx.rollback,
       isCompleted: tx.isCompleted,
-      execute: tx.executeIn(
-        sqlExecutor(executor, {
-          connect: getClient,
-        }),
-      ),
-      withTransaction: (handle, options) =>
-        executeInNestedTransaction(
-          transaction,
-          async (nested, nestedContext) => {
-            const client = await getClient();
-            const previous = await setTimeouts(
-              client,
-              { timeouts: options?.timeouts },
-              serializer,
-            );
-            try {
-              return await handle(nested, nestedContext);
-            } finally {
-              await restoreTimeouts(
-                client,
-                previous,
-                serializer,
-                recordTimeoutRestoreError,
-              );
-            }
-          },
-          options,
-        ),
+      execute: tx.execute,
+      transaction: nested,
+      withTransaction: withTransactionFrom(nested),
       _transactionOptions: {
         ...options,
         allowNestedTransactions,
@@ -234,3 +235,6 @@ export const pgTransaction =
 
     return transaction;
   };
+
+  return createTransaction;
+};

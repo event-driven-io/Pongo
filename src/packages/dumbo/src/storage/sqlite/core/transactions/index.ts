@@ -6,7 +6,7 @@ import {
   DataError,
   databaseTransaction,
   rejectSQLTimeouts,
-  executeInNestedTransaction,
+  withTransactionFrom,
   SQL,
   sqlExecutor,
   type DatabaseTransaction,
@@ -39,24 +39,32 @@ export type SQLiteTransactionOptions = DatabaseTransactionOptions & {
   useSavepoints?: boolean;
 };
 
-export const sqliteTransaction =
-  <ConnectionType extends AnySQLiteConnection = AnySQLiteConnection>(
-    driverType: ConnectionType['driverType'],
-    connection: () => ConnectionType,
-    serializer: JSONSerializer,
-  ) =>
-  (
+export const sqliteTransaction = <
+  ConnectionType extends AnySQLiteConnection = AnySQLiteConnection,
+>(
+  driverType: ConnectionType['driverType'],
+  connection: () => ConnectionType,
+  serializer: JSONSerializer,
+) => {
+  const createTransaction = (
     context: DbClientTransactionContext<
       InferDbClientFromConnection<ConnectionType>,
       SQLiteTransactionOptions
     >,
   ): InferTransactionFromConnection<ConnectionType> => {
-    const { getClient, transactions, options } = context;
+    const { getClient, parent, transactions, options } = context;
     const allowNestedTransactions = options.allowNestedTransactions ?? false;
     const useSavepoints = options.useSavepoints ?? false;
 
     const tx = databaseTransaction(
       {
+        execute: sqlExecutor(sqliteSQLExecutor(driverType, serializer), {
+          connect: getClient,
+        }),
+        setNestedTimeouts: () => {
+          rejectSQLTimeouts(context.nestedTimeouts);
+          return Promise.resolve();
+        },
         begin: async () => {
           const client = (await getClient()) as SQLiteClientOrPoolClient;
           rejectSQLTimeouts(options.timeouts);
@@ -100,10 +108,20 @@ export const sqliteTransaction =
       {
         abort: options.abort,
         allowNestedTransactions,
+        parent,
         transactions,
         useSavepoints,
       },
     );
+
+    const nested = (nestedOptions?: SQLiteTransactionOptions) =>
+      createTransaction({
+        getClient,
+        options: { ...options, ...nestedOptions },
+        nestedTimeouts: nestedOptions?.timeouts,
+        parent: tx,
+        transactions,
+      });
 
     const transaction: DatabaseTransaction<ConnectionType> = {
       connection: connection(),
@@ -112,15 +130,9 @@ export const sqliteTransaction =
       commit: tx.commit,
       rollback: tx.rollback,
       isCompleted: tx.isCompleted,
-      execute: tx.executeIn(
-        sqlExecutor(sqliteSQLExecutor(driverType, serializer), {
-          connect: getClient,
-        }),
-      ),
-      withTransaction: async (handle, options) => {
-        rejectSQLTimeouts(options?.timeouts);
-        return executeInNestedTransaction(transaction, handle, options);
-      },
+      execute: tx.execute,
+      transaction: nested,
+      withTransaction: withTransactionFrom(nested),
       _transactionOptions: {
         ...options,
         allowNestedTransactions,
@@ -129,3 +141,6 @@ export const sqliteTransaction =
 
     return transaction;
   };
+
+  return createTransaction;
+};

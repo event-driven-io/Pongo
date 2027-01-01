@@ -56,7 +56,7 @@ type AcquireOptions<ConnectionType extends AnyConnection> =
 export type ConnectionProvider<ConnectionType extends AnyConnection> = {
   ensureOpen: () => void;
   acquire: (
-    options?: AcquireOptions<ConnectionType>,
+    options?: AcquireOptions<ConnectionType> & { keepsPoolOpen?: boolean },
   ) => Promise<ConnectionType>;
   execute: <Result>(
     operation: (
@@ -245,10 +245,19 @@ export const sharedConnection = <ConnectionType extends AnyConnection>(
     ensureOpen,
     acquire: async (acquireOptions) => {
       ensureOpen();
-      return guard.execute(
-        async (context) => acquiredConnection(await connect(context), () => {}),
-        acquireOptions,
-      );
+      const release = acquireOptions?.keepsPoolOpen
+        ? await guard.acquire(acquireOptions)
+        : () => {};
+      try {
+        return await guard.execute(
+          async (context) =>
+            acquiredConnection(await connect(context), release),
+          acquireOptions,
+        );
+      } catch (error) {
+        release();
+        throw error;
+      }
     },
     execute: async (operation, acquireOptions) => {
       ensureOpen();
@@ -319,22 +328,31 @@ export const connectionPoolFrom = <ConnectionType extends AnyConnection>({
       writes.ensureOpen();
       return transactionOnAcquiredConnection<ConnectionType>(
         driverType,
-        writes.acquire,
+        (context) => writes.acquire({ ...context, keepsPoolOpen: true }),
         options,
       );
     },
-    withTransaction: (handle, options) =>
-      writes.execute(
-        (connection, context) => {
-          const withTransaction =
-            connection.withTransaction as WithDatabaseTransactionFactory<ConnectionType>['withTransaction'];
-          return withTransaction(
-            (transaction) => handle(transaction, context),
-            options,
-          );
-        },
-        { abort: Abort.from(options) },
-      ),
+    withTransaction: async (handle, options) => {
+      let running: ReturnType<typeof handle> | undefined;
+      try {
+        return await writes.execute(
+          (connection, context) => {
+            const withTransaction =
+              connection.withTransaction as WithDatabaseTransactionFactory<ConnectionType>['withTransaction'];
+            const result = withTransaction(
+              (transaction) => handle(transaction, context),
+              options,
+            );
+            running = result;
+            return result;
+          },
+          { abort: Abort.from(options) },
+        );
+      } catch (error) {
+        await Promise.allSettled([running]);
+        throw error;
+      }
+    },
     close: writes.stop,
   };
 };

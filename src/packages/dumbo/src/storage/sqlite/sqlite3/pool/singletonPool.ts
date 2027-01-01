@@ -88,10 +88,11 @@ export const sqlite3WriterConnection = <
       shared.ensureOpen();
       const release = await writerGuard.acquire(acquireOptions);
       try {
-        return acquiredConnection(
-          await shared.acquire(acquireOptions),
-          release,
-        );
+        const connection = await shared.acquire(acquireOptions);
+        return acquiredConnection(connection, async () => {
+          await connection.close();
+          release();
+        });
       } catch (error) {
         release();
         throw error;

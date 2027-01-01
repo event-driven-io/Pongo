@@ -47,6 +47,7 @@ const initTransaction = (_connection: () => AnyConnection) => () => {
     commit: () => Promise.resolve(),
     rollback: () => Promise.resolve(),
     isCompleted: () => false,
+    transaction: () => transaction,
     withTransaction: () => Promise.reject(new Error('not implemented')),
     _transactionOptions: {},
   };

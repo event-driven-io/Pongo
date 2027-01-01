@@ -545,7 +545,7 @@ describe('pg', () => {
       }
     });
 
-    it('treats nested rollback as a no-op without savepoints', async () => {
+    it('saves nothing and refuses to commit when a nested transaction rolled back without savepoints', async () => {
       const pool = pgPool({ connectionString });
       const connection = await pool.connection();
 
@@ -554,25 +554,28 @@ describe('pg', () => {
           SQL`CREATE TEMP TABLE tx_nested_no_savepoints (id INTEGER PRIMARY KEY)`,
         );
 
-        await connection.withTransaction(
-          async () => {
-            await connection.execute.command(
-              SQL`INSERT INTO tx_nested_no_savepoints (id) VALUES (1)`,
-            );
-
-            await connection.withTransaction(async () => {
+        await assert.rejects(
+          connection.withTransaction(
+            async () => {
               await connection.execute.command(
-                SQL`INSERT INTO tx_nested_no_savepoints (id) VALUES (2)`,
+                SQL`INSERT INTO tx_nested_no_savepoints (id) VALUES (1)`,
               );
 
-              return { success: false, result: undefined };
-            });
+              await connection.withTransaction(async () => {
+                await connection.execute.command(
+                  SQL`INSERT INTO tx_nested_no_savepoints (id) VALUES (2)`,
+                );
 
-            await connection.execute.command(
-              SQL`INSERT INTO tx_nested_no_savepoints (id) VALUES (3)`,
-            );
-          },
-          { allowNestedTransactions: true },
+                return { success: false, result: undefined };
+              });
+
+              await connection.execute.command(
+                SQL`INSERT INTO tx_nested_no_savepoints (id) VALUES (3)`,
+              );
+            },
+            { allowNestedTransactions: true },
+          ),
+          /a nested transaction in it was rolled back/,
         );
 
         const result = await connection.execute.query<{ id: number }>(
@@ -581,7 +584,7 @@ describe('pg', () => {
 
         assert.deepStrictEqual(
           result.rows.map((row) => row.id),
-          [1, 2, 3],
+          [],
         );
       } finally {
         await connection.close();

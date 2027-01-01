@@ -193,7 +193,7 @@ describe('PostgreSQL transaction recovery', () => {
         DataError,
       );
       await assert.rejects(
-        transaction.begin(),
+        transaction.transaction().begin(),
         /current transaction is aborted/,
       );
 
@@ -430,33 +430,217 @@ describe('PostgreSQL transaction recovery', () => {
             const transaction = pool.transaction({
               allowNestedTransactions: true,
             });
-            const running = transaction.withTransaction(async () => {
-              await transaction.withTransaction(async () => {
-                await insert(transaction, 1);
-              });
-              await insert(transaction, 2);
-              if (failure) throw failure;
+            await transaction.withTransaction(async (nested) => {
+              await insert(nested, 1);
             });
-
-            if (failure) await assert.rejects(running, failure);
-            else await running;
+            await insert(transaction, 2);
+            if (failure) await transaction.rollback(failure);
+            else await transaction.commit();
 
             await assertNextTransactionWorks(pool, expected);
           }),
       );
 
-      it('is over when its withTransaction ends', () =>
+      it('stays open when its withTransaction ends, until it is committed', () =>
         withPool(async (pool) => {
           const transaction = pool.transaction({
             allowNestedTransactions: true,
           });
-          await transaction.withTransaction(async () => {
-            await insert(transaction, 1);
+          await transaction.withTransaction(async (nested) => {
+            await insert(nested, 1);
           });
+          await insert(transaction, 2);
+          await transaction.commit();
 
-          await assert.rejects(insert(transaction, 2), InvalidOperationError);
-          await assert.rejects(transaction.begin(), InvalidOperationError);
+          await assert.rejects(insert(transaction, 3), InvalidOperationError);
+          await assertNextTransactionWorks(pool, [1, 2]);
+        }));
+
+      it('begins with its first query when begin was not called', () =>
+        withPool(async (pool) => {
+          const committed = pool.transaction();
+          await insert(committed, 1);
+          await committed.commit();
+          const rolledBack = pool.transaction();
+          await insert(rolledBack, 2);
+          await rolledBack.rollback();
+
           await assertNextTransactionWorks(pool, [1]);
+        }));
+
+      it('ends with one commit when begin was called again', () =>
+        withPool(async (pool) => {
+          const transaction = pool.transaction({
+            allowNestedTransactions: true,
+          });
+          await transaction.begin();
+          await insert(transaction, 1);
+          await transaction.begin();
+          await transaction.commit();
+
+          await assert.rejects(transaction.commit(), /already completed/);
+          await assertNextTransactionWorks(pool, [1]);
+        }));
+
+      it('begins the outer transaction when a nested one is used first', () =>
+        withPool(async (pool) => {
+          const transaction = pool.transaction({
+            allowNestedTransactions: true,
+          });
+          const nested = transaction.transaction();
+          await insert(nested, 1);
+          await nested.commit();
+          await insert(transaction, 2);
+          await transaction.rollback();
+
+          await assertNextTransactionWorks(pool, []);
+        }));
+
+      it('refuses a nested transaction that is used after the outer one ended', () =>
+        withPool(async (pool) => {
+          const transaction = pool.transaction({
+            allowNestedTransactions: true,
+          });
+          const nested = transaction.transaction();
+          await insert(nested, 1);
+          await transaction.commit();
+
+          await assert.rejects(insert(nested, 2), InvalidOperationError);
+          await assert.rejects(nested.commit(), InvalidOperationError);
+          await assertNextTransactionWorks(pool, [1]);
+        }));
+
+      it('includes a nested query that still runs when the outer one commits', () =>
+        withPool(async (pool) => {
+          const transaction = pool.transaction({
+            allowNestedTransactions: true,
+          });
+          const nested = transaction.transaction();
+          await nested.begin();
+          const inserting = insert(nested, 1);
+          await transaction.commit();
+          await inserting;
+
+          await assertNextTransactionWorks(pool, [1]);
+        }));
+
+      it('refuses to commit when a nested withTransaction failed without savepoints', () =>
+        withPool(async (pool) => {
+          const failure = new Error('failed');
+          const transaction = pool.transaction({
+            allowNestedTransactions: true,
+          });
+          await insert(transaction, 1);
+          await assert.rejects(
+            transaction.withTransaction(async (nested) => {
+              await insert(nested, 2);
+              throw failure;
+            }),
+            failure,
+          );
+
+          await assert.rejects(
+            transaction.commit(),
+            (error) =>
+              error instanceof InvalidOperationError &&
+              /useSavepoints/.test(error.message) &&
+              error.cause === failure,
+          );
+          await assertNextTransactionWorks(pool, []);
+        }));
+
+      it('commits the rest when a nested withTransaction failed with savepoints', () =>
+        withPool(async (pool) => {
+          const transaction = pool.transaction({
+            allowNestedTransactions: true,
+            useSavepoints: true,
+          });
+          await insert(transaction, 1);
+          await assert.rejects(
+            transaction.withTransaction(async (nested) => {
+              await insert(nested, 2);
+              throw new Error('failed');
+            }),
+          );
+          await transaction.commit();
+
+          await assertNextTransactionWorks(pool, [1]);
+        }));
+
+      it('keeps the error of a nested withTransaction that fails the outer one', () =>
+        withPool(async (pool) => {
+          const failure = new Error('failed');
+          await assert.rejects(
+            pool.withTransaction(
+              (transaction) =>
+                transaction.withTransaction(async (nested) => {
+                  await insert(nested, 1);
+                  throw failure;
+                }),
+              { allowNestedTransactions: true },
+            ),
+            failure,
+          );
+
+          await assertNextTransactionWorks(pool, []);
+        }));
+
+      it('refuses a nested transaction with savepoints while another one is open', () =>
+        withPool(async (pool) => {
+          const transaction = pool.transaction({
+            allowNestedTransactions: true,
+            useSavepoints: true,
+          });
+          const results = await Promise.allSettled([
+            transaction.withTransaction((nested) => insert(nested, 1)),
+            transaction.withTransaction((nested) => insert(nested, 2)),
+          ]);
+          await transaction.commit();
+
+          assert.deepStrictEqual(
+            results.map(({ status }) => status),
+            ['fulfilled', 'rejected'],
+          );
+          await assertNextTransactionWorks(pool, [1]);
+        }));
+
+      it('refuses to commit when a savepoint rollback also undid other queries', () =>
+        withPool(async (pool) => {
+          const transaction = pool.transaction({
+            allowNestedTransactions: true,
+            useSavepoints: true,
+          });
+          const nested = transaction.transaction();
+          await nested.begin();
+          await insert(transaction, 1);
+          await nested.rollback();
+
+          await assert.rejects(transaction.commit(), InvalidOperationError);
+          await assertNextTransactionWorks(pool, []);
+        }));
+
+      it('refuses to commit when one of two nested transactions of a connection at once fails', () =>
+        withPool(async (pool) => {
+          await assert.rejects(
+            pool.withConnection((connection) =>
+              connection.withTransaction(
+                () =>
+                  Promise.allSettled([
+                    connection.withTransaction(async (nested) => {
+                      await insert(nested, 1);
+                      await new Promise((resolve) => setTimeout(resolve, 20));
+                    }),
+                    connection.withTransaction(async (nested) => {
+                      await insert(nested, 2);
+                      throw new Error('failed');
+                    }),
+                  ]),
+                { allowNestedTransactions: true, useSavepoints: true },
+              ),
+            ),
+            InvalidOperationError,
+          );
+          await assertNextTransactionWorks(pool, []);
         }));
 
       it('can begin after its withTransaction was refused', () =>
@@ -482,28 +666,21 @@ describe('PostgreSQL transaction recovery', () => {
               transaction.withTransaction(() => Promise.resolve()),
               /allowNestedTransactions/,
             );
-            await assert.rejects(
-              transaction.rollback(),
-              /has not been started/,
-            );
+            await transaction.rollback();
           }
 
           await assertNextTransactionWorks(pool, []);
         }));
 
       it.each(['commit', 'rollback'] as const)(
-        'leaves nothing behind for the next one when it never began, after %s',
+        'leaves nothing behind when nothing was started, after %s',
         (end) =>
           withPool(async (pool) => {
             const controller = new AbortController();
             const transaction = pool.transaction({
               abort: { signal: controller.signal },
             });
-            await assert.rejects(
-              transaction.execute.query(SQL`SELECT 1`),
-              /Call begin\(\) first/,
-            );
-            await transaction[end]().catch(() => {});
+            await transaction[end]();
             controller.abort(new Error('left behind'));
 
             await assertNextTransactionWorks(pool, []);
@@ -531,15 +708,10 @@ describe('PostgreSQL transaction recovery', () => {
           await assertNextTransactionWorks(pool, []);
         }));
 
-      it('stays usable when a second begin at the same time is refused', () =>
+      it('begins once when begin is called twice at the same time', () =>
         withPool(async (pool) => {
           const transaction = pool.transaction();
-          const [first, second] = await Promise.allSettled([
-            transaction.begin(),
-            transaction.begin(),
-          ]);
-          assert.strictEqual(first.status, 'fulfilled');
-          assert.strictEqual(second.status, 'rejected');
+          await Promise.all([transaction.begin(), transaction.begin()]);
 
           await insert(transaction, 1);
           await transaction.commit();
@@ -607,7 +779,7 @@ describe('PostgreSQL transaction recovery', () => {
             transaction.withTransaction(() => Promise.resolve()),
             /allowNestedTransactions/,
           );
-          await assert.rejects(transaction.rollback(), /has not been started/);
+          await transaction.rollback();
           controller.abort(new Error('left behind'));
 
           await assertNextTransactionWorks(pool, []);
@@ -679,13 +851,13 @@ describe('PostgreSQL transaction recovery', () => {
             allowNestedTransactions: true,
           });
           const outcome = await transaction
-            .withTransaction(async () => {
-              await insert(transaction, 1);
+            .withTransaction(async (nested) => {
+              await insert(nested, 1);
               await transaction.commit();
             })
             .then(String, String);
 
-          assert.doesNotMatch(outcome, /out of bounds/);
+          assert.match(outcome, /already completed/);
           await assert.rejects(transaction.begin(), InvalidOperationError);
 
           await assertNextTransactionWorks(pool, [1]);
@@ -701,6 +873,7 @@ describe('PostgreSQL transaction recovery', () => {
           );
 
           await assert.rejects(insert(given, 1), InvalidOperationError);
+          await transaction.rollback();
           await assertNextTransactionWorks(pool, []);
         }));
 
@@ -720,10 +893,6 @@ describe('PostgreSQL transaction recovery', () => {
       it('begins only after a rollback called before it has finished', () =>
         withPool(async (pool) => {
           const transaction = pool.transaction();
-          await assert.rejects(
-            transaction.execute.query(SQL`SELECT 1`),
-            /Call begin\(\) first/,
-          );
           const [, begun] = await Promise.allSettled([
             transaction.rollback(),
             transaction.begin(),
@@ -741,19 +910,19 @@ describe('PostgreSQL transaction recovery', () => {
             abort: { signal: controller.signal },
           });
           await transaction.begin();
-          await transaction.begin();
-          await insert(transaction, 1);
+          const nested = transaction.transaction();
+          await insert(nested, 1);
           controller.abort(new Error('stopped'));
-          await assert.rejects(transaction.commit(), /stopped/);
+          await assert.rejects(nested.commit(), /stopped/);
           await transaction.rollback();
 
           await assertNextTransactionWorks(pool, []);
         }));
 
-      it('refuses to be used after it was committed without begin', () =>
+      it('refuses to be used after it was committed with nothing started', () =>
         withPool(async (pool) => {
           const transaction = pool.transaction();
-          await assert.rejects(transaction.commit(), /has not been started/);
+          await transaction.commit();
 
           await assert.rejects(insert(transaction, 1), InvalidOperationError);
           await assertNextTransactionWorks(pool, []);
@@ -767,12 +936,11 @@ describe('PostgreSQL transaction recovery', () => {
           });
           await transaction.begin();
           await insert(transaction, 1);
-          await transaction.begin();
+          const nested = transaction.transaction();
           await assert.rejects(
-            transaction.execute.query(SQL`SELECT missing_column`),
+            nested.execute.query(SQL`SELECT missing_column`),
           );
-          await assert.rejects(transaction.commit());
-          await transaction.rollback();
+          await assert.rejects(nested.commit());
           await transaction.rollback();
 
           await assertNextTransactionWorks(pool, []);
@@ -793,17 +961,11 @@ describe('PostgreSQL transaction recovery', () => {
     await shared.execute.command(SQL`CREATE TABLE ${table} (id INTEGER)`);
     try {
       const transaction = shared.transaction({ allowNestedTransactions: true });
-      const stop = new Error('stop');
-      await assert.rejects(
-        transaction.withTransaction(async () => {
-          await transaction.withTransaction(({ execute }) =>
-            execute.command(SQL`INSERT INTO ${table} VALUES (1)`),
-          );
-          await shared.execute.command(SQL`INSERT INTO ${table} VALUES (2)`);
-          throw stop;
-        }),
-        stop,
+      await transaction.withTransaction(({ execute }) =>
+        execute.command(SQL`INSERT INTO ${table} VALUES (1)`),
       );
+      await shared.execute.command(SQL`INSERT INTO ${table} VALUES (2)`);
+      await transaction.rollback();
 
       const { rows } = await shared.execute.query(SQL`SELECT id FROM ${table}`);
       assert.deepStrictEqual(rows, [{ id: 2 }]);

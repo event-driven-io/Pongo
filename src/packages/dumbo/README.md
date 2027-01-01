@@ -83,6 +83,8 @@ await postgres.withTransaction(
 );
 ```
 
+Without `useSavepoints`, a nested transaction that fails or rolls back takes the whole transaction with it: the outer one throws `InvalidOperationError` when it commits, and nothing is saved.
+
 ## Schema migrations
 
 Describe your schema as a schema component, bind it to a pool with `schemaComponentMigrator()`, and migrate:
