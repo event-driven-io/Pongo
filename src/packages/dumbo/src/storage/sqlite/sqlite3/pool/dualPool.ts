@@ -3,7 +3,7 @@ import {
   boundedConnections,
   connectionPoolFrom,
   type AbortContext,
-  type ConnectionSource,
+  type ConnectionProvider,
 } from '../../../../core';
 import { guardInitializedOnce } from '../../../../core/taskProcessing';
 import type {
@@ -119,11 +119,11 @@ export const sqliteDualConnectionPool = <
   const readerOrActiveWriter = () =>
     connectionContext?.current() ? writer.writes : readers;
 
-  const reads: ConnectionSource<SQLiteConnectionType> = {
+  const reads: ConnectionProvider<SQLiteConnectionType> = {
     ...readers,
-    lease: (leaseOptions) => readerOrActiveWriter().lease(leaseOptions),
-    use: (operation, useOptions) =>
-      readerOrActiveWriter().use(operation, useOptions),
+    acquire: (acquireOptions) => readerOrActiveWriter().acquire(acquireOptions),
+    execute: (operation, executeOptions) =>
+      readerOrActiveWriter().execute(operation, executeOptions),
   };
 
   return {
@@ -134,7 +134,7 @@ export const sqliteDualConnectionPool = <
     }),
     connection: (connectionOptions) =>
       connectionOptions?.readonly
-        ? reads.lease(connectionOptions)
+        ? reads.acquire(connectionOptions)
         : writer.connection(connectionOptions),
     close: async (closeOptions) => {
       await guardSingleConnection.stop(closeOptions);

@@ -1,10 +1,10 @@
 import {
   connectionPoolFrom,
-  leasedConnection,
+  acquiredConnection,
   sharedConnection,
   type AbortContext,
   type ConnectionPool,
-  type ConnectionSource,
+  type ConnectionProvider,
 } from '../../../../core';
 import { guardExclusiveAccess } from '../../../../core/taskProcessing';
 import type { AnySQLiteConnection } from '../../core';
@@ -58,7 +58,7 @@ export const sqlite3WriterConnection = <
   SQLiteConnectionType extends AnySQLiteConnection,
 >(
   options: SQLite3SingletonPoolOptions<SQLiteConnectionType>,
-): Record<'reads' | 'writes', ConnectionSource<SQLiteConnectionType>> &
+): Record<'reads' | 'writes', ConnectionProvider<SQLiteConnectionType>> &
   Pick<ConnectionPool<SQLiteConnectionType>, 'connection'> => {
   const shared = sharedConnection<SQLiteConnectionType>(options);
   const writerGuard = guardExclusiveAccess({
@@ -69,43 +69,46 @@ export const sqlite3WriterConnection = <
   const connectionContext =
     options.connectionContext ?? createSQLiteConnectionContext();
 
-  const reads: ConnectionSource<SQLiteConnectionType> = {
+  const reads: ConnectionProvider<SQLiteConnectionType> = {
     ...shared,
-    use: (operation, useOptions) => {
+    execute: (operation, executeOptions) => {
       const active = connectionContext?.current()?.connection;
-      return shared.use(
+      return shared.execute(
         (connection, context) => operation(active ?? connection, context),
-        useOptions,
+        executeOptions,
       );
     },
   };
 
-  const writes: ConnectionSource<SQLiteConnectionType> = {
+  const writes: ConnectionProvider<SQLiteConnectionType> = {
     ...shared,
-    lease: async (leaseOptions) => {
-      if (connectionContext?.current()) return shared.lease(leaseOptions);
+    acquire: async (acquireOptions) => {
+      if (connectionContext?.current()) return shared.acquire(acquireOptions);
 
       shared.ensureOpen();
-      const release = await writerGuard.acquire(leaseOptions);
+      const release = await writerGuard.acquire(acquireOptions);
       try {
-        return leasedConnection(await shared.lease(leaseOptions), release);
+        return acquiredConnection(
+          await shared.acquire(acquireOptions),
+          release,
+        );
       } catch (error) {
         release();
         throw error;
       }
     },
-    use: (operation, useOptions) =>
+    execute: (operation, executeOptions) =>
       connectionContext?.current()
-        ? reads.use(operation, useOptions)
+        ? reads.execute(operation, executeOptions)
         : writerGuard.execute(
             (context) =>
-              shared.use((connection) => {
+              shared.execute((connection) => {
                 const run = () => operation(connection, context);
                 return connectionContext
                   ? connectionContext.run({ connection }, run)
                   : run();
-              }, useOptions),
-            useOptions,
+              }, executeOptions),
+            executeOptions,
           ),
     stop: async (stopOptions) => {
       await writerGuard.stop(stopOptions);
@@ -113,48 +116,50 @@ export const sqlite3WriterConnection = <
     },
   };
 
-  const writesOfOneConnection = (): ConnectionSource<SQLiteConnectionType> => {
-    let transactionLease: Promise<SQLiteConnectionType> | undefined;
+  const writesOfOneConnection =
+    (): ConnectionProvider<SQLiteConnectionType> => {
+      let transactionConnection: Promise<SQLiteConnectionType> | undefined;
 
-    return {
-      ...writes,
-      lease: async (leaseOptions) => {
-        if (transactionLease) {
-          await transactionLease;
-          return shared.lease(leaseOptions);
-        }
+      return {
+        ...writes,
+        acquire: async (acquireOptions) => {
+          if (transactionConnection) {
+            await transactionConnection;
+            return shared.acquire(acquireOptions);
+          }
 
-        transactionLease = writes.lease(leaseOptions);
-        try {
-          const connection = await transactionLease;
-          return leasedConnection(connection, async () => {
-            transactionLease = undefined;
-            await connection.close();
-          });
-        } catch (error) {
-          transactionLease = undefined;
-          throw error;
-        }
-      },
-      use: async (operation, useOptions) => {
-        if (!transactionLease) return writes.use(operation, useOptions);
-        await transactionLease;
-        return shared.use(operation, useOptions);
-      },
+          transactionConnection = writes.acquire(acquireOptions);
+          try {
+            const connection = await transactionConnection;
+            return acquiredConnection(connection, async () => {
+              transactionConnection = undefined;
+              await connection.close();
+            });
+          } catch (error) {
+            transactionConnection = undefined;
+            throw error;
+          }
+        },
+        execute: async (operation, executeOptions) => {
+          if (!transactionConnection)
+            return writes.execute(operation, executeOptions);
+          await transactionConnection;
+          return shared.execute(operation, executeOptions);
+        },
+      };
     };
-  };
 
   return {
     reads,
     writes,
     connection: async (connectionOptions) => {
-      const connection = await shared.lease(connectionOptions);
+      const connection = await shared.acquire(connectionOptions);
       const { execute, transaction, withTransaction } = connectionPoolFrom({
         driverType: options.driverType,
         reads,
         writes: writesOfOneConnection(),
       });
-      return leasedConnection<SQLiteConnectionType>(
+      return acquiredConnection<SQLiteConnectionType>(
         { ...connection, execute, transaction, withTransaction },
         connection.close,
       );

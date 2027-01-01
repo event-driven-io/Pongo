@@ -530,36 +530,39 @@ export const transactionFactoryWithDbClient = <
   };
 };
 
-export const transactionOnLeasedConnection = <
+export const transactionOnAcquiredConnection = <
   ConnectionType extends AnyConnection = AnyConnection,
 >(
   driverType: ConnectionType['driverType'],
-  lease: (context: AbortContext) => Promise<ConnectionType>,
+  acquire: (context: AbortContext) => Promise<ConnectionType>,
   options?: InferTransactionOptionsFromConnection<ConnectionType>,
 ): InferTransactionFromConnection<ConnectionType> => {
   Abort.throwIfAborted(options);
 
-  type Leased = {
+  type Acquired = {
     connection: ConnectionType;
     transaction: InferTransactionFromConnection<ConnectionType>;
   };
-  let leasing: Promise<Leased> | undefined;
-  let leased: Leased | undefined;
-  let leaseFailed = false;
+  let acquiring: Promise<Acquired> | undefined;
+  let acquired: Acquired | undefined;
+  let acquireFailed = false;
 
   const open = () =>
-    (leasing ??= lease({ abort: Abort.from(options) }).then(
+    (acquiring ??= acquire({ abort: Abort.from(options) }).then(
       (connection) =>
-        (leased = { connection, transaction: connection.transaction(options) }),
+        (acquired = {
+          connection,
+          transaction: connection.transaction(options),
+        }),
       (error) => {
-        leaseFailed = true;
+        acquireFailed = true;
         throw error;
       },
     ));
 
   const run = async <Result>(
-    opening: Promise<Leased>,
-    operation: (transaction: Leased['transaction']) => Promise<Result>,
+    opening: Promise<Acquired>,
+    operation: (transaction: Acquired['transaction']) => Promise<Result>,
   ): Promise<Result> => {
     const { connection, transaction } = await opening;
     try {
@@ -572,44 +575,44 @@ export const transactionOnLeasedConnection = <
   const transaction: DatabaseTransaction<ConnectionType> = {
     driverType,
     get connection() {
-      if (!leased)
+      if (!acquired)
         throw new InvalidOperationError(
           'Transaction not started - call begin() first',
         );
-      return leased.connection;
+      return acquired.connection;
     },
     begin: () => run(open(), ({ begin }) => begin()),
     commit: async () => {
-      if (!leasing) throw transactionNotStarted('commit');
-      await run(leasing, ({ commit }) => commit());
+      if (!acquiring) throw transactionNotStarted('commit');
+      await run(acquiring, ({ commit }) => commit());
     },
     rollback: async (error) => {
-      if (!leasing) throw transactionNotStarted('roll back');
+      if (!acquiring) throw transactionNotStarted('roll back');
       try {
-        await run(leasing, ({ rollback }) => rollback(error));
+        await run(acquiring, ({ rollback }) => rollback(error));
       } catch (rollbackError) {
-        if (!leaseFailed) throw rollbackError;
+        if (!acquireFailed) throw rollbackError;
       }
     },
-    isCompleted: () => leaseFailed || !!leased?.transaction.isCompleted(),
+    isCompleted: () => acquireFailed || !!acquired?.transaction.isCompleted(),
     execute: sqlExecutorRunBy(async (query) => {
-      if (!leasing) throw queryBeforeBegin();
-      return query((await leasing).transaction.execute);
+      if (!acquiring) throw queryBeforeBegin();
+      return query((await acquiring).transaction.execute);
     }),
     withTransaction: async (handle, nestedOptions) => {
-      const isNested = !!leasing;
+      const isNested = !!acquiring;
       let hasBegun = false;
       try {
-        return await run(open(), (leasedTransaction) =>
-          leasedTransaction.withTransaction((_, context) => {
+        return await run(open(), (acquiredTransaction) =>
+          acquiredTransaction.withTransaction((_, context) => {
             hasBegun = true;
             return handle(transaction, context);
           }, nestedOptions),
         );
       } catch (error) {
         if (!isNested && !hasBegun && !transaction.isCompleted()) {
-          const refused = leased;
-          leasing = leased = undefined;
+          const refused = acquired;
+          acquiring = acquired = undefined;
           await refused?.connection.close();
         }
         throw error;
