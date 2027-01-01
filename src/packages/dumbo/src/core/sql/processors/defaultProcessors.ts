@@ -1,13 +1,20 @@
 import { DataError, NotRegisteredError } from '../../errors';
+import { isDefaultDatabaseSchema } from '../defaultDatabaseSchemaName';
 import { isTokenizedSQL } from '../tokenizedSQL';
 import type {
   SQLCast,
+  SQLCreateSchema,
   SQLCreateTable,
+  SQLImmutableTimestampFunctions,
   SQLIn,
+  SQLIndexReference,
   SQLLike,
   SQLLiteral,
+  SQLRenameIndex,
+  SQLRenameTable,
+  SQLTableReference,
 } from '../tokens';
-import { SQLArray, SQLIdentifier, SQLJSONList } from '../tokens';
+import { SQLArray, SQLDropIndex, SQLIdentifier, SQLJSONList } from '../tokens';
 import {
   processSQL,
   processSQLToken,
@@ -138,3 +145,76 @@ export const CreateTableProcessor: SQLProcessor<SQLCreateTable> = SQLProcessor({
     context.builder.addSQL(')');
   },
 });
+
+export const qualifiedName = (
+  databaseSchemaName: string,
+  name: string,
+  { mapper }: SQLProcessorContext,
+): string =>
+  isDefaultDatabaseSchema(databaseSchemaName)
+    ? mapper.mapIdentifier(name)
+    : `${mapper.mapIdentifier(databaseSchemaName)}.${mapper.mapIdentifier(name)}`;
+
+export const TableReferenceProcessor: SQLProcessor<SQLTableReference> =
+  SQLProcessor({
+    canHandle: 'SQL_TABLE_REFERENCE',
+    handle: ({ databaseSchemaName, tableName }, context) => {
+      context.builder.addSQL(
+        qualifiedName(databaseSchemaName, tableName, context),
+      );
+    },
+  });
+
+export const CreateSchemaProcessor: SQLProcessor<SQLCreateSchema> =
+  SQLProcessor({
+    canHandle: 'SQL_CREATE_SCHEMA',
+    handle: ({ databaseSchemaName }, { builder, mapper }) => {
+      if (isDefaultDatabaseSchema(databaseSchemaName)) return;
+
+      builder.addSQL(
+        `CREATE SCHEMA IF NOT EXISTS ${mapper.mapIdentifier(databaseSchemaName)}`,
+      );
+    },
+  });
+
+export const RenameTableProcessor: SQLProcessor<SQLRenameTable> = SQLProcessor({
+  canHandle: 'SQL_RENAME_TABLE',
+  handle: (
+    { table: { databaseSchemaName, tableName }, newTableName },
+    context,
+  ) => {
+    context.builder.addSQL(
+      `ALTER TABLE ${qualifiedName(databaseSchemaName, tableName, context)} RENAME TO ${context.mapper.mapIdentifier(newTableName)}`,
+    );
+  },
+});
+
+export const IndexReferenceProcessor: SQLProcessor<SQLIndexReference> =
+  SQLProcessor({
+    canHandle: 'SQL_INDEX_REFERENCE',
+    handle: ({ indexName }, { builder, mapper }) => {
+      builder.addSQL(mapper.mapIdentifier(indexName));
+    },
+  });
+
+export const DropIndexProcessor: SQLProcessor<SQLDropIndex> = SQLProcessor({
+  canHandle: 'SQL_DROP_INDEX',
+  handle: ({ index: { databaseSchemaName, indexName } }, context) => {
+    context.builder.addSQL(
+      `DROP INDEX IF EXISTS ${qualifiedName(databaseSchemaName, indexName, context)}`,
+    );
+  },
+});
+
+// SQLite and DuckDB have no ALTER INDEX; the index is created again under its new name
+export const RenameIndexProcessor: SQLProcessor<SQLRenameIndex> = SQLProcessor({
+  canHandle: 'SQL_RENAME_INDEX',
+  handle: ({ index }, context) =>
+    processSQLToken(SQLDropIndex.from({ index }), context),
+});
+
+export const ImmutableTimestampFunctionsProcessor: SQLProcessor<SQLImmutableTimestampFunctions> =
+  SQLProcessor({
+    canHandle: 'SQL_IMMUTABLE_TIMESTAMP_FUNCTIONS',
+    handle: () => {},
+  });

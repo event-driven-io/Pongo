@@ -1,16 +1,18 @@
 import {
+  CreateSchemaProcessor,
   DataError,
-  DefaultDatabaseSchemaName,
+  IndexReferenceProcessor,
   InvalidOperationError,
-  isDefaultDatabaseSchema,
   processSQL,
   processSQLToken,
+  qualifiedName,
+  RenameTableProcessor,
   SQLIdentifier,
   SQLProcessor,
   SQLToken,
+  TableReferenceProcessor,
   type SQLCollation,
   type SQLCreateSchema,
-  type SQLDropIndex,
   type SQLRenameIndex,
   type SQLImmutableTimestampFunctions,
   type SQLIndexReference,
@@ -34,78 +36,53 @@ const addIdentifier = (
 
 const maxNameBytes = 63;
 
-const addObjectName = (name: string, context: SQLProcessorContext): void => {
+const ensureNameFits = (name: string): void => {
   const bytes = new TextEncoder().encode(name).length;
   if (bytes > maxNameBytes)
     throw new InvalidOperationError(
       `PostgreSQL name "${name}" is ${bytes} bytes long, but PostgreSQL keeps only the first ${maxNameBytes} bytes. Choose a shorter name`,
     );
-  addIdentifier(name, context);
-};
-
-const addTable = (
-  { databaseSchemaName, tableName }: SQLTableReference,
-  context: SQLProcessorContext,
-  addName: (name: string, context: SQLProcessorContext) => void,
-): void => {
-  if (!isDefaultDatabaseSchema(databaseSchemaName)) {
-    addName(databaseSchemaName, context);
-    context.builder.addSQL('.');
-  }
-  addName(tableName, context);
 };
 
 export const PostgreSQLTableReferenceProcessor: SQLProcessor<SQLTableReference> =
   SQLProcessor({
     canHandle: 'SQL_TABLE_REFERENCE',
-    handle: (token, context) => addTable(token, context, addObjectName),
+    handle: (token, context) => {
+      ensureNameFits(token.databaseSchemaName);
+      ensureNameFits(token.tableName);
+      TableReferenceProcessor.handle(token, context);
+    },
   });
 
 export const PostgreSQLRenameTableProcessor: SQLProcessor<SQLRenameTable> =
   SQLProcessor({
     canHandle: 'SQL_RENAME_TABLE',
     handle: (token, context) => {
-      context.builder.addSQL('ALTER TABLE ');
-      addTable(token.table, context, addIdentifier);
-      context.builder.addSQL(' RENAME TO ');
-      addObjectName(token.newTableName, context);
+      ensureNameFits(token.newTableName);
+      RenameTableProcessor.handle(token, context);
     },
   });
 
 export const PostgreSQLIndexReferenceProcessor: SQLProcessor<SQLIndexReference> =
   SQLProcessor({
     canHandle: 'SQL_INDEX_REFERENCE',
-    handle: (token, context) => addObjectName(token.indexName, context),
-  });
-
-const addQualifiedIndex = (
-  { databaseSchemaName, indexName }: SQLIndexReference,
-  context: SQLProcessorContext,
-): void => {
-  if (!isDefaultDatabaseSchema(databaseSchemaName)) {
-    addIdentifier(databaseSchemaName, context);
-    context.builder.addSQL('.');
-  }
-  addIdentifier(indexName, context);
-};
-
-export const PostgreSQLDropIndexProcessor: SQLProcessor<SQLDropIndex> =
-  SQLProcessor({
-    canHandle: 'SQL_DROP_INDEX',
     handle: (token, context) => {
-      context.builder.addSQL('DROP INDEX IF EXISTS ');
-      addQualifiedIndex(token.index, context);
+      ensureNameFits(token.indexName);
+      IndexReferenceProcessor.handle(token, context);
     },
   });
 
 export const PostgreSQLRenameIndexProcessor: SQLProcessor<SQLRenameIndex> =
   SQLProcessor({
     canHandle: 'SQL_RENAME_INDEX',
-    handle: (token, context) => {
-      context.builder.addSQL('ALTER INDEX IF EXISTS ');
-      addQualifiedIndex(token.index, context);
-      context.builder.addSQL(' RENAME TO ');
-      addObjectName(token.newIndexName, context);
+    handle: (
+      { index: { databaseSchemaName, indexName }, newIndexName },
+      context,
+    ) => {
+      ensureNameFits(newIndexName);
+      context.builder.addSQL(
+        `ALTER INDEX IF EXISTS ${qualifiedName(databaseSchemaName, indexName, context)} RENAME TO ${context.mapper.mapIdentifier(newIndexName)}`,
+      );
     },
   });
 
@@ -224,10 +201,8 @@ export const PostgreSQLCreateSchemaProcessor: SQLProcessor<SQLCreateSchema> =
   SQLProcessor({
     canHandle: 'SQL_CREATE_SCHEMA',
     handle: (token, context) => {
-      if (token.databaseSchemaName === DefaultDatabaseSchemaName) return;
-
-      context.builder.addSQL('CREATE SCHEMA IF NOT EXISTS ');
-      addObjectName(token.databaseSchemaName, context);
+      ensureNameFits(token.databaseSchemaName);
+      CreateSchemaProcessor.handle(token, context);
     },
   });
 

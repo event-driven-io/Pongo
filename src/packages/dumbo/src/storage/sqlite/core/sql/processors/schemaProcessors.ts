@@ -8,8 +8,6 @@ import {
   type SQLCollation,
   type SQLCreateSchema,
   type SQLDropIndex,
-  type SQLRenameIndex,
-  type SQLImmutableTimestampFunctions,
   type SQLIndexReference,
   type SQLJSONDocumentIndexTarget,
   type SQLJSONField,
@@ -66,16 +64,6 @@ export const SQLiteIndexReferenceProcessor: SQLProcessor<SQLIndexReference> =
 export const SQLiteDropIndexProcessor: SQLProcessor<SQLDropIndex> =
   SQLProcessor({
     canHandle: 'SQL_DROP_INDEX',
-    handle: (token, context) => {
-      context.builder.addSQL('DROP INDEX IF EXISTS ');
-      processSQLToken(token.index, context);
-    },
-  });
-
-// SQLite has no ALTER INDEX; the index is created again under its new name
-export const SQLiteRenameIndexProcessor: SQLProcessor<SQLRenameIndex> =
-  SQLProcessor({
-    canHandle: 'SQL_RENAME_INDEX',
     handle: (token, context) => {
       context.builder.addSQL('DROP INDEX IF EXISTS ');
       processSQLToken(token.index, context);
@@ -149,11 +137,5 @@ export const SQLiteCollationProcessor: SQLProcessor<SQLCollation> =
 export const SQLiteCreateSchemaProcessor: SQLProcessor<SQLCreateSchema> =
   SQLProcessor({
     canHandle: 'SQL_CREATE_SCHEMA',
-    handle: () => {},
-  });
-
-export const SQLiteImmutableTimestampFunctionsProcessor: SQLProcessor<SQLImmutableTimestampFunctions> =
-  SQLProcessor({
-    canHandle: 'SQL_IMMUTABLE_TIMESTAMP_FUNCTIONS',
     handle: () => {},
   });

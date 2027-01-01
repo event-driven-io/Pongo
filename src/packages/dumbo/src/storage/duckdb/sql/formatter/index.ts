@@ -7,17 +7,10 @@ import {
 import {
   DuckDBArrayProcessor,
   duckdbColumnProcessors,
-  DuckDBCreateSchemaProcessor,
   DuckDBCreateTableProcessor,
-  DuckDBDropIndexProcessor,
-  DuckDBImmutableTimestampFunctionsProcessor,
-  DuckDBIndexReferenceProcessor,
   DuckDBExpandSQLInProcessor,
   DuckDBJSONDocumentIndexTargetProcessor,
   DuckDBJSONPathTargetProcessor,
-  DuckDBRenameIndexProcessor,
-  DuckDBRenameTableProcessor,
-  DuckDBTableReferenceProcessor,
 } from '../processors';
 
 let duckdbProcessors: SQLProcessorsRegistry | undefined;
@@ -30,16 +23,9 @@ const duckdbProcessorsRegistry = (): SQLProcessorsRegistry =>
     .register(
       DuckDBArrayProcessor,
       DuckDBExpandSQLInProcessor,
-      DuckDBTableReferenceProcessor,
-      DuckDBCreateSchemaProcessor,
       DuckDBCreateTableProcessor,
-      DuckDBRenameTableProcessor,
-      DuckDBIndexReferenceProcessor,
-      DuckDBDropIndexProcessor,
-      DuckDBRenameIndexProcessor,
       DuckDBJSONDocumentIndexTargetProcessor,
       DuckDBJSONPathTargetProcessor,
-      DuckDBImmutableTimestampFunctionsProcessor,
     ));
 
 const duckdbFormatter: SQLFormatter = SQLFormatter({
