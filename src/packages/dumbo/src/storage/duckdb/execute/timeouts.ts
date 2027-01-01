@@ -1,9 +1,6 @@
 import { InvalidOperationError, tracer, type SQLTimeouts } from '../../../core';
 import type { DuckDBClient } from '../connections/connection';
-import {
-  isAbortedTransactionError,
-  mapDuckDBError,
-} from '../errors/errorMapper';
+import { mapDuckDBError } from '../errors/errorMapper';
 
 export type DuckDBTimeouts = Pick<SQLTimeouts, 'statementMS'>;
 
@@ -26,8 +23,6 @@ export const validateDuckDBTimeouts = (
 
 type PreviousTimeout = bigint | undefined;
 
-const notRestored = new WeakMap<DuckDBClient, bigint>();
-
 const setStatementTimeout = (client: DuckDBClient, value: number | bigint) =>
   client.run(`SET SESSION max_execution_time = ${value}`);
 
@@ -43,7 +38,6 @@ export const setTimeouts = async (
   timeouts: DuckDBTimeouts | undefined,
 ): Promise<PreviousTimeout> => {
   validateDuckDBTimeouts(timeouts);
-  await restoreTimeouts(client, undefined);
   if (timeouts?.statementMS === undefined) return undefined;
 
   try {
@@ -60,28 +54,11 @@ export const restoreTimeouts = async (
   client: DuckDBClient,
   previous: PreviousTimeout,
 ): Promise<void> => {
-  const value = previous ?? notRestored.get(client);
-  if (value === undefined) return;
+  if (previous === undefined) return;
 
   try {
-    await setStatementTimeout(client, value);
-    notRestored.delete(client);
+    await setStatementTimeout(client, previous);
   } catch (error) {
-    notRestored.set(client, value);
-    if (!isAbortedTransactionError(error))
-      tracer.warn('db:sql:timeouts:restore:error', { error });
-  }
-};
-
-export const withTimeouts = async <Result>(
-  client: DuckDBClient,
-  timeouts: DuckDBTimeouts | undefined,
-  run: () => Promise<Result>,
-): Promise<Result> => {
-  const previous = await setTimeouts(client, timeouts);
-  try {
-    return await run();
-  } finally {
-    await restoreTimeouts(client, previous);
+    tracer.warn('db:sql:timeouts:restore:error', { error });
   }
 };

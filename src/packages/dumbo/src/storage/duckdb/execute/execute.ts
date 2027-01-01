@@ -9,8 +9,8 @@ import {
 } from '@duckdb/node-api';
 import {
   BatchCommandNoChangesError,
-  InvalidOperationError,
   mapSQLQueryResult,
+  rejectSQLTimeouts,
   SQL,
   tracer,
 } from '../../../core';
@@ -23,18 +23,17 @@ import type {
   SQLExecutorCapabilities,
   SQLQueryOptions,
 } from '../../../core';
-import { guardExclusiveAccess } from '../../../core/taskProcessing';
+import type { ExclusiveAccessGuard } from '../../../core/taskProcessing';
 import { DuckDBDriverType, type DuckDBClient } from '../connections/connection';
 import { mapDuckDBError } from '../errors/errorMapper';
 import { duckdbFormatter } from '../sql/formatter';
 import { parseDuckDBQueryPlan, type DuckDBExplain } from './explain';
 import { bindParameters } from './parameters';
-import { withTimeouts, type DuckDBTimeouts } from './timeouts';
 
 export type DuckDBSQLExecutor = DbSQLExecutor<
   DuckDBDriverType,
   DuckDBClient,
-  SQLExecutorCapabilities<DuckDBTimeouts, DuckDBExplain>
+  SQLExecutorCapabilities<never, DuckDBExplain>
 >;
 
 const convertValue: DuckDBValueConverter<unknown> = (value, type, converter) =>
@@ -65,38 +64,6 @@ const readRows = (
   return rows;
 };
 
-export type DuckDBRunningStatements = {
-  run: <Result>(statement: () => Promise<Result>) => Promise<Result>;
-  stop: (client: DuckDBClient) => Promise<void>;
-};
-
-export const duckdbRunningStatements = (): DuckDBRunningStatements => {
-  const inOrder = guardExclusiveAccess({
-    maxQueueSize: Number.MAX_SAFE_INTEGER,
-  });
-  let isStopped = false;
-
-  return {
-    run: (statement) =>
-      inOrder.execute(async () => {
-        if (isStopped)
-          throw new InvalidOperationError('DuckDB connection has been closed');
-        return statement();
-      }),
-    stop: async (client) => {
-      isStopped = true;
-      client.interrupt();
-      const interrupting = setInterval(() => client.interrupt(), 10);
-      try {
-        await inOrder.waitForEndOfProcessing();
-        await client.run('SELECT 1').catch(() => {});
-      } finally {
-        clearInterval(interrupting);
-      }
-    },
-  };
-};
-
 const mayHaveSeveralStatements = (query: string): boolean =>
   /;\s*\S/.test(query);
 
@@ -107,7 +74,7 @@ const runStatement = async <Result extends QueryResultRow>(
   sql: SQL,
   kind: StatementKind,
   serializer: JSONSerializer,
-  options: SQLQueryOptions<DuckDBTimeouts> | undefined,
+  options: SQLQueryOptions | undefined,
 ): Promise<QueryResult<Result>> => {
   const { query, params } = duckdbFormatter.format(sql, { serializer });
   tracer.info(kind === 'query' ? 'db:sql:query' : 'db:sql:command', {
@@ -149,41 +116,40 @@ const runStatements = <Result extends QueryResultRow>(
   sqls: SQL[],
   kind: StatementKind,
   serializer: JSONSerializer,
-  statements: DuckDBRunningStatements,
-  options: BatchSQLCommandOptions<DuckDBTimeouts> | undefined,
+  connectionGuard: ExclusiveAccessGuard,
+  options: BatchSQLCommandOptions | undefined,
 ): Promise<QueryResult<Result>[]> =>
-  statements.run(() =>
-    withTimeouts(client, options?.timeouts, async () => {
-      const results: QueryResult<Result>[] = [];
+  connectionGuard.execute(async () => {
+    rejectSQLTimeouts(options?.timeouts);
+    const results: QueryResult<Result>[] = [];
 
-      for (let i = 0; i < sqls.length; i++) {
-        const result = await runStatement<Result>(
-          client,
-          sqls[i]!,
-          kind,
-          serializer,
-          options,
-        );
-        results.push(result);
+    for (let i = 0; i < sqls.length; i++) {
+      const result = await runStatement<Result>(
+        client,
+        sqls[i]!,
+        kind,
+        serializer,
+        options,
+      );
+      results.push(result);
 
-        if (
-          kind === 'command' &&
-          options?.assertChanges &&
-          (result.rowCount ?? 0) === 0
-        )
-          throw new BatchCommandNoChangesError(i);
-      }
+      if (
+        kind === 'command' &&
+        options?.assertChanges &&
+        (result.rowCount ?? 0) === 0
+      )
+        throw new BatchCommandNoChangesError(i);
+    }
 
-      return results;
-    }),
-  );
+    return results;
+  });
 
 export const duckdbSQLExecutor = ({
   serializer,
-  statements,
+  connectionGuard,
 }: {
   serializer: JSONSerializer;
-  statements: DuckDBRunningStatements;
+  connectionGuard: ExclusiveAccessGuard;
 }): DuckDBSQLExecutor => ({
   driverType: DuckDBDriverType,
   explain: async (client, sql, options) => {
@@ -192,7 +158,7 @@ export const duckdbSQLExecutor = ({
       [SQL`EXPLAIN (FORMAT json) ${sql}`],
       'query',
       serializer,
-      statements,
+      connectionGuard,
       options,
     );
     return parseDuckDBQueryPlan(result!.rows);
@@ -200,7 +166,7 @@ export const duckdbSQLExecutor = ({
   query: async <Result extends QueryResultRow = QueryResultRow>(
     client: DuckDBClient,
     sql: SQL,
-    options?: SQLQueryOptions<DuckDBTimeouts>,
+    options?: SQLQueryOptions,
   ) =>
     (
       await runStatements<Result>(
@@ -208,27 +174,27 @@ export const duckdbSQLExecutor = ({
         [sql],
         'query',
         serializer,
-        statements,
+        connectionGuard,
         options,
       )
     )[0]!,
   batchQuery: <Result extends QueryResultRow = QueryResultRow>(
     client: DuckDBClient,
     sqls: SQL[],
-    options?: SQLQueryOptions<DuckDBTimeouts>,
+    options?: SQLQueryOptions,
   ) =>
     runStatements<Result>(
       client,
       sqls,
       'query',
       serializer,
-      statements,
+      connectionGuard,
       options,
     ),
   command: async <Result extends QueryResultRow = QueryResultRow>(
     client: DuckDBClient,
     sql: SQL,
-    options?: BatchSQLCommandOptions<DuckDBTimeouts>,
+    options?: BatchSQLCommandOptions,
   ) =>
     (
       await runStatements<Result>(
@@ -236,21 +202,21 @@ export const duckdbSQLExecutor = ({
         [sql],
         'command',
         serializer,
-        statements,
+        connectionGuard,
         options,
       )
     )[0]!,
   batchCommand: <Result extends QueryResultRow = QueryResultRow>(
     client: DuckDBClient,
     sqls: SQL[],
-    options?: BatchSQLCommandOptions<DuckDBTimeouts>,
+    options?: BatchSQLCommandOptions,
   ) =>
     runStatements<Result>(
       client,
       sqls,
       'command',
       serializer,
-      statements,
+      connectionGuard,
       options,
     ),
   formatter: duckdbFormatter,

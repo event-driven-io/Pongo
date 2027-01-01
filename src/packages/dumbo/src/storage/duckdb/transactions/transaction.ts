@@ -2,14 +2,18 @@ import {
   databaseTransaction,
   executeInNestedTransaction,
   InvalidOperationError,
+  rejectSQLTimeouts,
   sqlExecutor,
 } from '../../../core';
 import type {
+  AbortContext,
   DatabaseTransaction,
   DatabaseTransactionOptions,
   DbClientTransactionContext,
   JSONSerializer,
+  TransactionResult,
 } from '../../../core';
+import type { ExclusiveAccessGuard } from '../../../core/taskProcessing';
 import {
   DuckDBDriverType,
   type DuckDBClient,
@@ -19,24 +23,29 @@ import {
   isAbortedTransactionError,
   mapDuckDBError,
 } from '../errors/errorMapper';
-import {
-  duckdbSQLExecutor,
-  type DuckDBRunningStatements,
-} from '../execute/execute';
+import { duckdbSQLExecutor } from '../execute/execute';
 import {
   restoreTimeouts,
   setTimeouts,
-  withTimeouts,
   type DuckDBTimeouts,
 } from '../execute/timeouts';
 
 export type DuckDBTransactionOptions =
   DatabaseTransactionOptions<DuckDBTimeouts>;
 
-export type DuckDBTransaction = DatabaseTransaction<
+export interface DuckDBTransaction extends DatabaseTransaction<
   DuckDBConnection,
   DuckDBTransactionOptions
->;
+> {
+  withTransaction<Result = never>(
+    this: void,
+    handle: (
+      transaction: DuckDBTransaction,
+      context: AbortContext,
+    ) => Promise<TransactionResult<Result> | Result>,
+    options?: DatabaseTransactionOptions,
+  ): Promise<Result>;
+}
 
 const runTransactionStatement = async (
   client: Promise<DuckDBClient>,
@@ -88,7 +97,7 @@ export const duckdbTransaction =
   (
     connection: () => DuckDBConnection,
     serializer: JSONSerializer,
-    statements: DuckDBRunningStatements,
+    connectionGuard: ExclusiveAccessGuard,
     beforeBegin: (client: Promise<DuckDBClient>) => Promise<void>,
   ) =>
   (
@@ -122,7 +131,7 @@ export const duckdbTransaction =
     const lifecycle = databaseTransaction(
       {
         begin: () =>
-          statements.run(async () => {
+          connectionGuard.execute(async () => {
             await beforeBegin(client);
             previousTimeout = await setTimeouts(await client, options.timeouts);
             try {
@@ -137,9 +146,10 @@ export const duckdbTransaction =
               throw error;
             }
           }),
-        commit: () => statements.run(() => restoringTimeouts(commitOrRollBack)),
+        commit: () =>
+          connectionGuard.execute(() => restoringTimeouts(commitOrRollBack)),
         rollback: () =>
-          statements.run(() =>
+          connectionGuard.execute(() =>
             restoringTimeouts(() =>
               runTransactionStatement(client, 'ROLLBACK'),
             ),
@@ -158,18 +168,13 @@ export const duckdbTransaction =
       begin: lifecycle.begin,
       commit: lifecycle.commit,
       rollback: lifecycle.rollback,
-      execute: sqlExecutor(duckdbSQLExecutor({ serializer, statements }), {
+      execute: sqlExecutor(duckdbSQLExecutor({ serializer, connectionGuard }), {
         connect: () => client,
       }),
-      withTransaction: (handle, nestedOptions) =>
-        executeInNestedTransaction(
-          transaction,
-          async (nested, nestedContext) =>
-            withTimeouts(await client, nestedOptions?.timeouts, () =>
-              handle(nested, nestedContext),
-            ),
-          nestedOptions,
-        ),
+      withTransaction: async (handle, nestedOptions) => {
+        rejectSQLTimeouts(nestedOptions?.timeouts);
+        return executeInNestedTransaction(transaction, handle, nestedOptions);
+      },
       _transactionOptions: { ...options, allowNestedTransactions },
     };
 

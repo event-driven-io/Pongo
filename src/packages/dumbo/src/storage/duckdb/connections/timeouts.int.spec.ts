@@ -55,21 +55,6 @@ describe('DuckDB timeout options', () => {
 
   afterEach(() => pool.close({ force: true }));
 
-  it('applies pool defaults and restores them after a query override', async () => {
-    assert.equal(await timeoutOf(pool), 4000);
-    assert.equal(
-      (
-        await single(
-          pool.execute.query<{ timeout: number }>(timeoutSQL, {
-            timeouts: { statementMS: 1000 },
-          }),
-        )
-      ).timeout,
-      1000,
-    );
-    assert.equal(await timeoutOf(pool), 4000);
-  });
-
   it('applies pool defaults to each connection', async () => {
     const several = duckdbPool({
       fileName: ':memory:',
@@ -91,47 +76,29 @@ describe('DuckDB timeout options', () => {
 
   it('cancels a query that runs longer and keeps the connection usable', async () => {
     await assert.rejects(
-      pool.execute.query(slowQuery, { timeouts: { statementMS: 50 } }),
+      pool.withConnection(({ execute }) => execute.query(slowQuery), {
+        timeouts: { statementMS: 50 },
+      }),
       QueryCanceledError,
     );
     assert.equal(await timeoutOf(pool), 4000);
   });
 
   it('turns the timeout off with zero', async () => {
-    const { timeout } = await single(
-      pool.execute.query<{ timeout: number }>(timeoutSQL, {
-        timeouts: { statementMS: 0 },
-      }),
-    );
-    assert.equal(timeout, 0);
-  });
-
-  it('applies the timeout to a batch and restores it after the batch', async () => {
-    const results = await pool.execute.batchQuery([timeoutSQL, timeoutSQL], {
-      timeouts: { statementMS: 50 },
-    });
-    assert.deepEqual(
-      results.map(({ rows }) => rows),
-      [[{ timeout: 50 }], [{ timeout: 50 }]],
+    await pool.withConnection(
+      async (connection) => assert.equal(await timeoutOf(connection), 0),
+      { timeouts: { statementMS: 0 } },
     );
     assert.equal(await timeoutOf(pool), 4000);
   });
 
-  it('preserves connection and transaction scopes around a nested query override', async () => {
+  it('keeps the timeout of a connection around a transaction with its own', async () => {
     await pool.withConnection(
       async (connection) => {
         assert.equal(await timeoutOf(connection), 500);
         await connection.withTransaction(
-          async (transaction) => {
-            assert.equal(await timeoutOf(transaction), 3000);
-            const { timeout } = await single(
-              transaction.execute.query<{ timeout: number }>(timeoutSQL, {
-                timeouts: { statementMS: 20 },
-              }),
-            );
-            assert.equal(timeout, 20);
-            assert.equal(await timeoutOf(transaction), 3000);
-          },
+          async (transaction) =>
+            assert.equal(await timeoutOf(transaction), 3000),
           { timeouts: { statementMS: 3000 } },
         );
         assert.equal(await timeoutOf(connection), 500);
@@ -141,24 +108,85 @@ describe('DuckDB timeout options', () => {
     assert.equal(await timeoutOf(pool), 4000);
   });
 
-  it('gives each of parallel queries on one connection its own timeout', async () => {
-    await pool.withConnection(async ({ execute }) => {
-      const wanted = [10, undefined, 20, undefined, 30, 40, undefined];
-      const results = await Promise.all(
-        wanted.map((statementMS) =>
-          single(
-            execute.query<{ timeout: number }>(timeoutSQL, {
-              timeouts: { statementMS },
-            }),
-          ),
-        ),
-      );
-      assert.deepEqual(
-        results.map(({ timeout }) => timeout),
-        wanted.map((statementMS) => statementMS ?? 4000),
-      );
-    });
+  it('applies the timeouts of a connection until it is closed', async () => {
+    const connection = await pool.connection({ timeouts: { statementMS: 50 } });
+    assert.equal(await timeoutOf(connection), 50);
+    await connection.close();
     assert.equal(await timeoutOf(pool), 4000);
+  });
+
+  it('does not touch the next user of a connection that is closed twice', async () => {
+    const first = await pool.connection({ timeouts: { statementMS: 50 } });
+    await first.close();
+    const second = await pool.connection({ timeouts: { statementMS: 60 } });
+    await first.close();
+    assert.equal(await timeoutOf(second), 60);
+    await second.close();
+  });
+
+  it('gives the connection back when its timeouts are refused', async () => {
+    for (let attempt = 0; attempt < 2; attempt++)
+      await assert.rejects(
+        pool.connection({ timeouts: { statementMS: -1 } }),
+        InvalidOperationError,
+      );
+    assert.equal(await timeoutOf(pool), 4000);
+  });
+
+  it('refuses timeouts for a single query, command or batch', async () => {
+    const options = { timeouts: { statementMS: 50 } };
+    const refusesIn = async ({ execute }: Pick<DuckDBPool, 'execute'>) => {
+      await assert.rejects(
+        // @ts-expect-error the timeout belongs to the whole connection
+        execute.query(SQL`SELECT 1`, options),
+        InvalidOperationError,
+      );
+      await assert.rejects(
+        // @ts-expect-error the timeout belongs to the whole connection
+        execute.command(SQL`SELECT 1`, options),
+        InvalidOperationError,
+      );
+      await assert.rejects(
+        // @ts-expect-error the timeout belongs to the whole connection
+        execute.batchQuery([SQL`SELECT 1`], options),
+        InvalidOperationError,
+      );
+      await assert.rejects(
+        // @ts-expect-error the timeout belongs to the whole connection
+        execute.batchCommand([SQL`SELECT 1`], options),
+        InvalidOperationError,
+      );
+      await assert.rejects(
+        // @ts-expect-error the timeout belongs to the whole connection
+        execute.explain(SQL`SELECT 1`, options),
+        InvalidOperationError,
+      );
+    };
+
+    await refusesIn(pool);
+    await pool.withConnection(refusesIn);
+    await pool.withTransaction(refusesIn);
+  });
+
+  it('refuses timeouts for a nested transaction', async () => {
+    const options = { timeouts: { statementMS: 20 } };
+    await assert.rejects(
+      pool.withTransaction(
+        (transaction) =>
+          // @ts-expect-error the timeout belongs to the whole connection
+          transaction.withTransaction(() => Promise.resolve(), options),
+        { allowNestedTransactions: true },
+      ),
+      InvalidOperationError,
+    );
+    await assert.rejects(
+      pool.withTransaction(
+        ({ connection }) =>
+          connection.withTransaction(() => Promise.resolve(), options),
+        { allowNestedTransactions: true },
+      ),
+      InvalidOperationError,
+    );
   });
 
   it('applies scope timeouts to a pool created from an existing connection', async () => {
@@ -167,6 +195,13 @@ describe('DuckDB timeout options', () => {
         async (scoped) => assert.equal(await timeoutOf(scoped), 50),
         { timeouts: { statementMS: 50 } },
       );
+      assert.equal(await timeoutOf(connection), 4000);
+
+      const scoped = await duckdbPool({ connection }).connection({
+        timeouts: { statementMS: 60 },
+      });
+      assert.equal(await timeoutOf(scoped), 60);
+      await scoped.close();
       assert.equal(await timeoutOf(connection), 4000);
     });
   });
@@ -191,72 +226,28 @@ describe('DuckDB timeout options', () => {
     }
   });
 
-  it.each(['transaction', 'connection'] as const)(
-    'restores the outer timeout after a nested override through the %s',
-    async (source) => {
-      await pool.withTransaction(
-        async (transaction) => {
-          const factory =
-            source === 'transaction' ? transaction : transaction.connection;
-          await factory.withTransaction(
-            async (nested) => assert.equal(await timeoutOf(nested), 20),
-            { timeouts: { statementMS: 20 } },
-          );
-          assert.equal(await timeoutOf(transaction), 100);
-        },
-        { allowNestedTransactions: true, timeouts: { statementMS: 100 } },
-      );
-    },
-  );
-
-  const failing = { statementMS: 20 };
-
   it.each([
-    {
-      place: 'a query in a transaction',
-      run: () =>
-        pool.withTransaction(({ execute }) =>
-          execute.query(slowQuery, { timeouts: failing }),
-        ),
-    },
     {
       place: 'a transaction',
       run: () =>
         pool.withTransaction(({ execute }) => execute.query(slowQuery), {
-          timeouts: failing,
+          timeouts: { statementMS: 20 },
         }),
-    },
-    {
-      place: 'a nested transaction',
-      run: () =>
-        pool.withTransaction(
-          (transaction) =>
-            transaction.withTransaction(
-              ({ execute }) => execute.query(slowQuery),
-              { timeouts: failing },
-            ),
-          { allowNestedTransactions: true },
-        ),
-    },
-    {
-      place: 'a query in a transaction with its own timeout',
-      run: () =>
-        pool.withTransaction(
-          ({ execute }) => execute.query(slowQuery, { timeouts: failing }),
-          { timeouts: { statementMS: 3000 } },
-        ),
     },
     {
       place: 'a transaction started with SQL',
       run: () =>
-        pool.withConnection(async ({ execute }) => {
-          await execute.command(SQL`BEGIN TRANSACTION`);
-          try {
-            await execute.query(slowQuery, { timeouts: failing });
-          } finally {
-            await execute.command(SQL`ROLLBACK`);
-          }
-        }),
+        pool.withConnection(
+          async ({ execute }) => {
+            await execute.command(SQL`BEGIN TRANSACTION`);
+            try {
+              await execute.query(slowQuery);
+            } finally {
+              await execute.command(SQL`ROLLBACK`);
+            }
+          },
+          { timeouts: { statementMS: 20 } },
+        ),
     },
   ])(
     'restores the pool default after $place ran out of time',
@@ -289,16 +280,25 @@ describe('DuckDB timeout options', () => {
     assert.equal(await timeoutOf(pool), 4000);
   });
 
-  it('puts the timeout of a provided client back when the pool closes', async () => {
-    const client = await connectClient();
-    await client.run('SET SESSION max_execution_time = 700');
-    const provided = duckdbPool({ client, timeouts: { statementMS: 75 } });
+  it('applies the migration timeout when only the history is read', async () => {
+    const migrator = (timeouts: { statementMS: number }) =>
+      schemaComponentMigrator({
+        pool,
+        component: schemaComponent('numbers', {
+          migrations: () => [
+            sqlMigration('create', [SQL`CREATE TABLE numbers (id INTEGER)`]),
+          ],
+        }),
+        timeouts,
+      });
+    await migrator({ statementMS: 30_000 }).migrate();
 
-    assert.equal(await timeoutOf(provided), 75);
-    await provided.close();
-
-    assert.equal(await clientTimeout(client), 700);
-    client.closeSync();
+    await migrator({ statementMS: 30_000 }).ensureMigrated();
+    await assert.rejects(
+      migrator({ statementMS: -1 }).ensureMigrated(),
+      InvalidOperationError,
+    );
+    assert.equal(await timeoutOf(pool), 4000);
   });
 
   it('keeps the timeout a provided client already has', async () => {
@@ -306,28 +306,16 @@ describe('DuckDB timeout options', () => {
     await client.run('SET SESSION max_execution_time = 700');
     const provided = duckdbPool({ client });
 
-    await provided.execute.query(SQL`SELECT 1`, {
-      timeouts: { statementMS: 50 },
-    });
+    await provided.withConnection(
+      async (connection) => assert.equal(await timeoutOf(connection), 50),
+      { timeouts: { statementMS: 50 } },
+    );
     await provided.withTransaction(
       async (transaction) => assert.equal(await timeoutOf(transaction), 60),
       { timeouts: { statementMS: 60 } },
     );
 
     assert.equal(await clientTimeout(client), 700);
-    client.closeSync();
-  });
-
-  it('applies the timeout to a provided client once its failed transaction is rolled back', async () => {
-    const client = await connectClient();
-    await client.run('BEGIN TRANSACTION');
-    await assert.rejects(client.run("SELECT error('failed')"));
-    const provided = duckdbPool({ client, timeouts: { statementMS: 75 } });
-
-    await assert.rejects(timeoutOf(provided), InvalidOperationError);
-    await client.run('ROLLBACK');
-
-    assert.equal(await timeoutOf(provided), 75);
     client.closeSync();
   });
 
@@ -340,7 +328,7 @@ describe('DuckDB timeout options', () => {
         InvalidOperationError,
       );
       await assert.rejects(
-        pool.execute.query(SQL`SELECT 1`, { timeouts }),
+        pool.withConnection(() => Promise.resolve(), { timeouts }),
         InvalidOperationError,
       );
       await assert.rejects(
@@ -374,11 +362,13 @@ describe('DuckDB timeout options', () => {
     const running = assert.rejects(
       closed.withTransaction(
         (transaction) =>
-          transaction.withTransaction(
-            ({ execute }) => execute.query(slowQuery),
-            { timeouts: { statementMS: 30_000 } },
+          transaction.withTransaction(({ execute }) =>
+            execute.query(slowQuery),
           ),
-        { allowNestedTransactions: true },
+        {
+          allowNestedTransactions: true,
+          timeouts: { statementMS: 30_000 },
+        },
       ),
       QueryCanceledError,
     );
@@ -389,7 +379,7 @@ describe('DuckDB timeout options', () => {
 
   it('rejects a lock timeout, which DuckDB does not have', async () => {
     await assert.rejects(
-      pool.execute.query(SQL`SELECT 1`, {
+      pool.withConnection(() => Promise.resolve(), {
         // @ts-expect-error DuckDB has only a statement timeout
         timeouts: { lockMS: 50 },
       }),
@@ -397,13 +387,25 @@ describe('DuckDB timeout options', () => {
     );
   });
 
-  it('rejects pool defaults for an existing connection', async () => {
+  it('rejects pool defaults for an existing connection or client', async () => {
     const client = await connectClient();
     const connection = duckdbConnection({ client, serializer: JSONSerializer });
+    const timeouts = { statementMS: 50 };
 
     assert.throws(
       // @ts-expect-error the connection already has its own defaults
-      () => duckdbPool({ connection, timeouts: { statementMS: 50 } }),
+      () => duckdbPool({ connection, timeouts }),
+      InvalidOperationError,
+    );
+    assert.throws(
+      // @ts-expect-error the client already has its own timeout
+      () => duckdbPool({ client, timeouts }),
+      InvalidOperationError,
+    );
+    assert.throws(
+      () =>
+        // @ts-expect-error the client already has its own timeout
+        duckdbConnection({ client, timeouts, serializer: JSONSerializer }),
       InvalidOperationError,
     );
     client.closeSync();

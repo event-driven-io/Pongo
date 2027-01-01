@@ -5,6 +5,7 @@ import type {
   JSONSerializationOptions,
 } from '../../../core';
 import {
+  Abort,
   createAmbientConnectionPool,
   createBoundedConnectionPool,
   JSONSerializer,
@@ -50,7 +51,7 @@ type DuckDBClientPoolOptions = {
   readonly?: never;
   maxConnections?: never;
   instanceOptions?: never;
-  timeouts?: DuckDBTimeouts | undefined;
+  timeouts?: never;
 } & JSONSerializationOptions;
 
 type DuckDBConnectionPoolOptions = {
@@ -119,6 +120,7 @@ const duckdbScopedConnection = async (
 ): Promise<DuckDBConnection> => {
   const client = await connection.open({ abort });
   const previous = await setTimeouts(client, timeouts);
+  let closing: Promise<void> | undefined;
   return {
     ...connection,
     _connectionOptions: {
@@ -128,7 +130,7 @@ const duckdbScopedConnection = async (
         timeouts,
       ),
     },
-    close: () => restoreTimeouts(client, previous),
+    close: () => (closing ??= restoreTimeouts(client, previous)),
   };
 };
 
@@ -150,13 +152,14 @@ export const duckdbPool = (options: DuckDBPoolOptions): DuckDBPool => {
   const serializer = options.serializer ?? JSONSerializer.from(options);
 
   if (options.client) {
-    const connection = duckdbConnection({
-      client: options.client,
-      serializer,
-      timeouts: options.timeouts,
-      transactionOptions: options.transactionOptions,
-    });
-    return { ...ambientConnectionPool(connection), close: connection.close };
+    rejectSQLTimeouts(options.timeouts);
+    return ambientConnectionPool(
+      duckdbConnection({
+        client: options.client,
+        serializer,
+        transactionOptions: options.transactionOptions,
+      }),
+    );
   }
 
   const instance = lazyInstance(options);
@@ -178,6 +181,25 @@ export const duckdbPool = (options: DuckDBPoolOptions): DuckDBPool => {
 
   return {
     ...pool,
+    connection: async (connectionOptions) => {
+      const pooled = await pool.connection({ abort: connectionOptions?.abort });
+      try {
+        const scoped = await duckdbScopedConnection(pooled, {
+          abort: Abort.from(connectionOptions),
+          timeouts: connectionOptions?.timeouts,
+        });
+        return {
+          ...scoped,
+          close: async () => {
+            await scoped.close();
+            await pooled.close();
+          },
+        };
+      } catch (error) {
+        await pooled.close();
+        throw error;
+      }
+    },
     withConnection: (handle, connectionOptions) =>
       pool.withConnection(
         (connection, context) =>

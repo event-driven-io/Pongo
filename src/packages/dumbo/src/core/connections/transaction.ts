@@ -306,7 +306,7 @@ export const executeInNestedTransaction = async <
     transaction: DatabaseTransactionType,
     context: AbortContext,
   ) => Promise<TransactionResult<Result> | Result>,
-  options?: TransactionOptionsType,
+  options?: NoInfer<TransactionOptionsType>,
   context?: AbortContext,
 ): Promise<Result> => {
   const resolvedOptions = Object.assign(

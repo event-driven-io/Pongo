@@ -592,7 +592,7 @@ describe('DuckDB transactions', () => {
           await assertNextTransactionWorks(pool, []);
         }));
 
-      it('applies the timeouts of withTransaction until it ends', () =>
+      it('applies its timeouts until it ends', () =>
         withPool(async (pool) => {
           const timeoutOf = async ({ execute }: Pick<DuckDBPool, 'execute'>) =>
             (
@@ -601,18 +601,11 @@ describe('DuckDB transactions', () => {
               )
             ).rows[0]!.timeout;
           const transaction = pool.transaction({
-            allowNestedTransactions: true,
             timeouts: { statementMS: 3000 },
           });
           await transaction.begin();
-          await transaction.withTransaction(
-            async (nested) => {
-              assert.strictEqual(await timeoutOf(nested), 500);
-              await insert(nested, 1);
-            },
-            { timeouts: { statementMS: 500 } },
-          );
           assert.strictEqual(await timeoutOf(transaction), 3000);
+          await insert(transaction, 1);
           await transaction.commit();
 
           assert.strictEqual(await timeoutOf(pool), 0);
@@ -714,6 +707,41 @@ describe('DuckDB transactions', () => {
           controller.abort(new Error('left behind'));
 
           await assertNextTransactionWorks(pool, []);
+        }));
+
+      it('rolls back queries that were still running when another one failed', () =>
+        withPool(async (pool) => {
+          await assert.rejects(
+            pool.withTransaction(({ execute }) =>
+              Promise.all([
+                execute.query(SQL`SELECT error('failed')`),
+                ...[1, 2, 3].map((id) =>
+                  execute.command(SQL`INSERT INTO kept_rows VALUES (${id})`),
+                ),
+              ]),
+            ),
+          );
+
+          await assertNextTransactionWorks(pool, []);
+        }));
+
+      it('keeps a query that the previous user of its connection did not wait for', () =>
+        withPool(async (pool) => {
+          const left: Promise<unknown>[] = [];
+          await pool.withConnection(({ execute }) => {
+            left.push(
+              execute.command(SQL`INSERT INTO kept_rows VALUES (${1})`),
+            );
+            return Promise.resolve();
+          });
+          await assert.rejects(
+            pool.withTransaction(async () => {
+              await Promise.all(left);
+              throw new Error('failed');
+            }),
+          );
+
+          assert.deepStrictEqual(await keptRows(pool), [1]);
         }));
 
       it('runs statements called at the same time in the order of the calls', () =>

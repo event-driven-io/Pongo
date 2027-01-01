@@ -37,6 +37,7 @@ export type PgClientConnection = Connection<
     transaction: DatabaseTransaction<PgClientConnection, PgTransactionOptions>;
     connectionOptions: PgClientConnectionOptions;
     explain: PostgreSQLExplain;
+    queryTimeouts: PgTimeouts;
   }
 >;
 
@@ -51,6 +52,7 @@ export type PgPoolClientConnection = Connection<
     >;
     connectionOptions: PgPoolClientConnectionOptions;
     explain: PostgreSQLExplain;
+    queryTimeouts: PgTimeouts;
   }
 >;
 

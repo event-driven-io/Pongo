@@ -32,7 +32,7 @@ const sqlite = sqlite3Pool({
 
 ### PostgreSQL
 
-Queries, batches, `withConnection()`, transactions, and migrators also accept `timeouts`. Their values override the pool's values field by field. A transaction keeps its timeouts until it ends, and other overrides last for their call. Dumbo restores the pool's values before a connection goes back to the native pool, so pools with different timeouts can share one native pool. If the restore fails, Dumbo logs a warning and discards the connection.
+Queries, batches, `connection()`, `withConnection()`, transactions, and migrators also accept `timeouts`. Their values override the pool's values field by field. A transaction keeps its timeouts until it ends, a connection from `connection()` until it is closed, and other overrides last for their call. Dumbo restores the pool's values before a connection goes back to the native pool, so pools with different timeouts can share one native pool. If the restore fails, Dumbo logs a warning and discards the connection.
 
 ```ts
 await postgres.execute.query(SQL`SELECT * FROM users`, {
@@ -51,15 +51,24 @@ A lock timeout throws `LockNotAvailableError`, and a statement timeout throws `Q
 
 ### SQLite
 
-sqlite3 applies `busyMS` when the connection opens. All callers of a sqlite3 pool can share one connection, so `busyMS` is set on the pool or connection only. Passing `timeouts` to a sqlite3 query, `withConnection()`, transaction, or migrator throws `InvalidOperationError`.
+sqlite3 applies `busyMS` when the connection opens. All callers of a sqlite3 pool can share one connection, so `busyMS` is set on the pool or connection only. Passing `timeouts` to a sqlite3 query, `connection()`, `withConnection()`, transaction, or migrator throws `InvalidOperationError`.
 
 Cloudflare D1 and Durable Object SQLite have no timeout settings. Their types have no `timeouts` fields, and passing them throws `InvalidOperationError`.
 
 ### DuckDB
 
-`statementMS` works in the same places as on PostgreSQL: pools, connections, queries, batches, `withConnection()`, transactions, and migrators. A statement that runs longer throws `QueryCanceledError`, and in a transaction it also aborts the transaction. DuckDB has no lock timeout, so passing `lockMS` throws `InvalidOperationError`.
+DuckDB keeps the timeout on the whole connection, so you can set `statementMS` on pools, `connection()`, `withConnection()`, transactions, and migrators, but not on a single query, a batch, or a nested transaction. To limit one query, run it in `withConnection()`:
 
-A pool that uses your own `client` sets its timeout on that client when it is first used, and puts the client's own value back when the pool is closed.
+```ts
+await duckdb.withConnection(
+  ({ execute }) => execute.query(SQL`SELECT count(*) FROM events`),
+  { timeouts: { statementMS: 5_000 } },
+);
+```
+
+A statement that runs longer throws `QueryCanceledError`, and in a transaction it also aborts the transaction. DuckDB has no lock timeout, so passing `lockMS` throws `InvalidOperationError`.
+
+A pool that uses your own `client` has no `timeouts` option of its own. It keeps the timeout that the client already has.
 
 ### Other ways to set timeouts
 
@@ -157,7 +166,7 @@ A migrator is bound to one component and one history table. When either changes,
 - `lock`: the database lock taken while migrations run. On PostgreSQL, the default is an advisory lock.
 - `dryRun`, `ignoreMigrationHashMismatch`, `migrationTimeoutMS`, `lockTimeoutMS`: described below.
 
-`migrate()` also accepts `timeouts`, `execute`, `dryRun`, `ignoreMigrationHashMismatch`, `overrideMigrationHashes`, `migrationTimeoutMS`, and `lockTimeoutMS` per call. Pass `execute` to run the migrations in your own transaction, so they commit or roll back with it. Because your transaction can still roll back, the next call checks the database again.
+`migrate()` also accepts `timeouts`, `execute`, `dryRun`, `ignoreMigrationHashMismatch`, `overrideMigrationHashes`, `migrationTimeoutMS`, and `lockTimeoutMS` per call. Pass `execute` to run the migrations in your own transaction, so they commit or roll back with it. Because your transaction can still roll back, the next call checks the database again. On DuckDB, set the timeouts on that transaction, not on the migrator.
 
 ### Migration timeouts
 
@@ -272,7 +281,7 @@ See the [Pongo schema migration guide](../../docs/schema-migrations.md) for how 
 
 ## DuckDB
 
-Install `@duckdb/node-api` 2.0 or newer next to Dumbo and open a pool on a file or on `:memory:`:
+Install `@duckdb/node-api` 2.0.1 or newer next to Dumbo and open a pool on a file or on `:memory:`:
 
 ```ts
 import { duckdbPool } from '@event-driven-io/dumbo/duckdb';
@@ -305,6 +314,8 @@ const duckdb = duckdbPool({ fileName: 'app.duckdb', maxConnections: 7 });
 ```
 
 Each running query holds one of Node's worker threads, which file system calls also use. Node has 4 by default, so keep `maxConnections` below that number, or start Node with a higher `UV_THREADPOOL_SIZE`.
+
+A connection runs one statement at a time, in the order you started them. To run queries in parallel, call `duckdb.execute` directly, so each query gets its own connection. Inside `withConnection()` and transactions, queries share one connection, so `Promise.all` doesn't make them faster.
 
 To run everything on a connection you already have, pass a native DuckDB connection as `client`, or a Dumbo connection as `connection`. Closing the pool leaves it open. Use such a pool for one task at a time, because parallel requests would share its transaction. Open the file for it with `DuckDBInstance.fromCache`, as `fileName` does. `DuckDBInstance.create` opens a second instance, and the two lose each other's writes.
 

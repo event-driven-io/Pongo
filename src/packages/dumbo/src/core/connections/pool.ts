@@ -72,13 +72,26 @@ export const createAmbientConnectionPool = <
 ): ConnectionPool<ConnectionType> => {
   const { driverType, connection, getConnection } = options;
 
+  const scopedConnection = (
+    context: AbortContext,
+    timeouts: InferTimeoutsFromConnection<ConnectionType> | undefined,
+  ): Promise<ConnectionType> => {
+    if (timeouts !== undefined && getConnection)
+      return getConnection({ ...context, timeouts });
+    rejectSQLTimeouts(timeouts);
+    return Promise.resolve(
+      wrapPooledConnection(connection, () => Promise.resolve()),
+    );
+  };
+
   return createConnectionPool<ConnectionType>({
     driverType,
     getConnection: () => connection,
-    connection: (options) => {
+    connection: async (options) => {
       Abort.throwIfAborted(options);
-      return Promise.resolve(
-        wrapPooledConnection(connection, () => Promise.resolve()),
+      return scopedConnection(
+        { abort: Abort.from(options) },
+        options?.timeouts,
       );
     },
     execute: connection.execute,
@@ -102,8 +115,7 @@ export const createAmbientConnectionPool = <
         (scoped) => handle(scoped, { abort: Abort.from(options) }),
         {
           ...options,
-          connection: (context) =>
-            getConnection({ ...context, timeouts: options.timeouts }),
+          connection: (context) => scopedConnection(context, options.timeouts),
         },
       );
     },
@@ -162,14 +174,16 @@ export const createSingletonConnectionPool = <
 
   const result: ConnectionPool<ConnectionType> = {
     driverType,
-    connection: (connectionOptions) =>
-      executeIfOpen(
+    connection: async (connectionOptions) => {
+      rejectSQLTimeouts(connectionOptions?.timeouts);
+      return executeIfOpen(
         (context) =>
           getExistingOrNewConnection(context).then((conn) =>
             wrapPooledConnection(conn, () => Promise.resolve()),
           ),
         connectionOptions,
-      ),
+      );
+    },
     execute: (() => {
       const ambientExecutor = sqlExecutorInAmbientConnection({
         driverType,
@@ -285,6 +299,7 @@ export const createBoundedConnectionPool = <
   return {
     driverType,
     connection: async (connectionOptions) => {
+      rejectSQLTimeouts(connectionOptions?.timeouts);
       ensureOpen();
       const conn = await guardMaxConnections.acquire(connectionOptions);
       return wrapPooledConnection(conn, () =>
@@ -418,9 +433,18 @@ export const createConnectionPool = <ConnectionType extends AnyConnection>(
   const connection =
     'connection' in pool
       ? pool.connection
-      : (options?: WithConnectionOptions) => {
+      : (
+          options?: WithConnectionOptions<
+            InferTimeoutsFromConnection<ConnectionType>
+          >,
+        ) => {
           Abort.throwIfAborted(options);
-          return Promise.resolve(getConnection({ abort: Abort.from(options) }));
+          return Promise.resolve(
+            getConnection({
+              abort: Abort.from(options),
+              timeouts: options?.timeouts,
+            }),
+          );
         };
 
   const withConnection =

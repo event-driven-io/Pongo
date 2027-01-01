@@ -78,12 +78,10 @@ export const pgNativePool = (
       ...(transactionOptions ? { transactionOptions } : {}),
     });
 
-  const open = () => Promise.resolve(getConnection());
   const close = () => endPgPool({ connectionString, database });
 
   return createConnectionPool({
     driverType: PgDriverType,
-    connection: open,
     close,
     getConnection,
   });
@@ -193,12 +191,10 @@ export const pgAmbientClientPool = (
     });
   };
 
-  const open = () => Promise.resolve(getConnection());
   const close = () => Promise.resolve();
 
   return createConnectionPool({
     driverType: PgDriverType,
-    connection: open,
     close,
     getConnection,
   });
@@ -219,12 +215,10 @@ export const pgAmbientPoolClientPool = (
       ...(transactionOptions ? { transactionOptions } : {}),
     });
 
-  const open = () => Promise.resolve(getConnection());
   const close = () => Promise.resolve();
 
   return createConnectionPool({
     driverType: PgDriverType,
-    connection: open,
     close,
     getConnection,
   });
