@@ -1,9 +1,14 @@
 import { DuckDBInstance } from '@duckdb/node-api';
-import type { ConnectionPool, JSONSerializationOptions } from '../../../core';
+import type {
+  AbortContext,
+  ConnectionPool,
+  JSONSerializationOptions,
+} from '../../../core';
 import {
   createAmbientConnectionPool,
   createBoundedConnectionPool,
   JSONSerializer,
+  mergeSQLTimeouts,
   rejectSQLTimeouts,
 } from '../../../core';
 import {
@@ -11,8 +16,14 @@ import {
   DuckDBDriverType,
   type DuckDBClient,
   type DuckDBConnection,
+  type DuckDBTimeouts,
 } from '../connections/connection';
 import { mapDuckDBError } from '../errors/errorMapper';
+import {
+  restoreTimeouts,
+  setTimeouts,
+  validateDuckDBTimeouts,
+} from '../execute/timeouts';
 import type { DuckDBTransactionOptions } from '../transactions/transaction';
 
 type DuckDBInstancePoolOptions = {
@@ -20,7 +31,7 @@ type DuckDBInstancePoolOptions = {
   readonly?: boolean;
   maxConnections?: number;
   instanceOptions?: Record<string, string>;
-  timeouts?: never;
+  timeouts?: DuckDBTimeouts | undefined;
   serializer?: JSONSerializer;
   transactionOptions?: DuckDBTransactionOptions;
   client?: never;
@@ -36,7 +47,7 @@ type DuckDBClientPoolOptions = {
   readonly?: never;
   maxConnections?: never;
   instanceOptions?: never;
-  timeouts?: never;
+  timeouts?: DuckDBTimeouts | undefined;
 } & JSONSerializationOptions;
 
 type DuckDBConnectionPoolOptions = {
@@ -98,26 +109,51 @@ const lazyInstance = (options: DuckDBInstancePoolOptions) => {
 
 const DefaultDuckDBMaxConnections = 3;
 
-export const duckdbPool = (options: DuckDBPoolOptions): DuckDBPool => {
-  rejectSQLTimeouts(options.timeouts);
+const duckdbScopedConnection = async (
+  connection: DuckDBConnection,
+  { abort, timeouts }: AbortContext & { timeouts?: DuckDBTimeouts | undefined },
+): Promise<DuckDBConnection> => {
+  const client = await connection.open({ abort });
+  const previous = await setTimeouts(client, timeouts);
+  return {
+    ...connection,
+    _connectionOptions: {
+      ...connection._connectionOptions,
+      timeouts: mergeSQLTimeouts(
+        connection._connectionOptions.timeouts,
+        timeouts,
+      ),
+    },
+    close: () => restoreTimeouts(client, previous),
+  };
+};
 
-  if (options.connection)
-    return createAmbientConnectionPool<DuckDBConnection>({
-      driverType: DuckDBDriverType,
-      connection: options.connection,
-    });
+const ambientConnectionPool = (connection: DuckDBConnection): DuckDBPool =>
+  createAmbientConnectionPool<DuckDBConnection>({
+    driverType: DuckDBDriverType,
+    connection,
+    getConnection: (context) => duckdbScopedConnection(connection, context),
+  });
+
+export const duckdbPool = (options: DuckDBPoolOptions): DuckDBPool => {
+  if (options.connection) {
+    rejectSQLTimeouts(options.timeouts);
+    return ambientConnectionPool(options.connection);
+  }
+
+  validateDuckDBTimeouts(options.timeouts);
 
   const serializer = options.serializer ?? JSONSerializer.from(options);
 
-  if (options.client)
-    return createAmbientConnectionPool<DuckDBConnection>({
-      driverType: DuckDBDriverType,
-      connection: duckdbConnection({
-        client: options.client,
-        serializer,
-        transactionOptions: options.transactionOptions,
-      }),
+  if (options.client) {
+    const connection = duckdbConnection({
+      client: options.client,
+      serializer,
+      timeouts: options.timeouts,
+      transactionOptions: options.transactionOptions,
     });
+    return { ...ambientConnectionPool(connection), close: connection.close };
+  }
 
   const instance = lazyInstance(options);
 
@@ -128,6 +164,7 @@ export const duckdbPool = (options: DuckDBPoolOptions): DuckDBPool => {
       const connection = duckdbConnection({
         connect: async () => (await instance.get()).connect(),
         serializer,
+        timeouts: options.timeouts,
         transactionOptions: options.transactionOptions,
       });
       await connection.open(context);
@@ -137,6 +174,15 @@ export const duckdbPool = (options: DuckDBPoolOptions): DuckDBPool => {
 
   return {
     ...pool,
+    withConnection: (handle, connectionOptions) =>
+      pool.withConnection(
+        (connection, context) =>
+          ambientConnectionPool(connection).withConnection(handle, {
+            ...connectionOptions,
+            ...context,
+          }),
+        { abort: connectionOptions?.abort },
+      ),
     transaction: (transactionOptions) =>
       pool.transaction({
         ...options.transactionOptions,

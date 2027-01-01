@@ -2,7 +2,6 @@ import {
   databaseTransaction,
   executeInNestedTransaction,
   InvalidOperationError,
-  rejectSQLTimeouts,
   sqlExecutor,
 } from '../../../core';
 import type {
@@ -24,8 +23,15 @@ import {
   duckdbSQLExecutor,
   type DuckDBRunningStatements,
 } from '../execute/execute';
+import {
+  restoreTimeouts,
+  setTimeouts,
+  withTimeouts,
+  type DuckDBTimeouts,
+} from '../execute/timeouts';
 
-export type DuckDBTransactionOptions = DatabaseTransactionOptions;
+export type DuckDBTransactionOptions =
+  DatabaseTransactionOptions<DuckDBTimeouts>;
 
 export type DuckDBTransaction = DatabaseTransaction<
   DuckDBConnection,
@@ -91,6 +97,18 @@ export const duckdbTransaction =
     const { options, client } = context;
     const allowNestedTransactions = options.allowNestedTransactions ?? false;
 
+    let previousTimeout: Awaited<ReturnType<typeof setTimeouts>>;
+
+    const restoringTimeouts = async (
+      run: () => Promise<void>,
+    ): Promise<void> => {
+      try {
+        await run();
+      } finally {
+        await restoreTimeouts(await client, previousTimeout);
+      }
+    };
+
     const commitOrRollBack = async () => {
       try {
         await ensureNotAborted(client);
@@ -103,18 +121,29 @@ export const duckdbTransaction =
 
     const lifecycle = databaseTransaction(
       {
-        begin: async () => {
-          rejectSQLTimeouts(options.timeouts);
-          await beforeBegin(client);
-          await runTransactionStatement(
-            client,
-            options.readonly
-              ? 'BEGIN TRANSACTION READ ONLY'
-              : 'BEGIN TRANSACTION',
-          );
-        },
-        commit: commitOrRollBack,
-        rollback: () => runTransactionStatement(client, 'ROLLBACK'),
+        begin: () =>
+          statements.run(async () => {
+            await beforeBegin(client);
+            previousTimeout = await setTimeouts(await client, options.timeouts);
+            try {
+              await runTransactionStatement(
+                client,
+                options.readonly
+                  ? 'BEGIN TRANSACTION READ ONLY'
+                  : 'BEGIN TRANSACTION',
+              );
+            } catch (error) {
+              await restoreTimeouts(await client, previousTimeout);
+              throw error;
+            }
+          }),
+        commit: () => statements.run(() => restoringTimeouts(commitOrRollBack)),
+        rollback: () =>
+          statements.run(() =>
+            restoringTimeouts(() =>
+              runTransactionStatement(client, 'ROLLBACK'),
+            ),
+          ),
       },
       {
         abort: options.abort,
@@ -132,10 +161,15 @@ export const duckdbTransaction =
       execute: sqlExecutor(duckdbSQLExecutor({ serializer, statements }), {
         connect: () => client,
       }),
-      withTransaction: async (handle, nestedOptions) => {
-        rejectSQLTimeouts(nestedOptions?.timeouts);
-        return executeInNestedTransaction(transaction, handle, nestedOptions);
-      },
+      withTransaction: (handle, nestedOptions) =>
+        executeInNestedTransaction(
+          transaction,
+          async (nested, nestedContext) =>
+            withTimeouts(await client, nestedOptions?.timeouts, () =>
+              handle(nested, nestedContext),
+            ),
+          nestedOptions,
+        ),
       _transactionOptions: { ...options, allowNestedTransactions },
     };
 

@@ -592,24 +592,6 @@ describe('DuckDB transactions', () => {
           await assertNextTransactionWorks(pool, []);
         }));
 
-      it('rejects timeouts in withTransaction', () =>
-        withPool(async (pool) => {
-          const transaction = pool.transaction({
-            allowNestedTransactions: true,
-          });
-          await assert.rejects(
-            transaction.withTransaction(
-              () => Promise.resolve(),
-              // @ts-expect-error DuckDB has no timeouts
-              { timeouts: { statementMS: 50 } },
-            ),
-            InvalidOperationError,
-          );
-          await transaction.rollback();
-
-          await assertNextTransactionWorks(pool, []);
-        }));
-
       it('can begin after its withTransaction was refused', () =>
         withPool(async (pool) => {
           const transaction = pool.transaction();
@@ -705,6 +687,25 @@ describe('DuckDB transactions', () => {
           controller.abort(new Error('left behind'));
 
           await assertNextTransactionWorks(pool, []);
+        }));
+
+      it('runs statements called at the same time in the order of the calls', () =>
+        withPool(async (pool) => {
+          const ids = Array.from({ length: 30 }, (_, id) => id);
+          await pool.withTransaction(({ execute }) =>
+            Promise.all(
+              ids.map((id) =>
+                execute.command(
+                  SQL`INSERT INTO kept_rows SELECT count(*) * 100 + ${id} FROM kept_rows`,
+                ),
+              ),
+            ),
+          );
+
+          assert.deepStrictEqual(
+            await keptRows(pool),
+            ids.map((id) => id * 101),
+          );
         }));
 
       it('includes a query made before begin has finished', () =>

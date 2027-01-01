@@ -48,6 +48,7 @@ import type {
   SQLite3DriverType,
 } from '../../storage/sqlite/sqlite3';
 import { sqlite3DumboDriver } from '../../storage/sqlite/sqlite3';
+import type { duckdbPool, DuckDBTimeouts } from '../../storage/duckdb';
 import type { D1Connection } from '../../storage/sqlite/d1';
 import type { CloudflareDurableObjectSQLiteConnection } from '../../storage/sqlite/durableObject';
 import type {
@@ -314,6 +315,42 @@ describe('driver-specific timeout options', () => {
     expectTypeOf<{
       timeouts: { statementMS: number };
     }>().not.toExtend<MigrationOptions>();
+  });
+
+  it('gives DuckDB a statement timeout on the real pool, connection, transaction, and migrator', () => {
+    type Pool = ReturnType<typeof duckdbPool>;
+    type PoolOptions = Parameters<typeof duckdbPool>[0];
+    type QueryOptions = NonNullable<Parameters<Pool['execute']['query']>[1]>;
+    type ConnectionOptions = NonNullable<Parameters<Pool['withConnection']>[1]>;
+    type TransactionOptions = NonNullable<
+      Parameters<Pool['withTransaction']>[1]
+    >;
+    const migrator = (pool: Pool) =>
+      schemaComponentMigrator({ pool, component });
+    expectTypeOf(migrator).toBeFunction();
+    type MigrationOptions = NonNullable<
+      Parameters<ReturnType<typeof migrator>['migrate']>[0]
+    >;
+
+    expectTypeOf<QueryOptions['timeouts']>().toEqualTypeOf<
+      DuckDBTimeouts | undefined
+    >();
+    expectTypeOf<ConnectionOptions['timeouts']>().toEqualTypeOf<
+      DuckDBTimeouts | undefined
+    >();
+    expectTypeOf<TransactionOptions['timeouts']>().toEqualTypeOf<
+      DuckDBTimeouts | undefined
+    >();
+    expectTypeOf<MigrationOptions['timeouts']>().toEqualTypeOf<
+      DuckDBTimeouts | undefined
+    >();
+    expectTypeOf<{
+      fileName: string;
+      timeouts: { statementMS: number };
+    }>().toExtend<PoolOptions>();
+    expectTypeOf<{
+      timeouts: { lockMS: number };
+    }>().not.toExtend<QueryOptions>();
   });
 
   it('preserves driver timeouts when creating pools through dumbo', () => {

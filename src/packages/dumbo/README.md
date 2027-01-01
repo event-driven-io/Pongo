@@ -10,9 +10,10 @@ Pools and connections accept a `timeouts` option, next to `transactionOptions`. 
 | ------------------------- | ------------- | --------------------------------------------------------------- |
 | PostgreSQL (`pg`)         | `statementMS` | `statement_timeout`: each statement's time, lock waits included |
 | PostgreSQL (`pg`)         | `lockMS`      | `lock_timeout`: each wait for a lock                            |
+| DuckDB                    | `statementMS` | `max_execution_time`: each statement's time                     |
 | Native SQLite (`sqlite3`) | `busyMS`      | `busy_timeout`: how long to retry while the database is locked  |
 
-Values are integers from 0 to 2147483647 milliseconds. On PostgreSQL, 0 turns the timeout off. On SQLite, 0 turns retries off, so a locked database fails at once.
+Values are integers from 0 to 2147483647 milliseconds. On PostgreSQL and DuckDB, 0 turns the timeout off. On SQLite, 0 turns retries off, so a locked database fails at once.
 
 ```ts
 import { pgPool } from '@event-driven-io/dumbo/pg';
@@ -52,7 +53,13 @@ A lock timeout throws `LockNotAvailableError`, and a statement timeout throws `Q
 
 sqlite3 applies `busyMS` when the connection opens. All callers of a sqlite3 pool can share one connection, so `busyMS` is set on the pool or connection only. Passing `timeouts` to a sqlite3 query, `withConnection()`, transaction, or migrator throws `InvalidOperationError`.
 
-Cloudflare D1, Durable Object SQLite and DuckDB have no timeout settings. Their types have no `timeouts` fields, and passing them throws `InvalidOperationError`.
+Cloudflare D1 and Durable Object SQLite have no timeout settings. Their types have no `timeouts` fields, and passing them throws `InvalidOperationError`.
+
+### DuckDB
+
+`statementMS` works in the same places as on PostgreSQL: pools, connections, queries, batches, `withConnection()`, transactions, and migrators. A statement that runs longer throws `QueryCanceledError`, and in a transaction it also aborts the transaction. DuckDB has no lock timeout, so passing `lockMS` throws `InvalidOperationError`.
+
+A pool that uses your own `client` sets its timeout on that client when it is first used, and puts the client's own value back when the pool is closed.
 
 ### Other ways to set timeouts
 
@@ -146,7 +153,7 @@ A migrator is bound to one component and one history table. When either changes,
 - `migrationTable`: the history table as `{ schemaName, tableName }`. The default is `dmb_migrations`.
 - `execute`: the executor to read the history and apply migrations on. By default, Dumbo uses the pool and opens a transaction for the migrations.
 - `transactionOptions`: options for that transaction.
-- `timeouts`: PostgreSQL timeouts for the migration statements and history reads. See [Timeouts](#timeouts).
+- `timeouts`: PostgreSQL or DuckDB timeouts for the migration statements and history reads. See [Timeouts](#timeouts).
 - `lock`: the database lock taken while migrations run. On PostgreSQL, the default is an advisory lock.
 - `dryRun`, `ignoreMigrationHashMismatch`, `migrationTimeoutMS`, `lockTimeoutMS`: described below.
 
@@ -154,7 +161,7 @@ A migrator is bound to one component and one history table. When either changes,
 
 ### Migration timeouts
 
-On PostgreSQL, set `timeouts` on `schemaComponentMigrator()` or on each `migrate()` or `ensureMigrated()` call. Per-call values override the migrator's values field by field:
+On PostgreSQL and DuckDB, set `timeouts` on `schemaComponentMigrator()` or on each `migrate()` or `ensureMigrated()` call. Per-call values override the migrator's values field by field:
 
 ```ts
 const migrator = schemaComponentMigrator({
