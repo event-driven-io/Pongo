@@ -10,6 +10,7 @@ import {
 import type { SQLTimeouts } from '../execute/timeouts';
 import type { JSONSerializer } from '../serializer';
 import { Abort, type AbortContext, type AbortOptions } from '../taskProcessing';
+import { tracer } from '../tracing';
 import type {
   AnyDatabaseTransaction,
   DatabaseTransactionOptions,
@@ -359,7 +360,13 @@ export const createConnection = <
     open: getClient,
     close: () => {
       if (client) return close(client);
-      connectPromise?.then(close).catch(() => {});
+      connectPromise?.then(
+        (connected) =>
+          close(connected).catch((error: unknown) =>
+            tracer.warn('db:connection:close:error', { error }),
+          ),
+        () => {},
+      );
       return Promise.resolve();
     },
     ...transactionFactory(getClient, () => typedConnection),
