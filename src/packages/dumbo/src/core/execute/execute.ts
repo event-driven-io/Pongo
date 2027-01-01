@@ -355,7 +355,10 @@ export const executeInNewConnection = async <
   }
 };
 
-export const executeInAmbientConnection = async <ConnectionType, Result>(
+export const executeInAmbientConnection = async <
+  ConnectionType extends WithSQLExecutor,
+  Result,
+>(
   handle: (connection: ConnectionType) => Promise<Result>,
   options: {
     connection: (context: AbortContext) => Promise<ConnectionType>;
