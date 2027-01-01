@@ -47,6 +47,13 @@ const releasePoolClient = (
     ),
   );
 
+const rollbackOpenTransaction = async (
+  client: pg.PoolClient,
+): Promise<void> => {
+  const status = client.getTransactionStatus();
+  if (status === 'T' || status === 'E') await client.query('ROLLBACK');
+};
+
 type PgPoolConnectionOptions = Omit<
   PgClientConnectionOptions,
   'type' | 'connect' | 'close'
@@ -75,6 +82,7 @@ export const pgNativePool = (
         return client;
       },
       close: releasePoolClient,
+      rollbackOpenTransaction,
       serializer: options.serializer,
       timeouts: mergeSQLTimeouts(options.timeouts, context?.timeouts),
       ...(transactionOptions ? { transactionOptions } : {}),
@@ -101,6 +109,7 @@ export const pgAmbientNativePool = (
         type: 'PoolClient',
         connect: () => pool.connect(),
         close: releasePoolClient,
+        rollbackOpenTransaction,
         serializer: options.serializer,
         timeouts: mergeSQLTimeouts(options.timeouts, context.timeouts),
         ...(transactionOptions ? { transactionOptions } : {}),

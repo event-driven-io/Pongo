@@ -976,6 +976,125 @@ describe('PostgreSQL transaction recovery', () => {
     }
   });
 
+  describe('a write after a connection came back with an open transaction', () => {
+    const begin = SQL`BEGIN`;
+    const insert = (id: number) => SQL`INSERT INTO ${table} VALUES (${id})`;
+    let observer: pg.Client;
+    let table: SQL;
+    let tables = 0;
+
+    beforeEach(async () => {
+      table = SQL`${SQL.identifier(`writes_after_open_transaction_${++tables}`)}`;
+      await pool.execute.command(SQL`CREATE TABLE ${table} (id INTEGER)`);
+      observer = new pg.Client({
+        connectionString: database.connectionString,
+      });
+      await observer.connect();
+    });
+
+    afterEach(() => observer.end());
+
+    const savedIds = async () => {
+      const { rows } = await observer.query<{ id: number }>(
+        `SELECT id FROM writes_after_open_transaction_${tables} ORDER BY id`,
+      );
+      return rows.map(({ id }) => id);
+    };
+
+    it('is saved when BEGIN was sent on a connection and never ended', async () => {
+      await pool.withConnection(async ({ execute }) => {
+        await execute.command(begin);
+        await execute.command(insert(1));
+      });
+
+      await pool.execute.command(insert(2));
+
+      assert.deepStrictEqual(await savedIds(), [2]);
+    });
+
+    it('is saved when a statement failed after BEGIN', async () => {
+      await assert.rejects(
+        pool.withConnection(async ({ execute }) => {
+          await execute.command(begin);
+          await execute.command(insert(1));
+          await execute.query(SQL`SELECT 1 / 0`);
+        }),
+        DataError,
+      );
+
+      await pool.execute.command(insert(2));
+
+      assert.deepStrictEqual(await savedIds(), [2]);
+    });
+
+    it('is saved when BEGIN was sent on the pool', async () => {
+      await pool.execute.command(begin);
+
+      await pool.execute.command(insert(2));
+
+      assert.deepStrictEqual(await savedIds(), [2]);
+    });
+
+    it('does not get the timeouts of the connection that left it open', async () => {
+      const timeoutOf = async () => {
+        const { rows } = await pool.execute.query<{
+          statement_timeout: string;
+        }>(SQL`SHOW statement_timeout`);
+        return rows[0]?.statement_timeout;
+      };
+      const before = await timeoutOf();
+
+      await pool.withConnection(({ execute }) => execute.command(begin), {
+        timeouts: { statementMS: 4321 },
+      });
+
+      assert.strictEqual(await timeoutOf(), before);
+    });
+
+    it('is saved when the client timeout stopped a transaction', async () => {
+      const timingOutNativePool = new pg.Pool({
+        connectionString: database.connectionString,
+        max: 1,
+        query_timeout: 200,
+      });
+      const timingOut = pgPool({
+        connectionString: database.connectionString,
+        pool: timingOutNativePool,
+      });
+      try {
+        await assert.rejects(
+          timingOut.withTransaction(({ execute }) =>
+            execute.query(SQL`SELECT pg_sleep(0.6)`),
+          ),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        await timingOut.execute.command(insert(2));
+      } finally {
+        await timingOutNativePool.end();
+      }
+
+      assert.deepStrictEqual(await savedIds(), [2]);
+    });
+
+    it('is saved when a nested transaction hid a failed statement', async () => {
+      await assert.rejects(
+        pool.withTransaction(
+          async (transaction) => {
+            await transaction.execute.command(insert(1));
+            await transaction.withTransaction(async ({ execute }) => {
+              await execute.query(SQL`SELECT 1 / 0`).catch(() => {});
+            });
+          },
+          { allowNestedTransactions: true, useSavepoints: true },
+        ),
+      );
+
+      await pool.execute.command(insert(2));
+
+      assert.deepStrictEqual(await savedIds(), [2]);
+    });
+  });
+
   it('an aborted begin does not wait for a busy connection, and leaves it usable', async () => {
     await pool.withTransaction(async ({ execute }) => {
       await execute.query(SQL`SELECT 1`);
