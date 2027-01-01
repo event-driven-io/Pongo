@@ -347,10 +347,16 @@ export const createConnection = <
     Abort.throwIfAborted(context);
     if (client) return client;
     if (!connectPromise) {
-      connectPromise = connect(context ?? { abort: Abort.never }).then((c) => {
-        client = c;
-        return c;
-      });
+      connectPromise = connect(context ?? { abort: Abort.never }).then(
+        (c) => {
+          client = c;
+          return c;
+        },
+        (error) => {
+          connectPromise = null;
+          throw error;
+        },
+      );
     }
     return connectPromise;
   };

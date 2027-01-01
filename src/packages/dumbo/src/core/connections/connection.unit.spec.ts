@@ -206,6 +206,25 @@ describe('connection factories', () => {
     assert.strictEqual(connectCalls, 1);
   });
 
+  it('connects again after a failed connect', async () => {
+    let connectCalls = 0;
+    const connection = createConnection<AnyConnection>({
+      driverType: fakeDriverType,
+      connect: () =>
+        ++connectCalls === 1
+          ? Promise.reject(new Error('connect failed'))
+          : Promise.resolve('client'),
+      close: () => Promise.resolve(),
+      executor,
+      transactionFactory,
+      serializer: jsonSerializer(),
+    });
+
+    await assert.rejects(connection.open(), { message: 'connect failed' });
+
+    assert.strictEqual(await connection.open(), 'client');
+  });
+
   const closeWhileConnecting = async (options: {
     connect: () => Promise<undefined>;
     close: () => Promise<void>;
