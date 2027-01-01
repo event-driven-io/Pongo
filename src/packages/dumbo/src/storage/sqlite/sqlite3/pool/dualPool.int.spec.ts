@@ -205,6 +205,41 @@ describe('SQLite Dual Connection Pool', () => {
     }
   });
 
+  it(
+    'keeps every reader usable, whenever a request for one is aborted',
+    withDeadline,
+    async () => {
+      const abortedFileName = 'aborted-reader-test.db';
+      cleanupDb(abortedFileName);
+      const options = { fileName: abortedFileName, readerPoolSize: 1 };
+      const pool = sqlite3Pool(options);
+
+      try {
+        await pool.execute.query(SQL`SELECT 1`);
+        for (let steps = 0; steps < 20; steps++) {
+          const controller = new AbortController();
+          const requested = pool.connection({
+            readonly: true,
+            abort: { signal: controller.signal },
+          });
+          for (let step = 0; step < steps; step++) await Promise.resolve();
+          controller.abort(new Error('stopped'));
+          await requested.then(
+            (connection) => connection.close(),
+            () => {},
+          );
+
+          await pool.execute.query(SQL`SELECT 1`, {
+            abort: { signal: AbortSignal.timeout(1000) },
+          });
+        }
+      } finally {
+        await pool.close({ force: true });
+        cleanupDb(abortedFileName);
+      }
+    },
+  );
+
   it('releases connections on query errors', withDeadline, async () => {
     const errorFileName = 'error-test.db';
     cleanupDb(errorFileName);
