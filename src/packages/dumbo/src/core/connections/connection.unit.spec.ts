@@ -1,9 +1,10 @@
 import assert from 'node:assert';
-import { describe, it } from 'vitest';
+import { describe, it, vi } from 'vitest';
 import { emptySQLQueryPlan, type DbSQLExecutor } from '../execute';
 import { jsonSerializer } from '../serializer';
 import { SQLFormatter } from '../sql';
 import type { AbortContext } from '../taskProcessing';
+import { tracer } from '../tracing';
 import {
   createAmbientConnection,
   createConnection,
@@ -203,5 +204,78 @@ describe('connection factories', () => {
     });
 
     assert.strictEqual(connectCalls, 1);
+  });
+
+  it.each([
+    { kind: 'a lazy', create: createConnection },
+    { kind: 'a singleton', create: createSingletonConnection },
+  ])(
+    'connects $kind connection again after a failed connect',
+    async ({ create }) => {
+      let connectCalls = 0;
+      const connection = create<AnyConnection>({
+        driverType: fakeDriverType,
+        connect: () =>
+          ++connectCalls === 1
+            ? Promise.reject(new Error('connect failed'))
+            : Promise.resolve('client'),
+        close: () => Promise.resolve(),
+        executor,
+        transactionFactory,
+        serializer: jsonSerializer(),
+      });
+
+      await assert.rejects(connection.open(), { message: 'connect failed' });
+
+      assert.strictEqual(await connection.open(), 'client');
+    },
+  );
+
+  const closeWhileConnecting = async (options: {
+    connect: () => Promise<undefined>;
+    close: () => Promise<void>;
+  }) => {
+    const warn = vi.spyOn(tracer, 'warn').mockImplementation(() => {});
+    try {
+      const connection = createConnection<AnyConnection>({
+        driverType: fakeDriverType,
+        ...options,
+        executor,
+        transactionFactory,
+        serializer: jsonSerializer(),
+      });
+      const opening = connection.open().catch((error: unknown) => error);
+      await connection.close();
+      const opened = await opening;
+      await new Promise((resolve) => setImmediate(resolve));
+      return { opened, warnings: warn.mock.calls };
+    } finally {
+      warn.mockRestore();
+    }
+  };
+
+  it('logs the error of a client that could not be closed after it was still connecting', async () => {
+    const error = new Error('close failed');
+
+    const { warnings } = await closeWhileConnecting({
+      connect: () => Promise.resolve(undefined),
+      close: () => Promise.reject(error),
+    });
+
+    assert.deepStrictEqual(warnings, [
+      ['db:connection:close:error', { error }],
+    ]);
+  });
+
+  it('gives a failed connect only to its caller when closed while connecting', async () => {
+    const error = new Error('connect failed');
+
+    const { opened, warnings } = await closeWhileConnecting({
+      connect: () => Promise.reject(error),
+      close: () => Promise.resolve(),
+    });
+
+    assert.strictEqual(opened, error);
+    assert.deepStrictEqual(warnings, []);
   });
 });
