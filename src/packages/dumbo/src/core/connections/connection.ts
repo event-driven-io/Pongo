@@ -239,46 +239,7 @@ export const createSingletonConnection = <
   ConnectionType extends AnyConnection = AnyConnection,
 >(
   options: CreateSingletonConnectionOptions<ConnectionType>,
-): ConnectionType => {
-  const {
-    driverType,
-    connect,
-    close,
-    executor,
-    serializer,
-    transactionFactory,
-  } = options;
-
-  let client: InferDbClientFromConnection<ConnectionType> | null = null;
-  let connectPromise: Promise<
-    InferDbClientFromConnection<ConnectionType>
-  > | null = null;
-
-  const getClient = async (context?: AbortContext) => {
-    Abort.throwIfAborted(context);
-    if (client) return client;
-    if (!connectPromise) {
-      connectPromise = connect(context ?? { abort: Abort.never }).then((c) => {
-        client = c;
-        return c;
-      });
-    }
-    return connectPromise;
-  };
-
-  const connection: InferredConnection<ConnectionType> = {
-    driverType,
-    open: getClient,
-    close: () => (client ? close(client) : Promise.resolve()),
-    ...transactionFactory(getClient, () => typedConnection),
-    execute: sqlExecutor(executor({ serializer }), { connect: getClient }),
-    _connectionOptions: options.connectionOptions ?? {},
-  };
-
-  const typedConnection = connection as unknown as ConnectionType;
-
-  return typedConnection;
-};
+): ConnectionType => createConnection(options);
 
 export type CreateTransientConnectionOptions<
   ConnectionType extends AnyConnection = AnyConnection,
