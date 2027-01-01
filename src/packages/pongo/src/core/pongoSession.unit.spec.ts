@@ -40,4 +40,17 @@ describe('pongoSession', () => {
       errorCode: 500,
     });
   });
+
+  it('throws the error of a callback that has aborted the transaction', async () => {
+    const session = pongoSession();
+    const failed = new Error('failed');
+
+    await assert.rejects(
+      session.withTransaction(async () => {
+        await session.abortTransaction();
+        throw failed;
+      }),
+      failed,
+    );
+  });
 });
