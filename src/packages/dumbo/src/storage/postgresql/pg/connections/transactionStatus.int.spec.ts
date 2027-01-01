@@ -179,6 +179,34 @@ describe('PostgreSQL transaction recovery', () => {
     assert.deepStrictEqual(rows, [{ id: 1 }]);
   });
 
+  it('rolls back the transaction after a nested begin could not set its savepoint', async () => {
+    const connection = await pool.connection();
+    const transaction = connection.transaction({
+      allowNestedTransactions: true,
+      useSavepoints: true,
+    });
+
+    try {
+      await transaction.begin();
+      await assert.rejects(
+        transaction.execute.query(SQL`SELECT 1 / 0`),
+        DataError,
+      );
+      await assert.rejects(
+        transaction.begin(),
+        /current transaction is aborted/,
+      );
+
+      await transaction.rollback();
+
+      assert.strictEqual(nativeClient.getTransactionStatus(), 'I');
+    } finally {
+      await connection.close();
+    }
+
+    await assertConnectionIsReusable();
+  });
+
   it('recovers the outer transaction after rolling back a failed nested statement to its savepoint', async () => {
     await pool.withTransaction(
       async (transaction) => {

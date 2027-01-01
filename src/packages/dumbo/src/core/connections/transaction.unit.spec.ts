@@ -278,25 +278,6 @@ describe('databaseTransaction', () => {
     ]);
   });
 
-  it('commits the root transaction after a nested begin could not set its savepoint', async () => {
-    const calls: string[] = [];
-    const tx = databaseTransaction(
-      {
-        begin: () => Promise.resolve(void calls.push('begin')),
-        commit: () => Promise.resolve(void calls.push('commit')),
-        rollback: () => Promise.resolve(void calls.push('rollback')),
-        savepoint: () => Promise.reject(new Error('savepoint failed')),
-      },
-      { allowNestedTransactions: true, useSavepoints: true },
-    );
-
-    await tx.begin();
-    await assert.rejects(tx.begin(), /savepoint failed/);
-    await tx.commit();
-
-    assert.deepStrictEqual(calls, ['begin', 'commit']);
-  });
-
   it('skips savepoint calls when hooks are not provided', async () => {
     const calls: string[] = [];
     const tx = databaseTransaction(

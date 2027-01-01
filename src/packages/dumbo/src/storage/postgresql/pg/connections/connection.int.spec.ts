@@ -3,6 +3,7 @@ import {
   type SharedPostgreSQLDatabase,
 } from '@event-driven-io/testing/postgresql';
 import assert from 'assert';
+import { randomUUID } from 'crypto';
 import { afterAll, beforeAll, describe, it } from 'vitest';
 import pg from 'pg';
 import { pgPool } from '.';
@@ -37,6 +38,41 @@ describe('pg', () => {
         await pool.close();
       }
     });
+
+    it.each([{ pooled: true }, { pooled: false }])(
+      'connects again after a failed connect when pooled is $pooled',
+      async ({ pooled }) => {
+        const databaseName = `late_${randomUUID().replaceAll('-', '')}`;
+        const lateDatabase = new URL(connectionString);
+        lateDatabase.pathname = databaseName;
+        const admin = pgPool({ connectionString });
+        const pool = pooled
+          ? pgPool({ connectionString: lateDatabase.href })
+          : pgPool({ connectionString: lateDatabase.href, pooled: false });
+        const connection = await pool.connection();
+
+        try {
+          await assert.rejects(
+            connection.execute.query(SQL`SELECT 1`),
+            /does not exist/,
+          );
+          await admin.execute.command(
+            SQL`CREATE DATABASE ${SQL.identifier(databaseName)}`,
+          );
+
+          const result = await connection.execute.query(SQL`SELECT 1 AS value`);
+
+          assert.deepStrictEqual(result.rows, [{ value: 1 }]);
+        } finally {
+          await connection.close();
+          await pool.close();
+          await admin.execute.command(
+            SQL`DROP DATABASE IF EXISTS ${SQL.identifier(databaseName)}`,
+          );
+          await admin.close();
+        }
+      },
+    );
 
     it('does not close a supplied native pool when the pool closes', async () => {
       const nativePool = getPgPool(connectionString);
