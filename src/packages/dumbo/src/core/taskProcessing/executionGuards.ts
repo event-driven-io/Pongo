@@ -10,6 +10,7 @@ import {
 } from './taskProcessor';
 
 export type ExclusiveAccessGuard = {
+  acquire: (options?: AbortOptions) => Promise<() => void>;
   execute: <Result>(
     operation: (context: TaskContext) => Promise<Result>,
     options?: AbortOptions,
@@ -33,6 +34,11 @@ export const guardExclusiveAccess = (options?: {
   });
 
   return {
+    acquire: (options) =>
+      processor.enqueue(({ release }) => Promise.resolve(release), {
+        ...options,
+        releaseMode: 'manual',
+      }),
     execute: <Result>(
       operation: (context: TaskContext) => Promise<Result>,
       options?: AbortOptions,

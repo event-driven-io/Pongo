@@ -3,6 +3,7 @@ import {
   boundedConnections,
   connectionPoolFrom,
   type AbortContext,
+  type ConnectionSource,
 } from '../../../../core';
 import { guardInitializedOnce } from '../../../../core/taskProcessing';
 import type {
@@ -14,7 +15,7 @@ import type {
 import { mapSqliteError } from '../../core/errors';
 import {
   createSQLiteConnectionContext,
-  sqlite3SharedConnection,
+  sqlite3WriterConnection,
 } from './singletonPool';
 
 export type SQLiteDualPoolOptions<
@@ -100,7 +101,8 @@ export const sqliteDualConnectionPool = <
     return connection;
   };
 
-  const { writes } = sqlite3SharedConnection<SQLiteConnectionType>({
+  const writer = sqlite3WriterConnection<SQLiteConnectionType>({
+    driverType: options.driverType,
     getConnection: (context) =>
       wrappedConnectionFactory(false, connectionOptions, context),
     ...(connectionContext ? { connectionContext } : {}),
@@ -115,23 +117,29 @@ export const sqliteDualConnectionPool = <
     maxConnections: readerPoolSize,
   });
   const readerOrActiveWriter = () =>
-    connectionContext?.current() ? writes : readers;
+    connectionContext?.current() ? writer.writes : readers;
+
+  const reads: ConnectionSource<SQLiteConnectionType> = {
+    ...readers,
+    lease: (leaseOptions) => readerOrActiveWriter().lease(leaseOptions),
+    use: (operation, useOptions) =>
+      readerOrActiveWriter().use(operation, useOptions),
+  };
 
   return {
     ...connectionPoolFrom({
       driverType: options.driverType,
-      writes,
-      reads: {
-        ...readers,
-        lease: (leaseOptions) => readerOrActiveWriter().lease(leaseOptions),
-        use: (operation, useOptions) =>
-          readerOrActiveWriter().use(operation, useOptions),
-      },
+      reads,
+      writes: writer.writes,
     }),
+    connection: (connectionOptions) =>
+      connectionOptions?.readonly
+        ? reads.lease(connectionOptions)
+        : writer.connection(connectionOptions),
     close: async (closeOptions) => {
       await guardSingleConnection.stop(closeOptions);
       await Promise.all([
-        writes.stop(closeOptions),
+        writer.writes.stop(closeOptions),
         readers.stop(closeOptions),
       ]);
     },

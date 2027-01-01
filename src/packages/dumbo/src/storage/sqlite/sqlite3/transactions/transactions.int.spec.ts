@@ -1396,8 +1396,9 @@ describe('SQLite3 Transactions', () => {
 
       it('ending a transaction whose begin was refused leaves the running one alone', () =>
         withDatabase(async (pool) => {
-          const running = pool.transaction();
-          const refused = pool.transaction();
+          const connection = await pool.connection();
+          const running = connection.transaction();
+          const refused = connection.transaction();
           await running.begin();
           await running.execute.command(
             SQL`INSERT INTO parents (id) VALUES (1)`,
@@ -1418,6 +1419,7 @@ describe('SQLite3 Transactions', () => {
             execute.command(SQL`INSERT INTO parents (id) VALUES (3)`),
           );
           assert.deepStrictEqual(await parentIds(pool), [1, 2, 3]);
+          await connection.close();
         }));
     },
   );
