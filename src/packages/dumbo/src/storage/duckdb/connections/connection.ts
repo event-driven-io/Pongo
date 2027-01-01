@@ -66,8 +66,13 @@ export const duckdbConnection = (
     connect: async () => {
       try {
         const client = providedClient ?? (await options.connect());
-        previousTimeout = await setTimeouts(client, timeouts);
-        return client;
+        try {
+          previousTimeout = await setTimeouts(client, timeouts);
+          return client;
+        } catch (error) {
+          if (!providedClient) client.closeSync();
+          throw error;
+        }
       } catch (error) {
         throw mapDuckDBError(error);
       }

@@ -512,6 +512,28 @@ describe('DuckDB pool', () => {
       },
     );
 
+    it(
+      'close releases the file when the timeout could not be set',
+      withDeadline,
+      async () => {
+        const pool = duckdbPool({
+          fileName,
+          instanceOptions: { lock_configuration: 'true' },
+          timeouts: { statementMS: 50 },
+        });
+        await assert.rejects(
+          pool.execute.query(SQL`SELECT 1`),
+          /configuration has been locked/,
+        );
+
+        await pool.close();
+        const writer = startWriterProcess(fileName);
+        await writer.started;
+
+        assert.strictEqual(await writer.release(), 0);
+      },
+    );
+
     it('a pool does not create a missing directory', withDeadline, async () => {
       const missingDirectory = path.join(directory, 'missing');
       const pool = duckdbPool({
