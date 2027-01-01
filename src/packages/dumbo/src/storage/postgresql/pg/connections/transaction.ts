@@ -79,7 +79,7 @@ const commitSQL = (
         '; ',
       );
 
-const commandTagOf = async (
+const executeCommit = async (
   client: PgClientOrPoolClient,
   query: string,
 ): Promise<string | undefined> => {
@@ -161,7 +161,7 @@ export const pgTransaction =
             debugSQL: pgFormatter.describe(sql, { serializer }),
           });
 
-          if ((await commandTagOf(client, query)) === 'ROLLBACK')
+          if ((await executeCommit(client, query)) === 'ROLLBACK')
             throw new InvalidOperationError(
               'Transaction was rolled back because a statement in it failed. Let the error leave the transaction, or run the statement in a nested transaction with savepoints',
             );
