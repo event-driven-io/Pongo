@@ -32,10 +32,10 @@ const executor = () =>
     formatter: SQLFormatter({}),
   }) satisfies DbSQLExecutor;
 
-const initTransaction = (_connection: () => AnyConnection) => () => {
+const initTransaction = (connection: () => AnyConnection) => () => {
   const transaction = {
     driverType: fakeDriverType,
-    connection: undefined,
+    connection: connection(),
     execute: {
       explain: () => Promise.resolve(emptySQLQueryPlan()),
       query: () => Promise.resolve({ rowCount: 0, rows: [] }),
@@ -46,7 +46,6 @@ const initTransaction = (_connection: () => AnyConnection) => () => {
     begin: () => Promise.resolve(),
     commit: () => Promise.resolve(),
     rollback: () => Promise.resolve(),
-    isCompleted: () => false,
     transaction: () => transaction,
     withTransaction: () => Promise.reject(new Error('not implemented')),
     _transactionOptions: {},

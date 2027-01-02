@@ -1,9 +1,8 @@
 import { cpus } from 'os';
 import {
-  boundedConnections,
-  connectionPoolFrom,
+  createBoundedConnectionPool,
+  createConnectionPool,
   type AbortContext,
-  type ConnectionProvider,
 } from '../../../../core';
 import { guardInitializedOnce } from '../../../../core/taskProcessing';
 import type {
@@ -15,7 +14,7 @@ import type {
 import { mapSqliteError } from '../../core/errors';
 import {
   createSQLiteConnectionContext,
-  sqlite3WriterConnection,
+  sqlite3SingletonPool,
 } from './singletonPool';
 
 export type SQLiteDualPoolOptions<
@@ -101,7 +100,7 @@ export const sqliteDualConnectionPool = <
     return connection;
   };
 
-  const writer = sqlite3WriterConnection<SQLiteConnectionType>({
+  const writerPool = sqlite3SingletonPool<SQLiteConnectionType>({
     driverType: options.driverType,
     getConnection: (context) =>
       wrappedConnectionFactory(false, connectionOptions, context),
@@ -111,37 +110,31 @@ export const sqliteDualConnectionPool = <
       : {}),
   });
 
-  const readers = boundedConnections<SQLiteConnectionType>({
+  const readerPool = createBoundedConnectionPool({
+    driverType: options.driverType,
     getConnection: (context) =>
       wrappedConnectionFactory(true, connectionOptions, context),
     maxConnections: readerPoolSize,
   });
-  const readerOrActiveWriter = () =>
-    connectionContext?.current() ? writer.writes : readers;
 
-  const reads: ConnectionProvider<SQLiteConnectionType> = {
-    ...readers,
-    acquire: (acquireOptions) => readerOrActiveWriter().acquire(acquireOptions),
-    execute: (operation, executeOptions) =>
-      readerOrActiveWriter().execute(operation, executeOptions),
-  };
+  const hasActiveConnection = () => !!connectionContext?.current();
 
-  return {
-    ...connectionPoolFrom({
-      driverType: options.driverType,
-      reads,
-      writes: writer.writes,
-    }),
+  return createConnectionPool<SQLiteConnectionType>({
+    driverType: options.driverType,
     connection: (connectionOptions) =>
-      connectionOptions?.readonly
-        ? reads.acquire(connectionOptions)
-        : writer.connection(connectionOptions),
+      connectionOptions?.readonly && !hasActiveConnection()
+        ? readerPool.connection(connectionOptions)
+        : writerPool.connection(connectionOptions),
+    withConnection: (handle, connectionOptions) =>
+      connectionOptions?.readonly && !hasActiveConnection()
+        ? readerPool.withConnection(handle, connectionOptions)
+        : writerPool.withConnection(handle, connectionOptions),
     close: async (closeOptions) => {
       await guardSingleConnection.stop(closeOptions);
       await Promise.all([
-        writer.writes.stop(closeOptions),
-        readers.stop(closeOptions),
+        writerPool.close(closeOptions),
+        readerPool.close(closeOptions),
       ]);
     },
-  };
+  });
 };

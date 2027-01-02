@@ -1,4 +1,3 @@
-import { connectionTransactions } from '../../../../core';
 import {
   sharedPostgreSQLDatabase,
   type SharedPostgreSQLDatabase,
@@ -14,6 +13,7 @@ import {
   it,
 } from 'vitest';
 import {
+  databaseTransaction,
   JSONSerializer,
   LockNotAvailableError,
   schemaComponent,
@@ -361,14 +361,15 @@ describe('PostgreSQL driver timeout options', () => {
       max: 2,
     });
     const connection = await pool.connection();
-    const transaction = pgTransaction(
-      () => connection,
-      JSONSerializer,
-    )({
-      getClient: () => Promise.resolve(native),
-      options: {},
-      transactions: connectionTransactions(),
-    });
+    const transaction = databaseTransaction(
+      pgTransaction(
+        () => connection,
+        JSONSerializer,
+      )({
+        getClient: () => Promise.resolve(native),
+        options: {},
+      }),
+    );
     const backendPid = () =>
       single(
         transaction.execute.query<{ pid: number }>(

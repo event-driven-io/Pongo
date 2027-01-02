@@ -1,13 +1,11 @@
-import { connectionTransactions } from '../../../../core';
 import assert from 'assert';
 import { describe, it } from 'vitest';
 import {
   DataError,
   InvalidOperationError,
   JSONSerializer,
-  type AnyConnection,
 } from '../../../../core';
-import type { PgClient } from './connection';
+import type { PgClient, PgConnection } from './connection';
 import {
   pgTransaction,
   type PgIsolationLevel,
@@ -39,12 +37,11 @@ const fakePgClient = (shownStatementTimeout = '5s') => {
 
 const transactionFor = (client: PgClient, options: PgTransactionOptions) =>
   pgTransaction(
-    () => ({}) as AnyConnection,
+    () => ({}) as PgConnection,
     JSONSerializer,
   )({
     getClient: () => Promise.resolve(client),
     options,
-    transactions: connectionTransactions(),
   });
 
 describe('pg transaction', () => {

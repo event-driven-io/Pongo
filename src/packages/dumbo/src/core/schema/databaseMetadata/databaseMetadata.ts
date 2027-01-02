@@ -16,7 +16,7 @@ export interface DatabaseCapabilities<
   readonly supportsSchemas: SupportsSchemas;
   readonly supportsFunctions: SupportsFunctions;
   readonly supportsTransactions: SupportsTransactions;
-  readonly allowsOnlyOneWriter?: boolean;
+  readonly supportsMultipleWriters?: boolean;
 }
 
 export type DatabaseMetadata<

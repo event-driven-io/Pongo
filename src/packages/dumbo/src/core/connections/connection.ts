@@ -25,16 +25,12 @@ export type ConnectionTypes<
   ConnectionOptionsType extends DatabaseConnectionOptions<DriverType> =
     DatabaseConnectionOptions<DriverType>,
   Explain extends SQLExplain = SQLExplain,
-  QueryTimeouts extends SQLTimeouts = NonNullable<
-    ConnectionOptionsType['timeouts']
-  >,
 > = {
   driverType: DriverType;
   dbClient: DbClient;
   transaction: TransactionType;
   connectionOptions: ConnectionOptionsType;
   explain: Explain;
-  queryTimeouts: QueryTimeouts;
 };
 
 export interface Connection<
@@ -43,7 +39,10 @@ export interface Connection<
 >
   extends
     WithSQLExecutor<
-      SQLExecutorCapabilities<Types['queryTimeouts'], Types['explain']>
+      SQLExecutorCapabilities<
+        NonNullable<Types['connectionOptions']['timeouts']>,
+        Types['explain']
+      >
     >,
     WithDatabaseTransactionFactory<Self> {
   driverType: Types['driverType'];
@@ -84,7 +83,7 @@ export type InferExplainFromConnection<C extends AnyConnection> =
 
 export type InferExecutorCapabilitiesFromConnection<C extends AnyConnection> =
   SQLExecutorCapabilities<
-    InferConnectionTypes<C>['queryTimeouts'],
+    InferTimeoutsFromConnection<C>,
     InferExplainFromConnection<C>
   >;
 

@@ -1,3 +1,4 @@
+import type { Connection } from '../connections';
 import { getDatabaseType, type DatabaseDriverType } from '../drivers';
 import {
   DumboError,
@@ -195,23 +196,37 @@ export interface WithSQLExecutor<
   execute: SQLExecutor<Capabilities>;
 }
 
-export const sqlExecutorRunBy = <Capabilities extends SQLExecutorCapabilities>(
-  run: <Result>(
-    query: (executor: SQLExecutor<Capabilities>) => Promise<Result>,
-    options: AbortOptions | undefined,
-    access: 'read' | 'write',
+export const sqlExecutorInConnection = <
+  Capabilities extends SQLExecutorCapabilities,
+>(
+  withConnection: <Result>(
+    handle: (connection: WithSQLExecutor<Capabilities>) => Promise<Result>,
+    options: AbortOptions & { readonly?: boolean },
   ) => Promise<Result>,
 ): SQLExecutor<Capabilities> => ({
   explain: (sql, options) =>
-    run((execute) => execute.explain(sql, options), options, 'read'),
+    withConnection(({ execute }) => execute.explain(sql, options), {
+      abort: options?.abort,
+      readonly: true,
+    }),
   query: (sql, options) =>
-    run((execute) => execute.query(sql, options), options, 'read'),
+    withConnection(({ execute }) => execute.query(sql, options), {
+      abort: options?.abort,
+      readonly: true,
+    }),
   batchQuery: (sqls, options) =>
-    run((execute) => execute.batchQuery(sqls, options), options, 'read'),
+    withConnection(({ execute }) => execute.batchQuery(sqls, options), {
+      abort: options?.abort,
+      readonly: true,
+    }),
   command: (sql, options) =>
-    run((execute) => execute.command(sql, options), options, 'write'),
+    withConnection(({ execute }) => execute.command(sql, options), {
+      abort: options?.abort,
+    }),
   batchCommand: (sqls, options) =>
-    run((execute) => execute.batchCommand(sqls, options), options, 'write'),
+    withConnection(({ execute }) => execute.batchCommand(sqls, options), {
+      abort: options?.abort,
+    }),
 });
 
 export const sqlExecutor = <
@@ -277,5 +292,24 @@ export const executeInNewDbClient = async <
     if (close) await close(client, error);
 
     throw error;
+  }
+};
+
+export const executeInNewConnection = async <
+  ConnectionType extends Connection,
+  Result,
+>(
+  handle: (connection: ConnectionType) => Promise<Result>,
+  options: {
+    connection: (context: AbortContext) => Promise<ConnectionType>;
+  } & AbortOptions,
+) => {
+  Abort.throwIfAborted(options);
+
+  const connection = await options.connection({ abort: Abort.from(options) });
+  try {
+    return await handle(connection);
+  } finally {
+    await connection.close();
   }
 };

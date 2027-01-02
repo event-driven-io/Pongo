@@ -1,14 +1,15 @@
 import { InvalidOperationError } from '../errors';
 import {
   mergeSQLTimeouts,
-  sqlExecutorRunBy,
-  type SQLExecutor,
+  rejectSQLTimeouts,
+  sqlExecutorInConnection,
   type SQLExecutorCapabilities,
   type SQLExplain,
   type SQLTimeouts,
   type WithSQLExecutor,
 } from '../execute';
 import { Abort, type AbortContext, type AbortOptions } from '../taskProcessing';
+import { tracer } from '../tracing';
 import type {
   AnyConnection,
   InferDbClientFromConnection,
@@ -30,7 +31,6 @@ export interface DatabaseTransaction<
   begin: () => Promise<void>;
   commit: () => Promise<void>;
   rollback: (error?: unknown) => Promise<void>;
-  isCompleted: () => boolean;
   transaction: (
     options?: TransactionOptionsType,
   ) => DatabaseTransaction<ConnectionType, TransactionOptionsType>;
@@ -73,64 +73,41 @@ export type DatabaseTransactionOptions<Timeouts extends SQLTimeouts = never> =
     statementTimeoutMS?: number | undefined;
   };
 
-export type TransactionNestingCounter = {
-  increment: () => void;
-  decrement: () => void;
-  reset: () => void;
-  level: number;
+export type TransactionLifecycle = {
+  begin: () => Promise<void>;
+  commit: () => Promise<void>;
+  rollback: (error?: unknown) => Promise<void>;
 };
 
-export const transactionNestingCounter = (): TransactionNestingCounter => {
-  let transactionLevel = 0;
-
-  return {
-    reset: () => {
-      transactionLevel = 0;
-    },
-    increment: () => {
-      transactionLevel++;
-    },
-    decrement: () => {
-      transactionLevel--;
-
-      if (transactionLevel < 0) {
-        throw new InvalidOperationError('Transaction level is out of bounds');
-      }
-    },
-    get level() {
-      return transactionLevel;
-    },
-  };
-};
-
-type OpenSavepoint = { level: number; includesOtherQueries: boolean };
-
-export type ConnectionTransactions = {
-  nesting: TransactionNestingCounter;
-  root?:
-    | {
-        begun: Promise<void>;
-        isOver: boolean;
-        running: Set<Promise<unknown>>;
-        allowNestedTransactions: boolean;
-        useSavepoints: boolean;
-        commitRefusal?: InvalidOperationError;
-        openSavepoints: Set<OpenSavepoint>;
-      }
+export interface DatabaseTransactionBackend<
+  ConnectionType extends AnyConnection = AnyConnection,
+>
+  extends
+    TransactionLifecycle,
+    WithSQLExecutor<InferExecutorCapabilitiesFromConnection<ConnectionType>> {
+  driverType: ConnectionType['driverType'];
+  connection: ConnectionType;
+  savepoint?: ((level: number) => Promise<void>) | undefined;
+  releaseSavepoint?: ((level: number) => Promise<void>) | undefined;
+  rollbackToSavepoint?: ((level: number) => Promise<void>) | undefined;
+  setTimeouts?:
+    | ((
+        timeouts: InferTimeoutsFromConnection<ConnectionType>,
+      ) => Promise<() => Promise<void>>)
     | undefined;
+  onTransactionFinished?: (() => void) | undefined;
+}
+
+type NestedTransactionOptions = {
+  allowNestedTransactions?: boolean | undefined;
+  useSavepoints?: boolean | undefined;
 };
 
-export type ParentTransaction = Pick<DatabaseTransaction, 'begin'> & {
-  isInnermost: () => boolean;
-};
-
-export const connectionTransactions = (): ConnectionTransactions => ({
-  nesting: transactionNestingCounter(),
-});
-
-const transactionCompleted = (operation: string) =>
+const transactionAlreadyCompleted = (operation?: string) =>
   new InvalidOperationError(
-    `Cannot ${operation} a transaction that has already completed.`,
+    operation
+      ? `Cannot ${operation} a transaction that has already completed.`
+      : 'Transaction has already completed.',
   );
 
 const rolledBackWithoutSavepoints = (cause: unknown) =>
@@ -141,10 +118,10 @@ const rolledBackWithoutSavepoints = (cause: unknown) =>
     cause,
   });
 
-const otherQueriesRolledBack = (cause: unknown) =>
+const otherStatementsRolledBack = (cause: unknown) =>
   new InvalidOperationError({
     message:
-      'Cannot commit: a nested transaction in it was rolled back, and that also undid other queries sent while it was open. ' +
+      'Cannot commit: a nested transaction in it was rolled back, and that also undid other statements sent while it was open. ' +
       'Run nested transactions one after another, and do not use the outer one until they end.',
     cause,
   });
@@ -155,251 +132,267 @@ const nestedTransactionAlreadyOpen = () =>
       'Run nested transactions one after another.',
   );
 
-const transactionAlreadyCompleted = () =>
-  new InvalidOperationError('Transaction has already completed.');
+type Savepoint = { level: number; includesOtherStatements: boolean };
+
+type OutermostTransaction<ConnectionType extends AnyConnection> = {
+  begin: () => Promise<void>;
+  hasEnded: () => boolean;
+  running: Set<Promise<unknown>>;
+  backend: DatabaseTransactionBackend<ConnectionType>;
+  options: NestedTransactionOptions;
+  savepoints: Savepoint[];
+  commitError?: InvalidOperationError;
+};
+
+type ActiveTransaction<ConnectionType extends AnyConnection> = {
+  outermost?: OutermostTransaction<ConnectionType> | undefined;
+};
 
 export const databaseTransaction = <
-  Capabilities extends SQLExecutorCapabilities,
+  ConnectionType extends AnyConnection = AnyConnection,
 >(
-  backend: Pick<DatabaseTransaction, 'begin' | 'commit' | 'rollback'> & {
-    execute: SQLExecutor<Capabilities>;
-    setNestedTimeouts?: (() => Promise<void>) | undefined;
-    restoreNestedTimeouts?: (() => Promise<void>) | undefined;
-    savepoint?: ((level: number) => Promise<void>) | undefined;
-    releaseSavepoint?: ((level: number) => Promise<void>) | undefined;
-    rollbackToSavepoint?: ((level: number) => Promise<void>) | undefined;
-  },
-  options?: {
-    abort?: AbortOptions['abort'];
-    allowNestedTransactions?: boolean | undefined;
-    onTransactionFinished?: (() => void) | undefined;
-    parent?: ParentTransaction | undefined;
-    transactions?: ConnectionTransactions | undefined;
-    useSavepoints?: boolean | undefined;
-  },
-): Pick<DatabaseTransaction, 'begin' | 'commit' | 'rollback' | 'isCompleted'> &
-  ParentTransaction & { execute: SQLExecutor<Capabilities> } => {
-  const transactions = options?.transactions ?? connectionTransactions();
-  const { nesting } = transactions;
-  let state: 'idle' | 'active' | 'ending' | 'completed' | 'failed' = 'idle';
-  let beginning: Promise<void> | undefined;
-  let beginFailed = false;
-  let root: ConnectionTransactions['root'];
-  let level = 0;
-  let savepoint: OpenSavepoint | undefined;
+  backend: DatabaseTransactionBackend<ConnectionType>,
+  options: DatabaseTransactionOptions<SQLTimeouts> &
+    NestedTransactionOptions = {},
+  {
+    active = {},
+    timeouts,
+    parent,
+  }: {
+    active?: ActiveTransaction<ConnectionType>;
+    timeouts?: InferTimeoutsFromConnection<ConnectionType> | undefined;
+    parent?: { begin: () => Promise<void>; level: () => number };
+  } = {},
+): DatabaseTransaction<ConnectionType> => {
   const running = new Set<Promise<unknown>>();
+  let state: 'open' | 'ended' | 'failed' = 'open';
+  let beginPromise: Promise<void> | null = null;
+  let outermost: OutermostTransaction<ConnectionType> | undefined;
+  let savepoint: Savepoint | undefined;
+  let restoreTimeouts: (() => Promise<void>) | undefined;
 
-  const isCompleted = () =>
-    state === 'completed' ||
-    state === 'failed' ||
-    (level > 1 && !!root?.isOver);
+  const level = () => savepoint?.level ?? 1;
 
-  const isOver = () => state === 'ending' || isCompleted();
+  const hasEnded = () => state !== 'open' || !!outermost?.hasEnded();
 
-  const ensureNotCompleted = (operation: string) => {
-    if (isOver()) throw transactionCompleted(operation);
-  };
-
-  const finish = (finished: 'completed' | 'failed') => {
-    state = finished;
-    if (savepoint) root?.openSavepoints.delete(savepoint);
-    options?.onTransactionFinished?.();
-  };
-
-  const isInnermost = () => level === nesting.level;
-
-  const hasSavepoints = () =>
-    !!transactions.root?.useSavepoints && !!backend.rollbackToSavepoint;
-
-  const keepRunning = async <Result>(
-    work: Promise<Result>,
-    ...sets: Set<Promise<unknown>>[]
+  const execute = async <Result>(
+    handle: () => Promise<Result>,
   ): Promise<Result> => {
-    sets.forEach((set) => set.add(work));
+    const result = handle();
+    running.add(result);
+    outermost?.running.add(result);
     try {
-      return await work;
+      return await result;
     } finally {
-      sets.forEach((set) => set.delete(work));
+      running.delete(result);
+      outermost?.running.delete(result);
     }
   };
 
-  const beginRoot = async () => {
-    const started = {
-      begun: backend.begin(),
-      isOver: false,
-      running,
-      allowNestedTransactions: options?.allowNestedTransactions ?? false,
-      useSavepoints: options?.useSavepoints ?? false,
-      openSavepoints: new Set<OpenSavepoint>(),
-    };
-    root = transactions.root = started;
+  const openSavepoint = async ({
+    backend,
+    savepoints,
+  }: OutermostTransaction<ConnectionType>) => {
+    const innermostLevel = savepoints.at(-1)?.level ?? 1;
+    if (parent && parent.level() !== innermostLevel)
+      throw nestedTransactionAlreadyOpen();
+    savepoint = { level: innermostLevel + 1, includesOtherStatements: false };
+    savepoints.push(savepoint);
+    await backend.savepoint?.(savepoint.level);
+  };
+
+  const closeSavepoint = ({
+    savepoints,
+  }: OutermostTransaction<ConnectionType>) => {
+    if (savepoint) savepoints.splice(savepoints.indexOf(savepoint), 1);
+  };
+
+  const beginNested = async (started: OutermostTransaction<ConnectionType>) => {
+    await started.begin();
+    if (!started.options.allowNestedTransactions)
+      throw nestedTransactionNotAllowed();
+    if (!started.backend.setTimeouts) rejectSQLTimeouts(timeouts);
     try {
-      await started.begun;
+      if (started.options.useSavepoints && started.backend.savepoint)
+        await openSavepoint(started);
+      if (timeouts) {
+        try {
+          restoreTimeouts = await started.backend.setTimeouts?.(timeouts);
+        } catch (error) {
+          if (savepoint)
+            await started.backend.rollbackToSavepoint?.(savepoint.level);
+          throw error;
+        }
+      }
     } catch (error) {
-      if (transactions.root === started) transactions.root = undefined;
+      closeSavepoint(started);
       throw error;
     }
   };
 
-  const beginNested = async (
-    started: NonNullable<ConnectionTransactions['root']>,
+  const rollbackNested = async (
+    started: OutermostTransaction<ConnectionType>,
+    cause: unknown,
   ) => {
-    root = started;
-    await started.begun;
-    if (started.isOver) throw transactionCompleted('begin');
-    if (hasSavepoints()) {
-      savepoint = { level, includesOtherQueries: false };
-      started.openSavepoints.add(savepoint);
-      await backend.savepoint?.(level);
+    if (!savepoint) {
+      started.commitError ??= rolledBackWithoutSavepoints(cause);
+      return;
     }
+    if (savepoint.includesOtherStatements)
+      started.commitError ??= otherStatementsRolledBack(cause);
+    await started.backend.rollbackToSavepoint?.(savepoint.level);
+  };
+
+  const endNested = async (
+    started: OutermostTransaction<ConnectionType>,
+    operation: 'commit' | 'rollback',
+    error?: unknown,
+  ) => {
     try {
-      await backend.setNestedTimeouts?.();
-    } catch (error) {
-      if (savepoint) await backend.rollbackToSavepoint?.(level);
-      throw error;
+      await restoreTimeouts?.();
+      if (operation === 'rollback') await rollbackNested(started, error);
+      else if (savepoint)
+        await started.backend.releaseSavepoint?.(savepoint.level);
+    } catch (endError) {
+      await rollbackNested(started, endError).catch((rollbackError) => {
+        started.commitError ??= otherStatementsRolledBack(rollbackError);
+      });
+      throw endError;
+    } finally {
+      closeSavepoint(started);
     }
   };
 
   const start = async () => {
     try {
       Abort.throwIfAborted(options);
-      if (options?.parent) {
-        if (!options.allowNestedTransactions)
-          throw nestedTransactionNotAllowed();
-        await options.parent.begin();
-      }
-      const started = transactions.root;
-      if (started && !started.allowNestedTransactions)
+      if (parent && !options.allowNestedTransactions)
         throw nestedTransactionNotAllowed();
-      if (hasSavepoints() && options?.parent?.isInnermost() === false)
-        throw nestedTransactionAlreadyOpen();
-
-      nesting.increment();
-      level = nesting.level;
-      try {
-        await (started
-          ? keepRunning(beginNested(started), started.running)
-          : beginRoot());
-      } catch (error) {
-        nesting.decrement();
-        throw error;
-      }
+      const parentBegin = parent?.begin();
+      outermost = active.outermost;
+      if (parentBegin) await parentBegin;
+      if (!outermost) active.outermost = current;
+      await (outermost ? beginNested(outermost) : backend.begin());
     } catch (error) {
-      beginFailed = true;
-      finish('failed');
+      state = 'failed';
+      if (active.outermost === current) {
+        active.outermost = undefined;
+        backend.onTransactionFinished?.();
+      }
       throw error;
     }
   };
 
   const begin = async () => {
-    ensureNotCompleted('begin');
-    state = 'active';
-    await (beginning ??= start());
+    if (hasEnded()) throw transactionAlreadyCompleted('begin');
+    await (beginPromise ??= execute(start));
   };
 
-  const runQuery = async <Result>(
-    query: () => Promise<Result>,
-  ): Promise<Result> => {
-    if (isOver()) throw transactionAlreadyCompleted();
-    const result = begin().then(() => {
-      root?.openSavepoints.forEach((open) => {
-        if (open.level > level) open.includesOtherQueries = true;
-      });
-      return query();
-    });
-    return keepRunning(result, running, transactions.root?.running ?? running);
-  };
-
-  const endRoot = async (operation: 'commit' | 'rollback', error?: unknown) => {
-    root!.isOver = true;
-    if (running.size > 0) await Promise.allSettled(running);
-    const { commitRefusal } = root!;
-    nesting.reset();
-    transactions.root = undefined;
-    try {
-      if (operation === 'commit' && commitRefusal) {
-        await backend.rollback(commitRefusal);
-        throw commitRefusal;
-      }
-      await backend[operation](error);
-      finish('completed');
-    } catch (endError) {
-      finish('failed');
-      throw endError;
-    }
-  };
-
-  const rollbackNested = async (error: unknown) => {
-    if (!savepoint) root!.commitRefusal ??= rolledBackWithoutSavepoints(error);
-    else if (savepoint.includesOtherQueries)
-      root!.commitRefusal ??= otherQueriesRolledBack(error);
-    if (savepoint) await backend.rollbackToSavepoint?.(level);
-  };
-
-  const endNested = async (
+  const endOutermost = async (
     operation: 'commit' | 'rollback',
     error?: unknown,
   ) => {
-    if (running.size > 0) await Promise.allSettled(running);
+    const { commitError } = current;
+    active.outermost = undefined;
     try {
-      await backend.restoreNestedTimeouts?.();
-      if (operation === 'rollback') await rollbackNested(error);
-      else if (savepoint) await backend.releaseSavepoint?.(level);
-      nesting.decrement();
-      finish('completed');
-    } catch (endError) {
-      await rollbackNested(endError).catch((error: unknown) => {
-        root!.commitRefusal ??= otherQueriesRolledBack(error);
-      });
-      nesting.decrement();
-      finish('failed');
-      throw endError;
+      if (operation === 'commit' && commitError) {
+        await backend.rollback(commitError);
+        throw commitError;
+      }
+      await backend[operation](error);
+    } finally {
+      backend.onTransactionFinished?.();
     }
   };
 
   const end = async (operation: 'commit' | 'rollback', error?: unknown) => {
-    if (!beginning) {
-      finish('completed');
-      return;
+    state = 'ended';
+    const unfinished = Promise.allSettled(running);
+    try {
+      await beginPromise;
+    } catch (beginError) {
+      if (operation === 'rollback') return;
+      throw beginError;
     }
-    state = 'ending';
-    await beginning;
-    if (level === 1) return endRoot(operation, error);
-    if (root!.isOver) throw transactionCompleted(operation);
-    await keepRunning(endNested(operation, error), root!.running);
+    try {
+      await unfinished;
+      await (outermost
+        ? endNested(outermost, operation, error)
+        : endOutermost(operation, error));
+    } catch (endError) {
+      state = 'failed';
+      throw endError;
+    }
   };
 
   const rollback = async (error?: unknown) => {
     if (state === 'failed') return;
-    ensureNotCompleted('roll back');
-    try {
-      await end('rollback', error);
-    } catch (rollbackError) {
-      if (!beginFailed) throw rollbackError;
-    }
+    if (hasEnded()) throw transactionAlreadyCompleted('roll back');
+    if (beginPromise) await execute(() => end('rollback', error));
+    else state = 'ended';
   };
 
   const commit = async () => {
-    ensureNotCompleted('commit');
+    if (hasEnded()) throw transactionAlreadyCompleted('commit');
     try {
       Abort.throwIfAborted(options);
     } catch (error) {
-      await rollback(error).catch(() => {});
-      if (isCompleted()) state = 'failed';
+      await rollback(error).catch((rollbackError: unknown) =>
+        tracer.warn('db:transaction:rollback:error', { error: rollbackError }),
+      );
+      state = 'failed';
       throw error;
     }
-    await end('commit');
+    if (beginPromise) await execute(() => end('commit'));
+    else state = 'ended';
   };
 
+  const current: OutermostTransaction<ConnectionType> = {
+    begin,
+    hasEnded,
+    running,
+    backend,
+    options,
+    savepoints: [],
+  };
+
+  const nestedTransaction = (
+    nestedOptions?: DatabaseTransactionOptions<
+      InferTimeoutsFromConnection<ConnectionType>
+    >,
+  ) =>
+    databaseTransaction(
+      backend,
+      { ...options, ...nestedOptions },
+      { active, timeouts: nestedOptions?.timeouts, parent: { begin, level } },
+    );
+
   return {
+    driverType: backend.driverType,
+    connection: backend.connection,
     begin,
     commit,
     rollback,
-    isCompleted,
-    isInnermost,
-    execute: sqlExecutorRunBy((query) =>
-      runQuery(() => query(backend.execute)),
-    ),
+    execute: sqlExecutorInConnection(async (handle) => {
+      if (hasEnded()) throw transactionAlreadyCompleted();
+      return execute(() =>
+        begin().then(() => {
+          const { backend, savepoints } = outermost ?? current;
+          savepoints.forEach((open) => {
+            if (open.level > level()) open.includesOtherStatements = true;
+          });
+          return handle(backend);
+        }),
+      );
+    }),
+    transaction: nestedTransaction,
+    withTransaction: async (handle, nestedOptions) => {
+      const nested = nestedTransaction(nestedOptions);
+      return executeInTransaction(nested, handle, {
+        abort: Abort.from(nested._transactionOptions),
+      });
+    },
+    _transactionOptions: options,
   };
 };
 
@@ -442,12 +435,6 @@ export const nestedTransactionNotAllowed = () =>
       'Set transactionOptions: { allowNestedTransactions: true } on your pool or connection.',
   );
 
-type TransactionLifecycle = {
-  begin: () => Promise<void>;
-  commit: () => Promise<void>;
-  rollback: (error?: unknown) => Promise<void>;
-};
-
 export const executeInTransaction = async <
   DatabaseTransactionType extends TransactionLifecycle = TransactionLifecycle,
   Result = void,
@@ -485,37 +472,12 @@ export const executeInTransaction = async <
   return transactionResult.result;
 };
 
-export const withTransactionFrom =
-  <
-    TransactionType extends TransactionLifecycle & {
-      _transactionOptions: AbortOptions;
-    },
-    TransactionOptionsType,
-  >(
-    createTransaction: (options?: TransactionOptionsType) => TransactionType,
-  ) =>
-  async <Result = never>(
-    handle: (
-      transaction: TransactionType,
-      context: AbortContext,
-    ) => Promise<TransactionResult<Result> | Result>,
-    options?: TransactionOptionsType,
-  ): Promise<Result> => {
-    const transaction = createTransaction(options);
-    return executeInTransaction(transaction, handle, {
-      abort: Abort.from(transaction._transactionOptions),
-    });
-  };
-
 export type DbClientTransactionContext<
   DbClient,
   TransactionOptionsType extends DatabaseTransactionOptions<SQLTimeouts>,
 > = {
   getClient: () => Promise<DbClient>;
   options: TransactionOptionsType;
-  nestedTimeouts?: TransactionOptionsType['timeouts'];
-  parent?: ParentTransaction | undefined;
-  transactions: ConnectionTransactions;
 };
 
 export const transactionFactoryWithDbClient = <
@@ -526,7 +488,6 @@ export const transactionFactoryWithDbClient = <
   connect,
   defaultOptions,
   initTransaction,
-  transactions = connectionTransactions(),
 }: {
   connect: (
     context: AbortContext,
@@ -537,9 +498,10 @@ export const transactionFactoryWithDbClient = <
       InferDbClientFromConnection<ConnectionType>,
       TransactionOptionsType
     >,
-  ) => InferTransactionFromConnection<ConnectionType>;
-  transactions?: ConnectionTransactions | undefined;
+  ) => DatabaseTransactionBackend<ConnectionType>;
 }): WithDatabaseTransactionFactory<ConnectionType> => {
+  const active: ActiveTransaction<ConnectionType> = {};
+
   const resolveOptions = (
     perCallOptions?: TransactionOptionsType,
   ): TransactionOptionsType => {
@@ -559,141 +521,156 @@ export const transactionFactoryWithDbClient = <
     const options = resolveOptions(perCallOptions);
     Abort.throwIfAborted(options);
 
-    let client: ReturnType<typeof connect> | undefined;
-    return initTransaction({
-      getClient: () => (client ??= connect({ abort: Abort.from(options) })),
+    let clientPromise: ReturnType<typeof connect> | null = null;
+    const backend = initTransaction({
+      getClient: () =>
+        (clientPromise ??= connect({ abort: Abort.from(options) })),
       options,
-      nestedTimeouts: perCallOptions?.timeouts,
-      transactions,
     });
+    return databaseTransaction(backend, options, {
+      active,
+      timeouts: perCallOptions?.timeouts as
+        InferTimeoutsFromConnection<ConnectionType> | undefined,
+    }) as InferTransactionFromConnection<ConnectionType>;
   };
 
-  return { transaction, withTransaction: withTransactionFrom(transaction) };
+  return {
+    transaction,
+    withTransaction: async (handle, perCallOptions) => {
+      const started = transaction(perCallOptions);
+      return executeInTransaction(started, handle, {
+        abort: Abort.from(started._transactionOptions as AbortOptions),
+      });
+    },
+  };
 };
 
-export const transactionOnAcquiredConnection = <
+export const transactionFactoryWithConnection = <
   ConnectionType extends AnyConnection = AnyConnection,
 >(
   driverType: ConnectionType['driverType'],
-  acquire: (context: AbortContext) => Promise<ConnectionType>,
-  options?: InferTransactionOptionsFromConnection<ConnectionType>,
-): InferTransactionFromConnection<ConnectionType> =>
-  transactionOnceOpened<ConnectionType>(
-    driverType,
-    async (context) => {
-      const connection = await acquire(context);
-      const { close } = connection;
-      try {
-        return {
-          connection,
-          transaction: connection.transaction(options),
-          close,
-        };
-      } catch (error) {
-        await close();
-        throw error;
-      }
-    },
-    options,
-  );
-
-type OpenedTransaction<ConnectionType extends AnyConnection> = {
-  connection: ConnectionType;
-  transaction: InferTransactionFromConnection<ConnectionType>;
-  close: () => Promise<void>;
-};
-
-const transactionOnceOpened = <ConnectionType extends AnyConnection>(
-  driverType: ConnectionType['driverType'],
-  openTransaction: (
-    context: AbortContext,
-  ) => Promise<OpenedTransaction<ConnectionType>>,
-  options?: InferTransactionOptionsFromConnection<ConnectionType>,
-): InferTransactionFromConnection<ConnectionType> => {
-  Abort.throwIfAborted(options);
-
-  let opening: Promise<OpenedTransaction<ConnectionType>> | undefined;
-  let opened: OpenedTransaction<ConnectionType> | undefined;
-  let closing: Promise<void> | undefined;
-  let isOver = false;
-
-  const open = async () => {
-    if (isOver) throw transactionAlreadyCompleted();
-    return (opening ??= openTransaction({ abort: Abort.from(options) }).then(
-      (result) => (opened = result),
-      (error) => {
-        isOver = true;
-        throw error;
-      },
-    ));
-  };
-
-  const closeWhenCompleted = async () => {
-    if (opened?.transaction.isCompleted()) await (closing ??= opened.close());
-  };
-
-  const run = async <Result>(
-    operation: (
-      transaction: InferTransactionFromConnection<ConnectionType>,
+  withConnection: <Result>(
+    handle: (
+      connection: WithDatabaseTransactionFactory<ConnectionType>,
+      context: AbortContext,
     ) => Promise<Result>,
-  ): Promise<Result> => {
-    const { transaction } = await open();
-    try {
-      return await operation(transaction);
-    } finally {
-      await closeWhenCompleted();
-    }
-  };
+    options?: AbortOptions,
+  ) => Promise<Result>,
+): WithDatabaseTransactionFactory<ConnectionType> => ({
+  transaction: (options) => {
+    Abort.throwIfAborted(options);
 
-  const nested = (
-    nestedOptions?: InferTransactionOptionsFromConnection<ConnectionType>,
-  ) =>
-    transactionOnceOpened<ConnectionType>(
-      driverType,
-      async () => {
-        const parent = await open();
-        return {
-          connection: parent.connection,
-          transaction: parent.transaction.transaction(nestedOptions),
-          close: closeWhenCompleted,
-        };
-      },
-      nestedOptions,
-    );
+    const ended = Promise.withResolvers<void>();
+    let closePromise: Promise<void> | null = null;
+    let transactionPromise: Promise<
+      InferTransactionFromConnection<ConnectionType>
+    > | null = null;
+    let transaction: InferTransactionFromConnection<ConnectionType> | null =
+      null;
+    let completed = false;
 
-  const transaction: DatabaseTransaction<ConnectionType> = {
-    driverType,
-    get connection() {
-      if (!opened)
-        throw new InvalidOperationError(
-          'Transaction not started - call begin() first',
+    const open = () =>
+      new Promise<InferTransactionFromConnection<ConnectionType>>(
+        (resolve, reject) => {
+          const acquisition = Abort.scope(Abort.from(options));
+          closePromise = withConnection(
+            async (connection) => {
+              acquisition.dispose();
+              const opened = connection.transaction(options);
+              await opened.begin();
+              transaction = opened;
+              resolve(opened);
+              await ended.promise;
+            },
+            { abort: acquisition },
+          );
+          closePromise.catch((error: Error) => {
+            completed = true;
+            reject(error);
+          });
+        },
+      );
+
+    const begin = (operation?: string) => {
+      if (completed) throw transactionAlreadyCompleted(operation);
+      return (transactionPromise ??= open());
+    };
+
+    const end = async (operation: 'commit' | 'rollback', error?: unknown) => {
+      if (completed && !transactionPromise)
+        throw transactionAlreadyCompleted(
+          operation === 'commit' ? 'commit' : 'roll back',
         );
-      return opened.connection;
-    },
-    begin: () => run(({ begin }) => begin()),
-    commit: async () => {
-      if (opening) return run(({ commit }) => commit());
-      if (isOver) throw transactionCompleted('commit');
-      isOver = true;
-    },
-    rollback: async (error) => {
-      if (opening) {
-        try {
-          await run(({ rollback }) => rollback(error));
-        } catch (rollbackError) {
-          if (opened) throw rollbackError;
-        }
-        return;
-      }
-      if (isOver) throw transactionCompleted('roll back');
-      isOver = true;
-    },
-    isCompleted: () => isOver || !!opened?.transaction.isCompleted(),
-    execute: sqlExecutorRunBy((query) => run(({ execute }) => query(execute))),
-    transaction: nested,
-    withTransaction: withTransactionFrom(nested),
-    _transactionOptions: { ...options },
-  };
+      const isFirst = !completed;
+      completed = true;
 
-  return transaction;
-};
+      let opened: InferTransactionFromConnection<ConnectionType> | null;
+      try {
+        opened = await transactionPromise;
+      } catch (beginError) {
+        if (operation === 'rollback') return;
+        throw beginError;
+      }
+      try {
+        await opened?.[operation](error);
+      } finally {
+        if (isFirst) {
+          ended.resolve();
+          await closePromise;
+        }
+      }
+    };
+
+    const nested = (): WithDatabaseTransactionFactory<ConnectionType> =>
+      transaction ??
+      transactionFactoryWithConnection(driverType, async (handle) =>
+        handle(await begin(), { abort: Abort.from(options) }),
+      );
+
+    const withTransaction: WithDatabaseTransactionFactory<ConnectionType>['withTransaction'] =
+      async (handle, nestedOptions) =>
+        nested().withTransaction(handle, nestedOptions);
+
+    return {
+      driverType,
+      get connection() {
+        if (!transaction)
+          throw new InvalidOperationError(
+            'Transaction not started - call begin() first',
+          );
+        return transaction.connection as ConnectionType;
+      },
+      begin: async () => {
+        await begin('begin');
+      },
+      commit: () => end('commit'),
+      rollback: (error) => end('rollback', error),
+      execute: sqlExecutorInConnection(async (handle) => handle(await begin())),
+      transaction: (
+        nestedOptions?: InferTransactionOptionsFromConnection<ConnectionType>,
+      ) => nested().transaction(nestedOptions),
+      withTransaction,
+      _transactionOptions: { ...options },
+    };
+  },
+  withTransaction: async (handle, options) => {
+    let transactionPromise: Promise<unknown> = Promise.resolve();
+    try {
+      return await withConnection(
+        (connection, context) => {
+          const withTransaction = connection.withTransaction;
+          const result = withTransaction(
+            (transaction) => handle(transaction, context),
+            options,
+          );
+          transactionPromise = result;
+          return result;
+        },
+        { abort: Abort.from(options) },
+      );
+    } catch (error) {
+      await Promise.allSettled([transactionPromise]);
+      throw error;
+    }
+  },
+});

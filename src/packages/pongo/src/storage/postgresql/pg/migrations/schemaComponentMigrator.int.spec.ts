@@ -4,7 +4,14 @@ import {
   PostgreSqlContainer,
   type StartedPostgreSqlContainer,
 } from '@testcontainers/postgresql';
-import { afterAll, afterEach, beforeAll, beforeEach, describe } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  it,
+} from 'vitest';
 import { pongoClient, type PongoClient } from '../../../../core';
 import { schemaComponentMigratorTests } from '../../../schemaComponentMigratorTests';
 import { pongoDriver } from '..';
@@ -32,6 +39,33 @@ describe('PostgreSQL schema component migrator', () => {
     await pool?.close();
     await postgres?.stop();
   });
+
+  it('creates a collection while another session that wrote and created one is still open', async () => {
+    const client = pongoClient({
+      driver: pongoDriver,
+      connectionString,
+      schema: { autoMigration: 'CreateOrUpdate' },
+    });
+    clients.push(client);
+    const db = client.db();
+    const users = db.collection<{ name: string }>('users');
+    await users.insertOne({ name: 'Oskar' });
+
+    await client.withSession(async (session) => {
+      session.startTransaction();
+      await users.insertOne({ name: 'Anita' }, { session });
+      await db
+        .collection<{ total: number }>('orders')
+        .insertOne({ total: 10 }, { session });
+
+      await db
+        .collection<{ city: string }>('addresses')
+        .insertOne({ city: 'Wroclaw' });
+
+      await session.abortTransaction();
+    });
+  }, 10_000);
+
   schemaComponentMigratorTests({
     client: (autoMigration, schema) => {
       const client = pongoClient({

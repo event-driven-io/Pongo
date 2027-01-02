@@ -181,9 +181,10 @@ export const PongoDatabase = <
   ) => {
     const isOpen =
       operationOptions?.session?.transaction?.databaseName === databaseName;
-    const allowsOnlyOneWriter =
-      getDatabaseMetadata(driverType)?.capabilities.allowsOnlyOneWriter;
-    if (!isOpen || !allowsOnlyOneWriter) return undefined;
+    const supportsMultipleWriters =
+      getDatabaseMetadata(driverType)?.capabilities.supportsMultipleWriters ??
+      true;
+    if (!isOpen || supportsMultipleWriters) return undefined;
 
     return (await enlistIntoTransactionIfActive(db, operationOptions))?.execute;
   };

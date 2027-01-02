@@ -3,18 +3,15 @@ import { describe, it } from 'vitest';
 import { emptySQLQueryPlan } from '../execute';
 import type { AnyConnection, Connection, ConnectionTypes } from './connection';
 import { InvalidOperationError } from '../errors';
+import { SQL } from '../sql';
 import { assertThrowsDumboError } from '../../testing/errorAssertions';
 import { Abort, type AbortContext } from '../taskProcessing';
 import {
   type DatabaseTransaction,
   type DatabaseTransactionOptions,
-  type ParentTransaction,
   databaseTransaction,
   executeInTransaction,
-  connectionTransactions,
-  withTransactionFrom,
   transactionFactoryWithDbClient,
-  transactionNestingCounter,
 } from './transaction';
 import { createConnectionPool, createSingletonConnectionPool } from './pool';
 
@@ -52,7 +49,6 @@ const makeTransaction = (): DatabaseTransaction<
     begin: () => Promise.resolve(),
     commit: () => Promise.resolve(),
     rollback: () => Promise.resolve(),
-    isCompleted: () => false,
     withTransaction: async <Result>(
       handle: (
         transaction: DatabaseTransaction<
@@ -96,45 +92,12 @@ const makeConnection = (): TestConnection =>
     _connectionOptions: {},
   }) satisfies TestConnection;
 
-describe('transactionNestingCounter', () => {
-  it('starts at level 0', () => {
-    const counter = transactionNestingCounter();
-    assert.strictEqual(counter.level, 0);
-  });
-
-  it('increments, decrements, and resets', () => {
-    const counter = transactionNestingCounter();
-    counter.increment();
-    counter.increment();
-    assert.strictEqual(counter.level, 2);
-    counter.decrement();
-    assert.strictEqual(counter.level, 1);
-    counter.reset();
-    assert.strictEqual(counter.level, 0);
-  });
-
-  it('throws when decremented below zero', () => {
-    const counter = transactionNestingCounter();
-    assert.throws(() => counter.decrement(), /out of bounds/i);
-  });
-
-  it('throws an InvalidOperationError when decremented below zero', () => {
-    const counter = transactionNestingCounter();
-
-    assertThrowsDumboError(() => counter.decrement(), {
-      errorType: 'InvalidOperationError',
-      errorCode: 400,
-      message: 'Transaction level is out of bounds',
-    });
-  });
-});
-
 const makeBackend = () => {
   const calls: string[] = [];
   return {
     calls,
     backend: {
-      execute: makeTransaction().execute,
+      ...makeTransaction(),
       begin: () => {
         calls.push('begin');
         return Promise.resolve();
@@ -163,32 +126,6 @@ const makeBackend = () => {
   };
 };
 
-const transactionWithNesting = (
-  backend: Parameters<typeof databaseTransaction>[0],
-  options: DatabaseTransactionOptions & { useSavepoints?: boolean } = {},
-  parent?: ParentTransaction,
-  transactions = connectionTransactions(),
-): TransactionWithNesting => {
-  const current = databaseTransaction(backend, {
-    ...options,
-    parent,
-    transactions,
-  });
-  const transaction = (nestedOptions?: DatabaseTransactionOptions) =>
-    transactionWithNesting(
-      backend,
-      { ...options, ...nestedOptions },
-      current,
-      transactions,
-    );
-  return { ...current, transaction, _transactionOptions: options };
-};
-
-type TransactionWithNesting = ReturnType<typeof databaseTransaction> & {
-  transaction: (options?: DatabaseTransactionOptions) => TransactionWithNesting;
-  _transactionOptions: DatabaseTransactionOptions;
-};
-
 describe('databaseTransaction', () => {
   it('runs backend begin and commit for a single transaction', async () => {
     const { backend, calls } = makeBackend();
@@ -202,7 +139,7 @@ describe('databaseTransaction', () => {
 
   it('rejects nested begin when nested transactions are disabled', async () => {
     const { backend, calls } = makeBackend();
-    const tx = transactionWithNesting(backend);
+    const tx = databaseTransaction(backend);
 
     await tx.begin();
     await assert.rejects(
@@ -218,7 +155,7 @@ describe('databaseTransaction', () => {
   it('treats nested commit and rollback as backend no-ops without savepoints', async () => {
     const { backend, calls } = makeBackend();
     const begin = async () => {
-      const outer = transactionWithNesting(backend, {
+      const outer = databaseTransaction(backend, {
         allowNestedTransactions: true,
       });
       const nested = outer.transaction();
@@ -239,7 +176,7 @@ describe('databaseTransaction', () => {
 
   it('rolls back instead of committing after a nested rollback without savepoints', async () => {
     const { backend, calls } = makeBackend();
-    const outer = transactionWithNesting(backend, {
+    const outer = databaseTransaction(backend, {
       allowNestedTransactions: true,
     });
     const nested = outer.transaction();
@@ -254,9 +191,9 @@ describe('databaseTransaction', () => {
   it('lets a nested begin finish only after the root begin finished', async () => {
     const calls: string[] = [];
     let finishRootBegin: () => void = () => {};
-    const tx = transactionWithNesting(
+    const tx = databaseTransaction(
       {
-        execute: makeTransaction().execute,
+        ...makeTransaction(),
         begin: () =>
           new Promise<void>((resolve) => {
             finishRootBegin = () => {
@@ -284,9 +221,9 @@ describe('databaseTransaction', () => {
   });
 
   it('rejects a nested begin when the root begin fails', async () => {
-    const tx = transactionWithNesting(
+    const tx = databaseTransaction(
       {
-        execute: makeTransaction().execute,
+        ...makeTransaction(),
         begin: () => Promise.reject(new Error('root begin failed')),
         commit: () => Promise.resolve(),
         rollback: () => Promise.resolve(),
@@ -303,7 +240,7 @@ describe('databaseTransaction', () => {
 
   it('uses savepoints for nested commit and rollback when enabled', async () => {
     const { backend, calls } = makeBackend();
-    const tx = transactionWithNesting(backend, {
+    const tx = databaseTransaction(backend, {
       allowNestedTransactions: true,
       useSavepoints: true,
     });
@@ -329,9 +266,9 @@ describe('databaseTransaction', () => {
 
   it('skips savepoint calls when hooks are not provided', async () => {
     const calls: string[] = [];
-    const tx = transactionWithNesting(
+    const tx = databaseTransaction(
       {
-        execute: makeTransaction().execute,
+        ...makeTransaction(),
         begin: () => {
           calls.push('begin');
           return Promise.resolve();
@@ -362,10 +299,10 @@ describe('databaseTransaction', () => {
     const abortReason = new Error('transaction aborted before commit');
     const { backend, calls } = makeBackend();
     let transactionFinished = 0;
-    const tx = databaseTransaction(backend, {
-      abort: { signal: controller.signal },
-      onTransactionFinished: () => transactionFinished++,
-    });
+    const tx = databaseTransaction(
+      { ...backend, onTransactionFinished: () => transactionFinished++ },
+      { abort: { signal: controller.signal } },
+    );
 
     await tx.begin();
     controller.abort(abortReason);
@@ -667,20 +604,14 @@ describe('transaction factories', () => {
 
     const factory = transactionFactoryWithDbClient<TestConnection>({
       connect: () => Promise.resolve(undefined),
-      initTransaction: ({ options, transactions }) => ({
+      initTransaction: () => ({
         ...makeTransaction(),
-        ...databaseTransaction(
-          {
-            execute: makeTransaction().execute,
-            begin: () => {
-              backendBeginCalls++;
-              return Promise.resolve();
-            },
-            commit: () => Promise.resolve(),
-            rollback: () => Promise.resolve(),
-          },
-          { abort: options.abort, transactions },
-        ),
+        begin: () => {
+          backendBeginCalls++;
+          return Promise.resolve();
+        },
+        commit: () => Promise.resolve(),
+        rollback: () => Promise.resolve(),
       }),
     });
 
@@ -703,23 +634,17 @@ describe('transaction factories', () => {
 
     const factory = transactionFactoryWithDbClient<TestConnection>({
       connect: () => Promise.resolve(undefined),
-      initTransaction: ({ options, transactions }) => {
+      initTransaction: ({ options }) => {
         const currentTransactionNumber = transactionNumber++;
         initializedOptions.push(options);
         return {
           ...makeTransaction(),
-          ...databaseTransaction(
-            {
-              execute: makeTransaction().execute,
-              begin: () =>
-                currentTransactionNumber === 0
-                  ? Promise.reject(beginError)
-                  : Promise.resolve(),
-              commit: () => Promise.resolve(),
-              rollback: () => Promise.resolve(),
-            },
-            { abort: options.abort, transactions },
-          ),
+          begin: () =>
+            currentTransactionNumber === 0
+              ? Promise.reject(beginError)
+              : Promise.resolve(),
+          commit: () => Promise.resolve(),
+          rollback: () => Promise.resolve(),
         };
       },
     });
@@ -747,25 +672,19 @@ describe('transaction factories', () => {
 
       const factory = transactionFactoryWithDbClient<TestConnection>({
         connect: () => Promise.resolve(undefined),
-        initTransaction: ({ options, transactions }) => {
+        initTransaction: () => {
           const currentTransactionNumber = transactionNumber++;
           return {
             ...makeTransaction(),
-            ...databaseTransaction(
-              {
-                execute: makeTransaction().execute,
-                begin: () => Promise.resolve(),
-                commit: () =>
-                  operation === 'commit' && currentTransactionNumber === 0
-                    ? Promise.reject(operationError)
-                    : Promise.resolve(),
-                rollback: () =>
-                  operation === 'rollback' && currentTransactionNumber === 0
-                    ? Promise.reject(operationError)
-                    : Promise.resolve(),
-              },
-              { abort: options.abort, transactions },
-            ),
+            begin: () => Promise.resolve(),
+            commit: () =>
+              operation === 'commit' && currentTransactionNumber === 0
+                ? Promise.reject(operationError)
+                : Promise.resolve(),
+            rollback: () =>
+              operation === 'rollback' && currentTransactionNumber === 0
+                ? Promise.reject(operationError)
+                : Promise.resolve(),
           };
         },
       });
@@ -787,17 +706,11 @@ describe('transaction factories', () => {
   it('keeps the root active after a rejected nested begin', async () => {
     const factory = transactionFactoryWithDbClient<TestConnection>({
       connect: () => Promise.resolve(undefined),
-      initTransaction: ({ options, transactions }) => ({
+      initTransaction: () => ({
         ...makeTransaction(),
-        ...databaseTransaction(
-          {
-            execute: makeTransaction().execute,
-            begin: () => Promise.resolve(),
-            commit: () => Promise.resolve(),
-            rollback: () => Promise.resolve(),
-          },
-          { abort: options.abort, transactions },
-        ),
+        begin: () => Promise.resolve(),
+        commit: () => Promise.resolve(),
+        rollback: () => Promise.resolve(),
       }),
     });
 
@@ -806,7 +719,7 @@ describe('transaction factories', () => {
     const second = factory.transaction();
     await assert.rejects(() => second.begin(), InvalidOperationError);
     await second.rollback();
-    assert.strictEqual(root.isCompleted(), false);
+    await root.execute.query(SQL`SELECT 1`);
     await root.rollback();
   });
 
@@ -815,21 +728,11 @@ describe('transaction factories', () => {
       const factory = transactionFactoryWithDbClient<TestConnection>({
         connect: () => Promise.resolve(undefined),
         defaultOptions: { allowNestedTransactions: true },
-        initTransaction: ({ options, transactions }) => ({
+        initTransaction: () => ({
           ...makeTransaction(),
-          ...databaseTransaction(
-            {
-              execute: makeTransaction().execute,
-              begin: () => Promise.resolve(),
-              commit: () => Promise.resolve(),
-              rollback: () => Promise.resolve(),
-            },
-            {
-              abort: options.abort,
-              allowNestedTransactions: true,
-              transactions,
-            },
-          ),
+          begin: () => Promise.resolve(),
+          commit: () => Promise.resolve(),
+          rollback: () => Promise.resolve(),
         }),
       });
 
@@ -838,7 +741,7 @@ describe('transaction factories', () => {
       const nested = factory.transaction();
       await nested.begin();
       await nested[operation]();
-      assert.strictEqual(root.isCompleted(), false);
+      await root.execute.query(SQL`SELECT 1`);
       await root.rollback();
     });
   }
@@ -961,9 +864,7 @@ describe('transaction factories', () => {
 describe('nested withTransaction', () => {
   it('rejects when nested transactions are disabled on the transaction object', async () => {
     const { backend } = makeBackend();
-    const withTransaction = withTransactionFrom(
-      transactionWithNesting(backend).transaction,
-    );
+    const { withTransaction } = databaseTransaction(backend);
 
     await assert.rejects(
       () => withTransaction(() => Promise.resolve(undefined)),
@@ -975,9 +876,7 @@ describe('nested withTransaction', () => {
 
   it('reports caller abort before nested-transaction policy when the caller is already aborted', async () => {
     const { backend } = makeBackend();
-    const withTransaction = withTransactionFrom(
-      transactionWithNesting(backend).transaction,
-    );
+    const { withTransaction } = databaseTransaction(backend);
 
     await assert.rejects(
       () =>
@@ -993,12 +892,10 @@ describe('nested withTransaction', () => {
     const rootController = new AbortController();
     const perCallController = new AbortController();
     const { backend } = makeBackend();
-    const withTransaction = withTransactionFrom(
-      transactionWithNesting(backend, {
-        abort: { signal: rootController.signal },
-        allowNestedTransactions: true,
-      }).transaction,
-    );
+    const { withTransaction } = databaseTransaction(backend, {
+      abort: { signal: rootController.signal },
+      allowNestedTransactions: true,
+    });
 
     await withTransaction(
       (_transaction, context) => {
@@ -1012,12 +909,10 @@ describe('nested withTransaction', () => {
   it('passes the root abort signal to the nested callback by default', async () => {
     const rootController = new AbortController();
     const { backend } = makeBackend();
-    const withTransaction = withTransactionFrom(
-      transactionWithNesting(backend, {
-        abort: { signal: rootController.signal },
-        allowNestedTransactions: true,
-      }).transaction,
-    );
+    const { withTransaction } = databaseTransaction(backend, {
+      abort: { signal: rootController.signal },
+      allowNestedTransactions: true,
+    });
 
     await withTransaction((_transaction, context) => {
       assert.strictEqual(context.abort.signal, rootController.signal);
