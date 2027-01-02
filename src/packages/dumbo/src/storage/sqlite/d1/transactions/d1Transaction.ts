@@ -1,9 +1,10 @@
 import {
   InvalidOperationError,
+  nestedTransactionNotAllowed,
   rejectSQLTimeouts,
   sqlExecutor,
   type DatabaseTransaction,
-  type DatabaseTransactionBackend,
+  type OutermostDatabaseTransaction,
   type DatabaseTransactionOptions,
   type DbClientTransactionContext,
 } from '../../../../core';
@@ -38,20 +39,22 @@ export class D1TransactionNotSupportedError extends Error {
   }
 }
 
-export const d1Transaction =
-  (connection: () => D1Connection) =>
-  ({
+export const d1Transaction = (connection: () => D1Connection) => {
+  let openTransactions = 0;
+
+  return ({
     getClient,
     options,
   }: DbClientTransactionContext<
     D1Client,
     D1TransactionOptions
-  >): DatabaseTransactionBackend<D1Connection> => {
+  >): OutermostDatabaseTransaction<D1Connection> => {
     rejectSQLTimeouts(options.timeouts);
     let sessionClient: D1Client | null = null;
 
     const endSession = () => {
       sessionClient = null;
+      openTransactions--;
       return Promise.resolve();
     };
 
@@ -73,10 +76,20 @@ export const d1Transaction =
           throw new D1TransactionNotSupportedError();
         }
 
-        const client = await getClient();
-        sessionClient = await client.withSession(options.d1Session);
+        if (openTransactions > 0 && !options.allowNestedTransactions)
+          throw nestedTransactionNotAllowed();
+
+        openTransactions++;
+        try {
+          const client = await getClient();
+          sessionClient = await client.withSession(options.d1Session);
+        } catch (error) {
+          openTransactions--;
+          throw error;
+        }
       },
       commit: endSession,
       rollback: endSession,
     };
   };
+};

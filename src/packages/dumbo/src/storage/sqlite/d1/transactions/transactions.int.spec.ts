@@ -288,6 +288,45 @@ describe('D1 Transactions', () => {
         await pool.close();
       }
     });
+    it('keeps a transaction usable when another one started before it ends first', async () => {
+      const pool = d1Pool({
+        database,
+        transactionOptions: {
+          allowNestedTransactions: true,
+          mode: 'session_based',
+        },
+      });
+      const firstEnded = Promise.withResolvers<void>();
+      const secondStarted = Promise.withResolvers<void>();
+
+      try {
+        await pool.execute.command(SQL`CREATE TABLE test_table (id INTEGER)`);
+
+        const first = pool.withTransaction(async ({ execute }) => {
+          await execute.command(SQL`INSERT INTO test_table (id) VALUES (1)`);
+          await secondStarted.promise;
+        });
+        const second = pool.withTransaction(async ({ execute }) => {
+          secondStarted.resolve();
+          await firstEnded.promise;
+          await execute.command(SQL`INSERT INTO test_table (id) VALUES (2)`);
+        });
+        await first;
+        firstEnded.resolve();
+        await second;
+
+        const { rows } = await pool.execute.query<{ id: number }>(
+          SQL`SELECT id FROM test_table ORDER BY id`,
+        );
+        assert.deepStrictEqual(
+          rows.map(({ id }) => id),
+          [1, 2],
+        );
+      } finally {
+        await pool.close();
+      }
+    });
+
     it('should fail with an error if transaction nested is false', async () => {
       const pool = d1Pool({
         database,

@@ -4,6 +4,7 @@ import {
   PostgreSqlContainer,
   type StartedPostgreSqlContainer,
 } from '@testcontainers/postgresql';
+import pg from 'pg';
 import {
   afterAll,
   afterEach,
@@ -66,6 +67,13 @@ describe('PostgreSQL schema component migrator', () => {
     });
   }, 10_000);
 
+  const tables = async () =>
+    (
+      await pool.execute.query<{ name: string }>(
+        SQL`SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name`,
+      )
+    ).rows.map(({ name }) => name);
+
   schemaComponentMigratorTests({
     client: (autoMigration, schema) => {
       const client = pongoClient({
@@ -76,11 +84,53 @@ describe('PostgreSQL schema component migrator', () => {
       clients.push(client);
       return client;
     },
-    tables: async () =>
-      (
-        await pool.execute.query<{ name: string }>(
-          SQL`SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name`,
-        )
-      ).rows.map(({ name }) => name),
+    tables,
+  });
+
+  describe('on a pg pool with one connection', () => {
+    let pgPool: pg.Pool;
+
+    beforeEach(() => {
+      pgPool = new pg.Pool({ connectionString, max: 1 });
+    });
+    afterEach(() => pgPool.end());
+
+    schemaComponentMigratorTests({
+      client: (autoMigration, schema) => {
+        const client = pongoClient({
+          driver: pongoDriver,
+          connectionString,
+          connectionOptions: { pool: pgPool },
+          schema: { autoMigration, ...schema },
+        });
+        clients.push(client);
+        return client;
+      },
+      tables,
+    });
+  });
+
+  describe('on a supplied pg client', () => {
+    let pgClient: pg.Client;
+
+    beforeEach(async () => {
+      pgClient = new pg.Client({ connectionString });
+      await pgClient.connect();
+    });
+    afterEach(() => pgClient.end());
+
+    schemaComponentMigratorTests({
+      client: (autoMigration, schema) => {
+        const client = pongoClient({
+          driver: pongoDriver,
+          connectionString,
+          connectionOptions: { client: pgClient },
+          schema: { autoMigration, ...schema },
+        });
+        clients.push(client);
+        return client;
+      },
+      tables,
+    });
   });
 });

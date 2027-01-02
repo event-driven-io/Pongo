@@ -42,7 +42,10 @@ describe('PostgreSQL connection cleanup failures', () => {
         release: (error?: unknown) => released.push(error),
       };
       const pool = pgPool({
-        pool: { connect: () => Promise.resolve(client) } as unknown as pg.Pool,
+        pool: {
+          connect: () => Promise.resolve(client),
+          options: { max: 1 },
+        } as unknown as pg.Pool,
         timeouts: { lockMS: 50 },
       });
       const query = () => pool.execute.query(SQL`SELECT 1 / 0`);
@@ -79,7 +82,10 @@ describe('PostgreSQL connection cleanup failures', () => {
       release: (error?: unknown) => released.push(error),
     };
     const pool = pgPool({
-      pool: { connect: () => Promise.resolve(client) } as unknown as pg.Pool,
+      pool: {
+        connect: () => Promise.resolve(client),
+        options: { max: 1 },
+      } as unknown as pg.Pool,
       timeouts: { lockMS: 50 },
     });
     const result = await pool.execute.query(SQL`SELECT 1`);
@@ -120,7 +126,10 @@ describe('PostgreSQL scoped timeout cleanup', () => {
       release: (error?: unknown) => released.push(error),
     };
     const pool = pgPool({
-      pool: { connect: () => Promise.resolve(client) } as unknown as pg.Pool,
+      pool: {
+        connect: () => Promise.resolve(client),
+        options: { max: 1 },
+      } as unknown as pg.Pool,
     });
     await assert.rejects(
       pool.withTransaction(({ execute }) =>
@@ -155,6 +164,7 @@ describe('PostgreSQL scoped timeout cleanup', () => {
         const pool = pgPool({
           pool: {
             connect: () => Promise.resolve(client),
+            options: { max: 1 },
           } as unknown as pg.Pool,
         });
         const options = { timeouts: { lockMS: 50 } };

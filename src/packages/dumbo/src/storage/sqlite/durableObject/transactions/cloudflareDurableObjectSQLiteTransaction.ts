@@ -9,7 +9,7 @@ import {
   type AbortContext,
   type ConnectionTransactionFactory,
   type DatabaseTransaction,
-  type DatabaseTransactionBackend,
+  type OutermostDatabaseTransaction,
   type DatabaseTransactionOptions,
   type JSONSerializer,
   type TransactionLifecycle,
@@ -39,8 +39,8 @@ type RunStorageTransaction = <Result>(
 ) => Promise<Result>;
 
 type TransactionContext = {
-  backend: Omit<
-    DatabaseTransactionBackend<CloudflareDurableObjectSQLiteConnection>,
+  transaction: Omit<
+    OutermostDatabaseTransaction<CloudflareDurableObjectSQLiteConnection>,
     keyof TransactionLifecycle
   >;
   client: Promise<CloudflareDurableObjectSQLiteClient>;
@@ -118,7 +118,7 @@ const deferredTransaction = (
 ): CloudflareDurableObjectSQLiteTransaction => {
   rejectSQLTimeouts(options.timeouts);
   return databaseTransaction(
-    { ...context.backend, ...deferredStorageTransaction(context, options) },
+    { ...context.transaction, ...deferredStorageTransaction(context, options) },
     options,
   );
 };
@@ -143,7 +143,7 @@ const executeInStorageTransaction = async <Result = never>(
       async () => {
         const transaction = databaseTransaction(
           {
-            ...context.backend,
+            ...context.transaction,
             begin: () => Promise.resolve(),
             commit: () => Promise.resolve(),
             rollback: () => {
@@ -194,7 +194,7 @@ export const cloudflareDurableObjectSQLiteTransactionFactory =
       Abort.throwIfAborted(options);
       const client = connect({ abort: Abort.from(options) });
       return {
-        backend: {
+        transaction: {
           driverType: CloudflareDurableObjectSQLiteDriverType,
           connection: connection(),
           execute: sqlExecutor(

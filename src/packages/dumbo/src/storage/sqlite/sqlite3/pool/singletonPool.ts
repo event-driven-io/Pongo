@@ -82,17 +82,21 @@ export const sqlite3SingletonPool = <
         ? inner.withConnection(handle, connectionOptions)
         : writerGuard.execute(
             (context) =>
-              inner.withConnection((connection) => {
-                const operation = () => handle(connection, context);
-                return connectionContext
-                  ? connectionContext.run({ connection }, operation)
-                  : operation();
-              }, connectionOptions),
+              inner.withConnection(
+                (connection) =>
+                  connectionContext
+                    ? connectionContext.run({ connection }, () =>
+                        handle(connection, context),
+                      )
+                    : handle(connection, context),
+                connectionOptions,
+              ),
             connectionOptions,
           );
 
   return createConnectionPool<SQLiteConnectionType>({
     driverType: options.driverType,
+    maxConnections: 1,
     connection: async (connectionOptions) =>
       queuedConnection(
         await inner.connection(connectionOptions),

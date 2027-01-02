@@ -1576,6 +1576,24 @@ describe('SQLite3 Transactions', () => {
           await assertNextTransactionWorks(pool, [1]);
         }));
 
+      it('says that the outer transaction has completed when a nested one starts after it ended', () =>
+        withPool((pool) =>
+          pool.withConnection(async (connection) => {
+            for (const source of [pool, connection]) {
+              const transaction = source.transaction({
+                allowNestedTransactions: true,
+              });
+              await transaction.begin();
+              await transaction.commit();
+
+              await assert.rejects(
+                transaction.withTransaction((nested) => insert(nested, 1)),
+                /Cannot start a nested transaction in a transaction that has already completed/,
+              );
+            }
+          }),
+        ));
+
       it('includes a nested query that still runs when the outer one commits', () =>
         withPool(async (pool) => {
           const transaction = pool.transaction({

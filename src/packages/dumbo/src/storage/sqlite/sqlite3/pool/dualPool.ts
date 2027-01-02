@@ -121,6 +121,7 @@ export const sqliteDualConnectionPool = <
 
   return createConnectionPool<SQLiteConnectionType>({
     driverType: options.driverType,
+    maxConnections: writerPool.maxConnections,
     connection: (connectionOptions) =>
       connectionOptions?.readonly && !hasActiveConnection()
         ? readerPool.connection(connectionOptions)

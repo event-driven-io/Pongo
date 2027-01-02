@@ -1,6 +1,5 @@
 import type { JSONSerializer, SQL } from '@event-driven-io/dumbo';
 import {
-  getDatabaseMetadata,
   DefaultDatabaseSchemaName,
   schemaComponentMigrator,
   type AnyDumbo,
@@ -181,10 +180,7 @@ export const PongoDatabase = <
   ) => {
     const isOpen =
       operationOptions?.session?.transaction?.databaseName === databaseName;
-    const supportsMultipleWriters =
-      getDatabaseMetadata(driverType)?.capabilities.supportsMultipleWriters ??
-      true;
-    if (!isOpen || supportsMultipleWriters) return undefined;
+    if (!isOpen || pool.maxConnections > 1) return undefined;
 
     return (await enlistIntoTransactionIfActive(db, operationOptions))?.execute;
   };

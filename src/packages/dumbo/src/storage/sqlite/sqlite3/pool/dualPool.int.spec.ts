@@ -1,5 +1,7 @@
 import assert from 'node:assert';
 import * as fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterAll, beforeAll, describe, it } from 'vitest';
 import { InvalidOperationError, SQL } from '../../../../core';
 import { sqlite3Pool } from '../../sqlite3';
@@ -101,6 +103,45 @@ describe('SQLite Dual Connection Pool', () => {
       }
     },
   );
+
+  it('writes after the first write could not open the database', async () => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'dual-pool-'));
+    const missingFolder = path.join(folder, 'missing');
+    const pool = sqlite3Pool({
+      fileName: path.join(missingFolder, 'test.db'),
+    });
+    const createTable = () =>
+      pool.execute.command(SQL`CREATE TABLE test (id INTEGER PRIMARY KEY)`);
+
+    try {
+      await assert.rejects(createTable(), /unable to open database file/);
+      fs.mkdirSync(missingFolder);
+
+      await createTable();
+    } finally {
+      await pool.close();
+      fs.rmSync(folder, { recursive: true });
+    }
+  });
+
+  it('writes after the first write was aborted while the database opened', async () => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'dual-pool-'));
+    const pool = sqlite3Pool({ fileName: path.join(folder, 'test.db') });
+    const controller = new AbortController();
+
+    try {
+      const aborted = pool.execute.command(SQL`CREATE TABLE aborted (id INT)`, {
+        abort: { signal: controller.signal },
+      });
+      controller.abort(new Error('stopped'));
+      await assert.rejects(aborted, /stopped/);
+
+      await pool.execute.command(SQL`CREATE TABLE test (id INT)`);
+    } finally {
+      await pool.close();
+      fs.rmSync(folder, { recursive: true });
+    }
+  });
 
   it('handles concurrent reads during writes', withDeadline, async () => {
     const concurrentFileName = 'concurrent-test.db';

@@ -6,9 +6,9 @@ import {
   sqlExecutor,
   tracer,
   type DatabaseTransaction,
-  type DatabaseTransactionBackend,
   type DatabaseTransactionOptions,
   type DbClientTransactionContext,
+  type OutermostDatabaseTransaction,
   type JSONSerializer,
 } from '../../../../core';
 import { mapPostgresError } from '../../core/errors/errorMapper';
@@ -101,7 +101,7 @@ export const pgTransaction =
   }: DbClientTransactionContext<
     PgPoolOrClient,
     PgTransactionOptions
-  >): DatabaseTransactionBackend<ConnectionType> => {
+  >): OutermostDatabaseTransaction<ConnectionType, PgTransactionOptions> => {
     let previousTimeouts: Awaited<ReturnType<typeof setTimeouts>>;
     let leasedClient: PgPoolClient | undefined;
     let timeoutRestoreFailed = false;
@@ -120,6 +120,11 @@ export const pgTransaction =
       onTimeoutRestoreError: recordTimeoutRestoreError,
     });
 
+    const releaseClient = () => {
+      leasedClient?.release(timeoutRestoreFailed ? true : undefined);
+      leasedClient = undefined;
+    };
+
     return {
       driverType: PgDriverType,
       connection: connection(),
@@ -127,19 +132,24 @@ export const pgTransaction =
       begin: async () => {
         // Wait for the client so closing the connection after a rejected begin releases it.
         const client = await getClient();
-        previousTimeouts = await setTimeouts(
-          client,
-          {
-            timeoutMS: options.statementTimeoutMS,
-            lockTimeoutMS: options.lockTimeoutMS,
-            timeouts: options.timeouts,
-          },
-          serializer,
-          'transaction',
-          beginSQL(options),
-        );
-        if (previousTimeouts === undefined)
-          await executor.command(client, beginSQL(options));
+        try {
+          previousTimeouts = await setTimeouts(
+            client,
+            {
+              timeoutMS: options.statementTimeoutMS,
+              lockTimeoutMS: options.lockTimeoutMS,
+              timeouts: options.timeouts,
+            },
+            serializer,
+            'transaction',
+            beginSQL(options),
+          );
+          if (previousTimeouts === undefined)
+            await executor.command(client, beginSQL(options));
+        } catch (error) {
+          releaseClient();
+          throw error;
+        }
       },
       commit: async () => {
         const client = await getClient();
@@ -151,14 +161,22 @@ export const pgTransaction =
           debugSQL: pgFormatter.describe(sql, { serializer }),
         });
 
-        if ((await executeCommit(client, query)) === 'ROLLBACK')
-          throw new InvalidOperationError(
-            'Transaction was rolled back because a statement in it failed. Let the error leave the transaction, or run the statement in a nested transaction with savepoints',
-          );
+        try {
+          if ((await executeCommit(client, query)) === 'ROLLBACK')
+            throw new InvalidOperationError(
+              'Transaction was rolled back because a statement in it failed. Let the error leave the transaction, or run the statement in a nested transaction with savepoints',
+            );
+        } finally {
+          releaseClient();
+        }
       },
       rollback: async () => {
         const client = await getClient();
-        await client.query('ROLLBACK');
+        try {
+          await client.query('ROLLBACK');
+        } finally {
+          releaseClient();
+        }
       },
       savepoint: async (level) => {
         const client = await getClient();
@@ -182,10 +200,6 @@ export const pgTransaction =
             serializer,
             recordTimeoutRestoreError,
           );
-      },
-      onTransactionFinished: () => {
-        leasedClient?.release(timeoutRestoreFailed ? true : undefined);
-        leasedClient = undefined;
       },
     };
   };

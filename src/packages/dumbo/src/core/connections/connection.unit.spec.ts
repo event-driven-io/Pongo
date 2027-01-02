@@ -12,7 +12,10 @@ import {
   type AnyConnection,
   type ConnectionTransactionFactory,
 } from './connection';
-import { transactionFactoryWithDbClient } from './transaction';
+import {
+  transactionFactoryWithDbClient,
+  type DatabaseTransactionOptions,
+} from './transaction';
 
 const fakeDriverType = 'fake-driver' as unknown as AnyConnection['driverType'];
 
@@ -58,7 +61,7 @@ const transactionFactory: ConnectionTransactionFactory<AnyConnection> = (
   connect,
   connection,
 ) =>
-  transactionFactoryWithDbClient<AnyConnection>({
+  transactionFactoryWithDbClient<AnyConnection, DatabaseTransactionOptions>({
     connect,
     initTransaction: initTransaction(connection),
   });

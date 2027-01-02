@@ -26,6 +26,10 @@ type TestConnection = Connection<
   >
 >;
 
+type TransactionOptionsWithSavepoints = DatabaseTransactionOptions & {
+  useSavepoints?: boolean;
+};
+
 const abortedOptions = () => {
   const abortController = new AbortController();
   abortController.abort(new Error('transaction aborted'));
@@ -129,7 +133,10 @@ const makeBackend = () => {
 describe('databaseTransaction', () => {
   it('runs backend begin and commit for a single transaction', async () => {
     const { backend, calls } = makeBackend();
-    const tx = databaseTransaction(backend);
+    const tx = databaseTransaction<
+      TestConnection,
+      TransactionOptionsWithSavepoints
+    >(backend);
 
     await tx.begin();
     await tx.commit();
@@ -139,7 +146,10 @@ describe('databaseTransaction', () => {
 
   it('rejects nested begin when nested transactions are disabled', async () => {
     const { backend, calls } = makeBackend();
-    const tx = databaseTransaction(backend);
+    const tx = databaseTransaction<
+      TestConnection,
+      TransactionOptionsWithSavepoints
+    >(backend);
 
     await tx.begin();
     await assert.rejects(
@@ -155,7 +165,10 @@ describe('databaseTransaction', () => {
   it('treats nested commit and rollback as backend no-ops without savepoints', async () => {
     const { backend, calls } = makeBackend();
     const begin = async () => {
-      const outer = databaseTransaction(backend, {
+      const outer = databaseTransaction<
+        TestConnection,
+        TransactionOptionsWithSavepoints
+      >(backend, {
         allowNestedTransactions: true,
       });
       const nested = outer.transaction();
@@ -176,7 +189,10 @@ describe('databaseTransaction', () => {
 
   it('rolls back instead of committing after a nested rollback without savepoints', async () => {
     const { backend, calls } = makeBackend();
-    const outer = databaseTransaction(backend, {
+    const outer = databaseTransaction<
+      TestConnection,
+      TransactionOptionsWithSavepoints
+    >(backend, {
       allowNestedTransactions: true,
     });
     const nested = outer.transaction();
@@ -240,7 +256,10 @@ describe('databaseTransaction', () => {
 
   it('uses savepoints for nested commit and rollback when enabled', async () => {
     const { backend, calls } = makeBackend();
-    const tx = databaseTransaction(backend, {
+    const tx = databaseTransaction<
+      TestConnection,
+      TransactionOptionsWithSavepoints
+    >(backend, {
       allowNestedTransactions: true,
       useSavepoints: true,
     });
@@ -298,11 +317,10 @@ describe('databaseTransaction', () => {
     const controller = new AbortController();
     const abortReason = new Error('transaction aborted before commit');
     const { backend, calls } = makeBackend();
-    let transactionFinished = 0;
-    const tx = databaseTransaction(
-      { ...backend, onTransactionFinished: () => transactionFinished++ },
-      { abort: { signal: controller.signal } },
-    );
+    const tx = databaseTransaction<
+      TestConnection,
+      TransactionOptionsWithSavepoints
+    >(backend, { abort: { signal: controller.signal } });
 
     await tx.begin();
     controller.abort(abortReason);
@@ -312,7 +330,6 @@ describe('databaseTransaction', () => {
       (error) => error === abortReason,
     );
     assert.deepStrictEqual(calls, ['begin', 'rollback']);
-    assert.strictEqual(transactionFinished, 1);
   });
 });
 
@@ -864,7 +881,10 @@ describe('transaction factories', () => {
 describe('nested withTransaction', () => {
   it('rejects when nested transactions are disabled on the transaction object', async () => {
     const { backend } = makeBackend();
-    const { withTransaction } = databaseTransaction(backend);
+    const { withTransaction } = databaseTransaction<
+      TestConnection,
+      TransactionOptionsWithSavepoints
+    >(backend);
 
     await assert.rejects(
       () => withTransaction(() => Promise.resolve(undefined)),
@@ -876,7 +896,10 @@ describe('nested withTransaction', () => {
 
   it('reports caller abort before nested-transaction policy when the caller is already aborted', async () => {
     const { backend } = makeBackend();
-    const { withTransaction } = databaseTransaction(backend);
+    const { withTransaction } = databaseTransaction<
+      TestConnection,
+      TransactionOptionsWithSavepoints
+    >(backend);
 
     await assert.rejects(
       () =>
@@ -892,7 +915,10 @@ describe('nested withTransaction', () => {
     const rootController = new AbortController();
     const perCallController = new AbortController();
     const { backend } = makeBackend();
-    const { withTransaction } = databaseTransaction(backend, {
+    const { withTransaction } = databaseTransaction<
+      TestConnection,
+      TransactionOptionsWithSavepoints
+    >(backend, {
       abort: { signal: rootController.signal },
       allowNestedTransactions: true,
     });
@@ -909,7 +935,10 @@ describe('nested withTransaction', () => {
   it('passes the root abort signal to the nested callback by default', async () => {
     const rootController = new AbortController();
     const { backend } = makeBackend();
-    const { withTransaction } = databaseTransaction(backend, {
+    const { withTransaction } = databaseTransaction<
+      TestConnection,
+      TransactionOptionsWithSavepoints
+    >(backend, {
       abort: { signal: rootController.signal },
       allowNestedTransactions: true,
     });

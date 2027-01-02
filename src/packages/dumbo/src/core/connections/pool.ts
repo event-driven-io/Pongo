@@ -37,6 +37,7 @@ export interface ConnectionPool<
     WithConnectionFactory<ConnectionType>,
     WithDatabaseTransactionFactory<ConnectionType> {
   driverType: ConnectionType['driverType'];
+  maxConnections: number;
   close: (options?: PoolCloseOptions) => Promise<void>;
 }
 
@@ -182,14 +183,19 @@ export type CreateConnectionPoolOptions<ConnectionType extends AnyConnection> =
         getConnection: (
           context: ConnectionContext<ConnectionType>,
         ) => ConnectionType;
+        maxConnections?: number;
       }
-    | WithConnectionFactory<ConnectionType>
+    | (WithConnectionFactory<ConnectionType> & { maxConnections: number })
   );
 
 export const createConnectionPool = <ConnectionType extends AnyConnection>(
   pool: CreateConnectionPoolOptions<ConnectionType>,
 ): ConnectionPool<ConnectionType> => {
-  const { driverType, close = () => Promise.resolve() } = pool;
+  const {
+    driverType,
+    maxConnections = Infinity,
+    close = () => Promise.resolve(),
+  } = pool;
   const { connection, withConnection } =
     'getConnection' in pool
       ? connectionFactoryWithNewConnection(pool.getConnection)
@@ -197,6 +203,7 @@ export const createConnectionPool = <ConnectionType extends AnyConnection>(
 
   return {
     driverType,
+    maxConnections,
     connection,
     withConnection,
     close,
@@ -222,6 +229,7 @@ export const createAmbientConnectionPool = <
 
   return createConnectionPool({
     driverType,
+    maxConnections: 1,
     ...connectionFactoryWithTimeouts<ConnectionType>(
       {
         connection: (connectionOptions) => {
@@ -271,10 +279,16 @@ export const createSingletonConnectionPool = <
   };
 
   const getExistingOrNewConnection = (context: AbortContext) =>
-    (connectionPromise ??= Promise.resolve(getConnection(context)));
+    (connectionPromise ??= Promise.resolve(getConnection(context)).catch(
+      (error) => {
+        connectionPromise = null;
+        throw error;
+      },
+    ));
 
   const pool = createConnectionPool<ConnectionType>({
     driverType,
+    maxConnections: 1,
     ...connectionFactoryWithTimeouts<ConnectionType>(
       {
         connection: (connectionOptions) =>
@@ -352,6 +366,7 @@ export const createBoundedConnectionPool = <
 
   const pool = createConnectionPool<ConnectionType>({
     driverType,
+    maxConnections,
     ...connectionFactoryWithTimeouts<ConnectionType>(
       {
         connection: async (connectionOptions) => {

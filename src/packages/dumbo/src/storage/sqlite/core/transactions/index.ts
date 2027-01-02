@@ -6,10 +6,10 @@ import {
   sqlExecutor,
   tracer,
   type DatabaseTransaction,
-  type DatabaseTransactionBackend,
   type DatabaseTransactionOptions,
   type DbClientTransactionContext,
   type InferDbClientFromConnection,
+  type OutermostDatabaseTransaction,
 } from '../../../../core';
 import { sqliteSQLExecutor } from '../../core/execute';
 import type {
@@ -48,7 +48,10 @@ export const sqliteTransaction =
   }: DbClientTransactionContext<
     InferDbClientFromConnection<ConnectionType>,
     SQLiteTransactionOptions
-  >): DatabaseTransactionBackend<ConnectionType> => {
+  >): OutermostDatabaseTransaction<
+    ConnectionType,
+    SQLiteTransactionOptions
+  > => {
     const command = async (sql: SQL) => {
       const client = (await getClient()) as SQLiteClientOrPoolClient;
       await client.command(sql);

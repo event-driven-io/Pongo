@@ -90,6 +90,7 @@ export const pgNativePool = (
 
   return createConnectionPool({
     driverType: PgDriverType,
+    maxConnections: pool.options.max,
     close,
     getConnection,
   });
@@ -102,6 +103,7 @@ export const pgAmbientNativePool = (
 
   return createConnectionPool({
     driverType: PgDriverType,
+    maxConnections: pool.options.max,
     getConnection: (context) =>
       pgConnection({
         type: 'PoolClient',
