@@ -69,7 +69,6 @@ export const cloudflareDurableObjectSQLiteConnection = (
           ? options.client
           : cloudflareDurableObjectSQLiteClient(options),
       transactionFactory: cloudflareDurableObjectSQLiteTransactionFactory(
-        options.serializer,
         options.transactionOptions,
       ),
       serializer: options.serializer,

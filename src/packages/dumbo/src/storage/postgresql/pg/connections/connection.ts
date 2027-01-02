@@ -60,6 +60,7 @@ export type PgPoolClientOptions = {
   type: 'PoolClient';
   connect: () => Promise<PgPoolClient>;
   close: (client: PgPoolClient, error?: unknown) => Promise<void>;
+  rollbackOpenTransaction?: (client: PgPoolClient) => Promise<void>;
 };
 
 export type PgClientOptions = {
@@ -87,6 +88,7 @@ const pgConnectionLifecycle = <Client extends PgClientOrPoolClient>(
   timeouts: PgTimeouts | undefined,
   serializer: JSONSerializer,
   close: (client: Client, error?: unknown) => Promise<void>,
+  rollbackOpenTransaction?: (client: Client) => Promise<void>,
 ) => {
   let previous: Awaited<ReturnType<typeof setTimeouts>>;
   let timeoutRestoreError: unknown;
@@ -95,6 +97,13 @@ const pgConnectionLifecycle = <Client extends PgClientOrPoolClient>(
     timeoutRestoreError = error;
   };
   const closeClient = async (client: Client): Promise<void> => {
+    try {
+      await rollbackOpenTransaction?.(client);
+    } catch (error) {
+      tracer.warn('db:connection:rollback:error', { error });
+      await close(client, error);
+      return;
+    }
     await restoreTimeouts(client, previous, serializer, onTimeoutRestoreError);
     await close(client, timeoutRestoreError);
   };
@@ -158,6 +167,9 @@ const createPgConnection = <ConnectionType extends PgConnection>(
       client: InferDbClientFromConnection<ConnectionType>,
       error?: unknown,
     ) => Promise<void>;
+    rollbackOpenTransaction?: (
+      client: InferDbClientFromConnection<ConnectionType>,
+    ) => Promise<void>;
   },
 ): ConnectionType => {
   const lifecycle = pgConnectionLifecycle(
@@ -165,17 +177,17 @@ const createPgConnection = <ConnectionType extends PgConnection>(
     options.timeouts,
     options.serializer,
     options.close,
+    options.rollbackOpenTransaction,
   );
   return createConnection<ConnectionType>({
     driverType: PgDriverType,
     connect: lifecycle.connect,
     close: lifecycle.close,
-    transactionFactory: (connect, connection) =>
+    transactionFactory: (connection) =>
       transactionFactoryWithDbClient({
-        connect,
+        connection,
         defaultOptions: options.transactionOptions,
         initTransaction: pgTransaction(
-          connection,
           options.serializer,
           lifecycle.onTimeoutRestoreError,
         ),

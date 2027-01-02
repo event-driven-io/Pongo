@@ -4,9 +4,8 @@ import {
   DataError,
   InvalidOperationError,
   JSONSerializer,
-  type AnyConnection,
 } from '../../../../core';
-import type { PgClient } from './connection';
+import type { PgClient, PgConnection } from './connection';
 import {
   pgTransaction,
   type PgIsolationLevel,
@@ -37,14 +36,10 @@ const fakePgClient = (shownStatementTimeout = '5s') => {
 };
 
 const transactionFor = (client: PgClient, options: PgTransactionOptions) =>
-  pgTransaction(
-    () => ({}) as AnyConnection,
-    JSONSerializer,
-  )({
-    client: Promise.resolve(client),
+  pgTransaction(JSONSerializer)(
+    { open: () => Promise.resolve(client) } as unknown as PgConnection,
     options,
-    onTransactionFinished: () => {},
-  });
+  );
 
 describe('pg transaction', () => {
   describe('without statementTimeoutMS', () => {

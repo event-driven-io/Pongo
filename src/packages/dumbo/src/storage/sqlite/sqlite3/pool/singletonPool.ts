@@ -1,13 +1,12 @@
 import {
+  createConnectionPool,
   createSingletonConnectionPool,
-  type WithDatabaseTransactionFactory,
-  type ConnectionPool,
-  type InferTransactionFromConnection,
-  type InferTransactionOptionsFromConnection,
+  sqlExecutorInConnection,
+  transactionFactoryWithConnection,
+  wrapPooledConnection,
   type AbortContext,
-  type AbortOptions,
-  type PoolCloseOptions,
-  type TransactionResult,
+  type ConnectionPool,
+  type WithConnectionFactory,
 } from '../../../../core';
 import { guardExclusiveAccess } from '../../../../core/taskProcessing';
 import type { AnySQLiteConnection } from '../../core';
@@ -77,156 +76,90 @@ export const sqlite3SingletonPool = <
   const connectionContext =
     options.connectionContext ?? createSQLiteConnectionContext();
 
-  const activeConnection = (): SQLiteConnectionType | undefined =>
-    connectionContext?.current()?.connection;
+  const withConnection: WithConnectionFactory<SQLiteConnectionType>['withConnection'] =
+    (handle, connectionOptions) =>
+      connectionOptions?.readonly || connectionContext?.current()
+        ? inner.withConnection(handle, connectionOptions)
+        : writerGuard.execute(
+            (context) =>
+              inner.withConnection(
+                (connection) =>
+                  connectionContext
+                    ? connectionContext.run({ connection }, () =>
+                        handle(connection, context),
+                      )
+                    : handle(connection, context),
+                connectionOptions,
+              ),
+            connectionOptions,
+          );
 
-  const runInConnectionContext = <Result>(
-    connection: SQLiteConnectionType,
-    operation: () => Promise<Result>,
-  ): Promise<Result> =>
-    connectionContext
-      ? connectionContext.run({ connection }, operation)
-      : operation();
-
-  const transactionAwareConnection = (
-    connection: SQLiteConnectionType,
-  ): SQLiteConnectionType =>
-    connectionContext
-      ? {
-          ...connection,
-          withTransaction: (handle, transactionOptions) =>
-            runInConnectionContext(connection, () =>
-              connection.withTransaction(handle, transactionOptions),
-            ),
-        }
-      : connection;
-
-  const runConnectionTransaction = <Result>(
-    connection: SQLiteConnectionType,
-    handle: (
-      transaction: InferTransactionFromConnection<SQLiteConnectionType>,
-      context: AbortContext,
-    ) => Promise<TransactionResult<Result> | Result>,
-    context: AbortContext,
-    transactionOptions?: InferTransactionOptionsFromConnection<SQLiteConnectionType>,
-  ): Promise<Result> => {
-    const withTransaction =
-      connection.withTransaction as WithDatabaseTransactionFactory<SQLiteConnectionType>['withTransaction'];
-    return withTransaction<Result>(
-      (transaction) => handle(transaction, context),
-      transactionOptions,
-    );
-  };
-
-  const runOnWriterConnection = <Result>(
-    handle: (
-      connection: SQLiteConnectionType,
-      context: AbortContext,
-    ) => Promise<Result>,
-    options?: AbortOptions,
-  ): Promise<Result> => {
-    const connection = activeConnection();
-    if (connection) {
-      return inner.withConnection(
-        (_connection, context) => handle(connection, context),
-        options,
-      );
-    }
-
-    return writerGuard.execute(
-      (context) =>
-        inner.withConnection(
-          (connection) => handle(connection, context),
-          options,
-        ),
-      options,
-    );
-  };
-
-  const withWriterConnection = <Result>(
-    handle: (
-      connection: SQLiteConnectionType,
-      context: AbortContext,
-    ) => Promise<Result>,
-    options?: AbortOptions,
-  ): Promise<Result> =>
-    runOnWriterConnection(
-      (connection, context) =>
-        runInConnectionContext(connection, () =>
-          handle(transactionAwareConnection(connection), context),
-        ),
-      options,
-    );
-
-  return {
-    driverType: inner.driverType,
-    connection: inner.connection.bind(inner),
-    transaction: inner.transaction.bind(inner),
-    withConnection: (handle, connectionOptions) =>
-      activeConnection() || !connectionOptions?.readonly
-        ? withWriterConnection(handle, connectionOptions)
-        : inner.withConnection(handle, connectionOptions),
-    withTransaction: (handle, transactionOptions) => {
-      const connection = activeConnection();
-      if (connection) {
-        return inner.withConnection(
-          (_connection, context) =>
-            runConnectionTransaction(
-              connection,
-              handle,
-              context,
-              transactionOptions,
-            ),
-          transactionOptions,
-        );
-      }
-
-      return runOnWriterConnection(
-        (connection, context) =>
-          runInConnectionContext(connection, () =>
-            runConnectionTransaction(
-              connection,
-              handle,
-              context,
-              transactionOptions,
-            ),
-          ),
-        transactionOptions,
-      );
-    },
-    execute: {
-      explain: (sql, queryOptions) => {
-        const connection = activeConnection();
-        return connection
-          ? connection.execute.explain(sql, queryOptions)
-          : inner.execute.explain(sql, queryOptions);
-      },
-      query: (sql, queryOptions) => {
-        const connection = activeConnection();
-        return connection
-          ? connection.execute.query(sql, queryOptions)
-          : inner.execute.query(sql, queryOptions);
-      },
-      batchQuery: (sqls, queryOptions) => {
-        const connection = activeConnection();
-        return connection
-          ? connection.execute.batchQuery(sqls, queryOptions)
-          : inner.execute.batchQuery(sqls, queryOptions);
-      },
-      command: (sql, commandOptions) =>
-        runOnWriterConnection(
-          (connection) => connection.execute.command(sql, commandOptions),
-          commandOptions,
-        ),
-      batchCommand: (sqls, commandOptions) =>
-        runOnWriterConnection(
-          (connection) => connection.execute.batchCommand(sqls, commandOptions),
-          commandOptions,
-        ),
-    },
-    close: async (closeOptions?: PoolCloseOptions) => {
+  return createConnectionPool<SQLiteConnectionType>({
+    driverType: options.driverType,
+    maxConnections: 1,
+    connection: async (connectionOptions) =>
+      queuedConnection(
+        await inner.connection(connectionOptions),
+        inner.withConnection,
+        withConnection,
+      ),
+    withConnection,
+    close: async (closeOptions) => {
       await writerGuard.stop(closeOptions);
       await inner.close(closeOptions);
     },
+  });
+};
+
+const queuedConnection = <SQLiteConnectionType extends AnySQLiteConnection>(
+  connection: SQLiteConnectionType,
+  withSharedConnection: WithConnectionFactory<SQLiteConnectionType>['withConnection'],
+  withWriterConnection: WithConnectionFactory<SQLiteConnectionType>['withConnection'],
+): SQLiteConnectionType => {
+  let transactionBegin: Promise<void> | null = null;
+
+  const withConnection: typeof withWriterConnection = async (
+    handle,
+    options,
+  ) => {
+    await transactionBegin;
+    return transactionBegin
+      ? withSharedConnection(handle, options)
+      : withWriterConnection(handle, options);
   };
+
+  const withTransactionConnection: typeof withWriterConnection = async (
+    handle,
+    options,
+  ) => {
+    if (transactionBegin) return withConnection(handle, options);
+
+    const begun = Promise.withResolvers<void>();
+    transactionBegin = begun.promise;
+    try {
+      return await withWriterConnection((writer, context) => {
+        begun.resolve();
+        return handle(writer, context);
+      }, options);
+    } finally {
+      transactionBegin = null;
+      begun.resolve();
+    }
+  };
+
+  return wrapPooledConnection(
+    {
+      ...connection,
+      execute: sqlExecutorInConnection(withConnection),
+      transaction: transactionFactoryWithConnection(
+        connection.driverType,
+        withTransactionConnection,
+      ).transaction,
+      withTransaction: transactionFactoryWithConnection(
+        connection.driverType,
+        withConnection,
+      ).withTransaction,
+    },
+    connection.close,
+  );
 };

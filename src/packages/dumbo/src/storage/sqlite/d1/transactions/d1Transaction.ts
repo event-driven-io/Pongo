@@ -1,19 +1,12 @@
 import {
-  databaseTransaction,
-  executeInNestedTransaction,
   InvalidOperationError,
+  nestedTransactionNotAllowed,
   rejectSQLTimeouts,
   sqlExecutor,
   type DatabaseTransaction,
   type DatabaseTransactionOptions,
-  type DbClientTransactionContext,
 } from '../../../../core';
-import {
-  D1DriverType,
-  type D1Client,
-  type D1Connection,
-  type D1SessionOptions,
-} from '../connections';
+import type { D1Client, D1Connection, D1SessionOptions } from '../connections';
 import { d1SQLExecutor } from '../execute';
 
 export type D1Transaction = DatabaseTransaction<
@@ -39,58 +32,20 @@ export class D1TransactionNotSupportedError extends Error {
   }
 }
 
-export const d1Transaction =
-  (connection: () => D1Connection) =>
-  (
-    context: DbClientTransactionContext<D1Client, D1TransactionOptions>,
-  ): D1Transaction => {
-    rejectSQLTimeouts(context.options.timeouts);
-    const { client: getClient, onTransactionFinished, options } = context;
-    const allowNestedTransactions = options.allowNestedTransactions;
-    const mode = options.mode;
+export const d1Transaction = () => {
+  let openTransactions = 0;
 
-    let client: D1Client | null = null;
+  return (connection: D1Connection, options: D1TransactionOptions) => {
+    rejectSQLTimeouts(options.timeouts);
     let sessionClient: D1Client | null = null;
 
-    const getDatabaseClient = async () => {
-      if (client) return Promise.resolve(client);
-
-      client = await getClient;
-      return client;
+    const endSession = () => {
+      sessionClient = null;
+      openTransactions--;
+      return Promise.resolve();
     };
 
-    const transactionLifecycle = databaseTransaction(
-      {
-        begin: async () => {
-          if (mode !== 'session_based') {
-            throw new D1TransactionNotSupportedError();
-          }
-
-          const client = await getDatabaseClient();
-          sessionClient = await client.withSession(options.d1Session);
-        },
-        commit: async () => {
-          await getDatabaseClient();
-          sessionClient = null;
-        },
-        rollback: async () => {
-          await getDatabaseClient();
-          sessionClient = null;
-        },
-      },
-      {
-        abort: options.abort,
-        allowNestedTransactions,
-        onTransactionFinished,
-      },
-    );
-
-    const transaction: D1Transaction = {
-      connection: connection(),
-      driverType: D1DriverType,
-      begin: transactionLifecycle.begin,
-      commit: transactionLifecycle.commit,
-      rollback: transactionLifecycle.rollback,
+    return {
       execute: sqlExecutor(d1SQLExecutor(), {
         connect: () => {
           if (!sessionClient) {
@@ -101,12 +56,25 @@ export const d1Transaction =
           return Promise.resolve(sessionClient);
         },
       }),
-      withTransaction: async (handle, options) => {
-        rejectSQLTimeouts(options?.timeouts);
-        return executeInNestedTransaction(transaction, handle, options);
-      },
-      _transactionOptions: options,
-    };
+      begin: async () => {
+        if (options.mode !== 'session_based') {
+          throw new D1TransactionNotSupportedError();
+        }
 
-    return transaction;
+        if (openTransactions > 0 && !options.allowNestedTransactions)
+          throw nestedTransactionNotAllowed();
+
+        openTransactions++;
+        try {
+          const client = await connection.open();
+          sessionClient = await client.withSession(options.d1Session);
+        } catch (error) {
+          openTransactions--;
+          throw error;
+        }
+      },
+      commit: endSession,
+      rollback: endSession,
+    };
   };
+};

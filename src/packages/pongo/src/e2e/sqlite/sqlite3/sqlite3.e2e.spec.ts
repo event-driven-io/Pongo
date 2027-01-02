@@ -1192,6 +1192,30 @@ describe('SQLite MongoDB Compatibility Tests', () => {
     });
   });
 
+  describe('Sessions', () => {
+    it('rolls back first writes that run in parallel', async () => {
+      const users = pongoDb.collection<User>('parallelSessionUsers');
+      const orders = pongoDb.collection<Order>('parallelSessionOrders');
+      await users.createCollection();
+      await orders.createCollection();
+
+      await client.withSession(async (session) => {
+        session.startTransaction();
+        await Promise.all([
+          users.insertOne({ name: 'Anita', age: 25 }, { session }),
+          orders.insertOne(
+            { _id: uuid(), customerId: 'anita', total: 10 },
+            { session },
+          ),
+        ]);
+        await session.abortTransaction();
+      });
+
+      assert.deepStrictEqual(await users.find({}), []);
+      assert.deepStrictEqual(await orders.find({}), []);
+    });
+  });
+
   describe('Find Operations', () => {
     it('should find documents with a filter', async () => {
       const pongoCollection = pongoDb.collection<User>('findWithFilter');

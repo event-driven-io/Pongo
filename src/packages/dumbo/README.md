@@ -31,7 +31,7 @@ const sqlite = sqlite3Pool({
 
 ### PostgreSQL
 
-Queries, batches, `withConnection()`, transactions, and migrators also accept `timeouts`. Their values override the pool's values field by field. A transaction keeps its timeouts until it ends, and other overrides last for their call. Dumbo restores the pool's values before a connection goes back to the native pool, so pools with different timeouts can share one native pool. If the restore fails, Dumbo logs a warning and discards the connection.
+Queries, batches, `connection()`, `withConnection()`, transactions, and migrators also accept `timeouts`. Their values override the pool's values field by field. A transaction keeps its timeouts until it ends, a connection from `connection()` until it is closed, and other overrides last for their call. Dumbo restores the pool's values before a connection goes back to the native pool, so pools with different timeouts can share one native pool. If the restore fails, Dumbo logs a warning and discards the connection.
 
 ```ts
 await postgres.execute.query(SQL`SELECT * FROM users`, {
@@ -50,7 +50,7 @@ A lock timeout throws `LockNotAvailableError`, and a statement timeout throws `Q
 
 ### SQLite
 
-sqlite3 applies `busyMS` when the connection opens. All callers of a sqlite3 pool can share one connection, so `busyMS` is set on the pool or connection only. Passing `timeouts` to a sqlite3 query, `withConnection()`, transaction, or migrator throws `InvalidOperationError`.
+sqlite3 applies `busyMS` when the connection opens. All callers of a sqlite3 pool can share one connection, so `busyMS` is set on the pool or connection only. Passing `timeouts` to a sqlite3 query, `connection()`, `withConnection()`, transaction, or migrator throws `InvalidOperationError`.
 
 Cloudflare D1 and Durable Object SQLite have no timeout settings. Their types have no `timeouts` fields, and passing them throws `InvalidOperationError`.
 
@@ -60,6 +60,30 @@ Cloudflare D1 and Durable Object SQLite have no timeout settings. Their types ha
 - Single-value options: `timeoutMS` and `lockTimeoutMS` on queries and commands, `statementTimeoutMS` on transactions, and `migrationTimeoutMS` and `lockTimeoutMS` on migrators set the same PostgreSQL settings. When both forms set the same value, `timeouts` wins.
 
 To type the options yourself, pass the driver's timeout type, such as `SQLQueryOptions<PgTimeouts>`. Without it, `SQLQueryOptions` and the other common option types have no `timeouts` fields. Options inferred from a pool already have its timeout fields.
+
+## Failed statements in a transaction
+
+When a statement fails, PostgreSQL aborts the whole transaction. If your code catches the error and carries on, `withTransaction` rolls back and throws `InvalidOperationError`, so lost changes never look saved. To carry on after a failed statement, run it in a nested transaction with savepoints:
+
+```ts
+await postgres.withTransaction(
+  async (transaction) => {
+    await transaction.execute.command(
+      SQL`INSERT INTO users (id, name) VALUES (1, 'Ann')`,
+    );
+    try {
+      await transaction.withTransaction(({ execute }) =>
+        execute.command(SQL`INSERT INTO audit (user_id) VALUES (1)`),
+      );
+    } catch (error) {
+      console.warn('Audit entry was not saved', error);
+    }
+  },
+  { allowNestedTransactions: true, useSavepoints: true },
+);
+```
+
+Here, if the audit entry can't be saved, Ann still is. That needs `useSavepoints: true`, which lets the database undo only the audit entry. Without it, `withTransaction` throws `InvalidOperationError` at the end and Ann isn't saved either, even though your code caught the error.
 
 ## Schema migrations
 

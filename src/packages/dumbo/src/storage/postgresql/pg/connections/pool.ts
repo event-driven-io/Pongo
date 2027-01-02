@@ -45,6 +45,13 @@ const releasePoolClient = (
     ),
   );
 
+const rollbackOpenTransaction = async (
+  client: pg.PoolClient,
+): Promise<void> => {
+  const status = client.getTransactionStatus();
+  if (status === 'T' || status === 'E') await client.query('ROLLBACK');
+};
+
 type PgPoolConnectionOptions = Omit<
   PgClientConnectionOptions,
   'type' | 'connect' | 'close'
@@ -73,17 +80,17 @@ export const pgNativePool = (
         return client;
       },
       close: releasePoolClient,
+      rollbackOpenTransaction,
       serializer: options.serializer,
       timeouts: mergeSQLTimeouts(options.timeouts, context?.timeouts),
       ...(transactionOptions ? { transactionOptions } : {}),
     });
 
-  const open = () => Promise.resolve(getConnection());
   const close = () => endPgPool({ connectionString, database });
 
   return createConnectionPool({
     driverType: PgDriverType,
-    connection: open,
+    maxConnections: pool.options.max,
     close,
     getConnection,
   });
@@ -96,11 +103,13 @@ export const pgAmbientNativePool = (
 
   return createConnectionPool({
     driverType: PgDriverType,
+    maxConnections: pool.options.max,
     getConnection: (context) =>
       pgConnection({
         type: 'PoolClient',
         connect: () => pool.connect(),
         close: releasePoolClient,
+        rollbackOpenTransaction,
         serializer: options.serializer,
         timeouts: mergeSQLTimeouts(options.timeouts, context.timeouts),
         ...(transactionOptions ? { transactionOptions } : {}),
@@ -136,7 +145,7 @@ export const pgAmbientConnectionPool = (options: {
   return createAmbientConnectionPool({
     driverType: PgDriverType,
     connection,
-    getConnection: (context) => pgScopedConnection(connection, context),
+    setTimeouts: pgScopedConnection,
   });
 };
 
@@ -178,55 +187,38 @@ export const pgClientPool = (
 export const pgAmbientClientPool = (
   options: PgPoolConnectionOptions & { client: pg.Client },
 ): PgAmbientClientPool => {
-  const { client, transactionOptions } = options;
+  const { client, serializer, timeouts, transactionOptions } = options;
 
-  const getConnection = (context?: { timeouts?: PgTimeouts | undefined }) => {
-    const connect = () => Promise.resolve(client);
-
-    return pgConnection({
-      type: 'Client',
-      connect,
-      close: () => Promise.resolve(),
-      serializer: options.serializer,
-      timeouts: mergeSQLTimeouts(options.timeouts, context?.timeouts),
-      ...(transactionOptions ? { transactionOptions } : {}),
-    });
-  };
-
-  const open = () => Promise.resolve(getConnection());
-  const close = () => Promise.resolve();
-
-  return createConnectionPool({
+  return createAmbientConnectionPool({
     driverType: PgDriverType,
-    connection: open,
-    close,
-    getConnection,
+    connection: pgConnection({
+      type: 'Client',
+      connect: () => Promise.resolve(client),
+      close: () => Promise.resolve(),
+      serializer,
+      ...(transactionOptions ? { transactionOptions } : {}),
+    }),
+    setTimeouts: pgScopedConnection,
+    timeouts,
   });
 };
 
 export const pgAmbientPoolClientPool = (
   options: PgPoolConnectionOptions & { client: pg.PoolClient },
 ): PgNativePool => {
-  const { client, transactionOptions } = options;
+  const { client, serializer, timeouts, transactionOptions } = options;
 
-  const getConnection = (context?: { timeouts?: PgTimeouts | undefined }) =>
-    pgConnection({
+  return createAmbientConnectionPool({
+    driverType: PgDriverType,
+    connection: pgConnection({
       type: 'PoolClient',
       connect: () => Promise.resolve(client),
       close: () => Promise.resolve(),
-      serializer: options.serializer,
-      timeouts: mergeSQLTimeouts(options.timeouts, context?.timeouts),
+      serializer,
       ...(transactionOptions ? { transactionOptions } : {}),
-    });
-
-  const open = () => Promise.resolve(getConnection());
-  const close = () => Promise.resolve();
-
-  return createConnectionPool({
-    driverType: PgDriverType,
-    connection: open,
-    close,
-    getConnection,
+    }),
+    setTimeouts: pgScopedConnection,
+    timeouts,
   });
 };
 

@@ -307,6 +307,29 @@ export const schemaComponentMigratorTests = (options: {
         );
       });
 
+      it('keeps a collection usable after the transaction that first used it, after another write, rolled back', async () => {
+        const client = options.client('CreateOrUpdate');
+        const db = client.db();
+        const users = db.collection<User>('users');
+        await users.insertOne({ name: 'Oskar' });
+
+        await client.withSession(async (session) => {
+          session.startTransaction();
+          await users.insertOne({ name: 'Anita' }, { session });
+          await db
+            .collection<Order>('orders')
+            .insertOne({ total: 10 }, { session });
+          await session.abortTransaction();
+        });
+
+        const orders = db.collection<Order>('orders');
+        await orders.insertOne({ total: 20 });
+        assert.deepEqual(
+          (await orders.find({})).map(({ total }) => total),
+          [20],
+        );
+      });
+
       it('creates a collection registered inside a transaction that has written', async () => {
         const client = options.client('CreateOrUpdate');
         const db = client.db();

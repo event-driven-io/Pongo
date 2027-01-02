@@ -1,5 +1,6 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import {
+  createAmbientConnectionPool,
   createSingletonConnectionPool,
   InvalidOperationError,
   JSONSerializer,
@@ -24,20 +25,24 @@ export type D1PoolOptions = Omit<
 
 export type D1ConnectionPool = ConnectionPool<D1Connection>;
 
-export const d1Pool = (options: D1PoolOptions): D1ConnectionPool =>
-  createSingletonConnectionPool<D1Connection>({
+export const d1Pool = (options: D1PoolOptions): D1ConnectionPool => {
+  const serializer = JSONSerializer.from(options);
+
+  if (options.connection) {
+    const { client: _client, ...ambientOptions } = options;
+    return createAmbientConnectionPool<D1Connection>({
+      driverType: D1DriverType,
+      connection: d1Connection({
+        ...ambientOptions,
+        connection: options.connection,
+        serializer,
+      }),
+    });
+  }
+
+  return createSingletonConnectionPool<D1Connection>({
     driverType: D1DriverType,
     getConnection: () => {
-      const serializer = JSONSerializer.from(options);
-      if (options.connection) {
-        const { client: _client, ...ambientOptions } = options;
-        return d1Connection({
-          ...ambientOptions,
-          connection: options.connection,
-          serializer,
-        });
-      }
-
       if (!options.database) {
         throw new InvalidOperationError(
           'D1 database or connection is required',
@@ -52,3 +57,4 @@ export const d1Pool = (options: D1PoolOptions): D1ConnectionPool =>
       });
     },
   });
+};

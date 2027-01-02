@@ -13,6 +13,7 @@ import {
   it,
 } from 'vitest';
 import {
+  transactionFactoryWithDbClient,
   JSONSerializer,
   LockNotAvailableError,
   schemaComponent,
@@ -20,7 +21,13 @@ import {
   SQL,
   sqlMigration,
 } from '../../../../core';
-import { endPgPool, getPgPool, pgPool, pgTransaction } from '.';
+import {
+  endPgPool,
+  getPgPool,
+  pgPool,
+  pgTransaction,
+  type PgConnection,
+} from '.';
 import { schemaComponentMigrator } from '../../../../core';
 
 describe('PostgreSQL driver timeout options', () => {
@@ -360,14 +367,13 @@ describe('PostgreSQL driver timeout options', () => {
       max: 2,
     });
     const connection = await pool.connection();
-    const transaction = pgTransaction(
-      () => connection,
-      JSONSerializer,
-    )({
-      client: Promise.resolve(native),
-      options: {},
-      onTransactionFinished() {},
-    });
+    const transaction = transactionFactoryWithDbClient<PgConnection>({
+      connection: () => ({
+        ...connection,
+        open: () => Promise.resolve(native as unknown as pg.PoolClient),
+      }),
+      initTransaction: pgTransaction(JSONSerializer),
+    }).transaction();
     const backendPid = () =>
       single(
         transaction.execute.query<{ pid: number }>(
@@ -385,6 +391,35 @@ describe('PostgreSQL driver timeout options', () => {
       await native.end();
     }
   });
+
+  it('applies the timeouts of a connection until it is closed', async () => {
+    const connection = await pool.connection({ timeouts: { lockMS: 75 } });
+    assert.deepEqual(await single(connection.execute.query(settingsSQL)), {
+      statement_timeout: '4s',
+      lock_timeout: '75ms',
+    });
+    await connection.close();
+    assert.deepEqual(await single(pool.execute.query(settingsSQL)), {
+      statement_timeout: '4s',
+      lock_timeout: '2s',
+    });
+  });
+
+  it('applies the timeouts of a connection from a pool on an existing connection until it is closed', () =>
+    pool.withConnection(async (existing) => {
+      const connection = await pgPool({ connection: existing }).connection({
+        timeouts: { lockMS: 75 },
+      });
+      assert.deepEqual(await single(connection.execute.query(settingsSQL)), {
+        statement_timeout: '4s',
+        lock_timeout: '75ms',
+      });
+      await connection.close();
+      assert.deepEqual(await single(existing.execute.query(settingsSQL)), {
+        statement_timeout: '4s',
+        lock_timeout: '2s',
+      });
+    }));
 
   it('releases a connection once when it is closed twice', async () => {
     const connection = await pool.connection();

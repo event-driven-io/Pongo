@@ -1,24 +1,21 @@
 import {
   Abort,
-  databaseTransaction,
+  transactionFactoryWithDbClient,
+  executeInTransaction,
   InvalidOperationError,
   rejectSQLTimeouts,
   nestedTransactionNotAllowed,
-  sqlExecutor,
-  toTransactionResult,
   type AbortContext,
   type ConnectionTransactionFactory,
   type DatabaseTransaction,
   type DatabaseTransactionOptions,
-  type JSONSerializer,
+  type TransactionLifecycle,
   type TransactionResult,
 } from '../../../../core';
-import {
-  CloudflareDurableObjectSQLiteDriverType,
-  type CloudflareDurableObjectSQLiteClient,
-  type CloudflareDurableObjectSQLiteConnection,
+import type {
+  CloudflareDurableObjectSQLiteClient,
+  CloudflareDurableObjectSQLiteConnection,
 } from '../connections';
-import { cloudflareDurableObjectSQLiteSQLExecutor } from '../execute';
 
 export type CloudflareDurableObjectSQLiteTransactionOptions = Omit<
   DatabaseTransactionOptions,
@@ -37,22 +34,14 @@ type RunStorageTransaction = <Result>(
 ) => Promise<Result>;
 
 type TransactionContext = {
-  connection: () => CloudflareDurableObjectSQLiteConnection;
-  getClient: Promise<CloudflareDurableObjectSQLiteClient>;
-  options: CloudflareDurableObjectSQLiteTransactionOptions;
+  connection: CloudflareDurableObjectSQLiteConnection;
   runStorageTransaction: RunStorageTransaction;
-  serializer: JSONSerializer;
 };
 
-type ActiveLifecycle = {
-  status: 'active';
-  client: CloudflareDurableObjectSQLiteClient;
-  completion: PromiseWithResolvers<void>;
-  execution: Promise<void>;
-};
-
-type LifecycleState =
-  { status: 'idle' } | ActiveLifecycle | { status: 'completed' };
+const transactionRolledBack = () =>
+  new InvalidOperationError(
+    'Cloudflare Durable Object SQLite transaction rolled back',
+  );
 
 const storageTransactionRunner = (): RunStorageTransaction => {
   let transactionDepth = 0;
@@ -72,40 +61,19 @@ const storageTransactionRunner = (): RunStorageTransaction => {
     });
 };
 
-const deferredTransactionLifecycle = (
-  context: TransactionContext,
-  boundClient?: CloudflareDurableObjectSQLiteClient,
-) => {
-  let state: LifecycleState = { status: 'idle' };
-  const allowNestedTransactions =
-    context.options.allowNestedTransactions ?? false;
+const deferredStorageTransaction = (
+  { connection, runStorageTransaction }: TransactionContext,
+  options: CloudflareDurableObjectSQLiteTransactionOptions,
+): TransactionLifecycle => {
+  const completion = Promise.withResolvers<void>();
+  let execution: Promise<void> | null = null;
 
-  const lifecycleError = (operation: string) =>
-    new InvalidOperationError(
-      state.status === 'completed'
-        ? `Cannot ${operation} a transaction that has already completed.`
-        : `Cannot ${operation} a transaction that has not been started.`,
-    );
-
-  const resolveClient = () => Promise.resolve(boundClient ?? context.getClient);
-
-  const finish = (operation: string): ActiveLifecycle => {
-    if (state.status !== 'active') throw lifecycleError(operation);
-    const active = state;
-    state = { status: 'completed' };
-    return active;
-  };
-
-  const begin = async () => {
-    if (state.status === 'completed') throw lifecycleError('begin');
-
-    try {
-      const client = await resolveClient();
+  return {
+    begin: async () => {
       const started = Promise.withResolvers<void>();
-      const completion = Promise.withResolvers<void>();
-      const execution = context.runStorageTransaction(
-        client,
-        allowNestedTransactions,
+      execution = runStorageTransaction(
+        await connection.open(),
+        options.allowNestedTransactions ?? false,
         () => {
           started.resolve();
           return completion.promise;
@@ -113,205 +81,125 @@ const deferredTransactionLifecycle = (
       );
 
       await Promise.race([started.promise, execution]);
-      state = { status: 'active', client, completion, execution };
-    } catch (error) {
-      state = { status: 'completed' };
-      throw error;
-    }
-  };
-
-  const commit = async () => {
-    const active = finish('commit');
-    active.completion.resolve();
-
-    await active.execution;
-  };
-
-  const rollback = async (error?: unknown) => {
-    const active = finish('roll back');
-    const rollbackReason =
-      error ??
-      new InvalidOperationError(
-        'Cloudflare Durable Object SQLite transaction rolled back',
-      );
-    active.completion.reject(rollbackReason);
-
-    try {
-      await active.execution;
-    } catch (transactionError) {
-      if (transactionError === rollbackReason) {
-        return;
-      }
-      throw transactionError;
-    }
-
-    const transactionError = new InvalidOperationError(
-      'Cloudflare Durable Object SQLite transaction did not roll back',
-    );
-    throw transactionError;
-  };
-
-  const getActiveClient = () => {
-    if (state.status === 'active') return Promise.resolve(state.client);
-    if (state.status === 'completed') {
-      return Promise.reject(
-        new InvalidOperationError('Transaction has already completed.'),
-      );
-    }
-    return Promise.reject(
-      new InvalidOperationError(
-        'Transaction has not been started. Call begin() first.',
-      ),
-    );
-  };
-
-  return {
-    assertCanStart: () => {
-      if (state.status === 'completed') throw lifecycleError('start');
     },
-    begin,
-    commit,
-    getActiveClient,
-    isIdle: () => state.status === 'idle',
-    resolveClient,
-    rollback,
-  };
-};
-
-const createTransaction = (
-  context: TransactionContext,
-  boundClient?: CloudflareDurableObjectSQLiteClient,
-): CloudflareDurableObjectSQLiteTransaction => {
-  const lifecycle = deferredTransactionLifecycle(context, boundClient);
-  const transactionLifecycle = databaseTransaction(lifecycle, {
-    abort: context.options.abort,
-    allowNestedTransactions: context.options.allowNestedTransactions ?? false,
-  });
-
-  return {
-    connection: context.connection(),
-    driverType: CloudflareDurableObjectSQLiteDriverType,
-    begin: async () => {
-      if (lifecycle.isIdle()) Abort.throwIfAborted(context.options);
-      await transactionLifecycle.begin();
+    commit: async () => {
+      completion.resolve();
+      await execution;
     },
-    commit: transactionLifecycle.commit,
-    rollback: transactionLifecycle.rollback,
-    execute: sqlExecutor(
-      cloudflareDurableObjectSQLiteSQLExecutor(context.serializer),
-      {
-        connect: boundClient
-          ? lifecycle.resolveClient
-          : lifecycle.getActiveClient,
-      },
-    ),
-    withTransaction: async <Result = never>(
-      handle: (
-        transaction: CloudflareDurableObjectSQLiteTransaction,
-        context: AbortContext,
-      ) => Promise<TransactionResult<Result> | Result>,
-      options?: CloudflareDurableObjectSQLiteTransactionOptions,
-    ): Promise<Result> => {
-      lifecycle.assertCanStart();
-      const resolvedOptions = { ...context.options, ...options };
-      rejectSQLTimeouts(resolvedOptions.timeouts);
-      Abort.throwIfAborted(resolvedOptions);
-
-      const client = await lifecycle.resolveClient();
-      let rollback:
-        { error: InvalidOperationError; result: Result } | undefined;
-      let result: Result;
+    rollback: async (error) => {
+      const rollbackReason = error ?? transactionRolledBack();
+      completion.reject(rollbackReason);
 
       try {
-        result = await context.runStorageTransaction(
-          client,
-          resolvedOptions.allowNestedTransactions === true,
-          async () => {
-            Abort.throwIfAborted(resolvedOptions);
-            const result = await handle(createTransaction(context, client), {
-              abort: Abort.from(resolvedOptions),
-            });
-            Abort.throwIfAborted(resolvedOptions);
-            const transactionResult = toTransactionResult(result);
-
-            if (!transactionResult.success) {
-              rollback = {
-                error: new InvalidOperationError(
-                  'Cloudflare Durable Object SQLite transaction rolled back',
-                ),
-                result: transactionResult.result,
-              };
-              throw rollback.error;
-            }
-            return transactionResult.result;
-          },
-        );
-      } catch (error) {
-        if (rollback && error === rollback.error) {
-          return rollback.result;
-        }
-        throw error;
+        await execution;
+      } catch (transactionError) {
+        if (transactionError === rollbackReason) return;
+        throw transactionError;
       }
-
-      return result;
+      throw new InvalidOperationError(
+        'Cloudflare Durable Object SQLite transaction did not roll back',
+      );
     },
-    _transactionOptions: context.options,
   };
 };
 
-export const cloudflareDurableObjectSQLiteTransaction = (
-  connection: () => CloudflareDurableObjectSQLiteConnection,
-  serializer: JSONSerializer,
-) => {
-  const runStorageTransaction = storageTransactionRunner();
+const deferredTransaction = (
+  context: TransactionContext,
+  options: CloudflareDurableObjectSQLiteTransactionOptions,
+): CloudflareDurableObjectSQLiteTransaction => {
+  rejectSQLTimeouts(options.timeouts);
+  return transactionFactoryWithDbClient({
+    connection: () => context.connection,
+    initTransaction: () => ({
+      execute: context.connection.execute,
+      ...deferredStorageTransaction(context, options),
+    }),
+  }).transaction(options);
+};
 
-  return (
-    getClient: Promise<CloudflareDurableObjectSQLiteClient>,
-    factoryOptions?: CloudflareDurableObjectSQLiteTransactionOptions,
-  ): CloudflareDurableObjectSQLiteTransaction => {
-    rejectSQLTimeouts(factoryOptions?.timeouts);
-    return createTransaction({
-      connection,
-      getClient,
-      options: factoryOptions ?? {},
-      runStorageTransaction,
-      serializer,
-    });
-  };
+const executeInStorageTransaction = async <Result = never>(
+  context: TransactionContext,
+  options: CloudflareDurableObjectSQLiteTransactionOptions,
+  handle: (
+    transaction: CloudflareDurableObjectSQLiteTransaction,
+    context: AbortContext,
+  ) => Promise<TransactionResult<Result> | Result>,
+): Promise<Result> => {
+  rejectSQLTimeouts(options.timeouts);
+  const rolledBack = transactionRolledBack();
+  let hasRolledBack = false;
+  let result: Result;
+
+  try {
+    return await context.runStorageTransaction(
+      await context.connection.open(),
+      options.allowNestedTransactions ?? false,
+      async () => {
+        const transaction = transactionFactoryWithDbClient({
+          connection: () => context.connection,
+          initTransaction: () => ({
+            execute: context.connection.execute,
+            begin: () => Promise.resolve(),
+            commit: () => Promise.resolve(),
+            rollback: () => {
+              hasRolledBack = true;
+              return Promise.resolve();
+            },
+          }),
+        }).transaction(options);
+        result = await executeInTransaction(
+          {
+            ...transaction,
+            transaction: (nestedOptions) =>
+              deferredTransaction(context, { ...options, ...nestedOptions }),
+            withTransaction: async (nestedHandle, nestedOptions) => {
+              await transaction.begin();
+              return executeInStorageTransaction(
+                context,
+                { ...options, ...nestedOptions },
+                nestedHandle,
+              );
+            },
+          },
+          handle,
+          { abort: Abort.from(options) },
+        );
+        if (hasRolledBack) throw rolledBack;
+        return result;
+      },
+    );
+  } catch (error) {
+    if (error === rolledBack) return result!;
+    throw error;
+  }
 };
 
 export const cloudflareDurableObjectSQLiteTransactionFactory =
   (
-    serializer: JSONSerializer,
     defaultOptions?: CloudflareDurableObjectSQLiteTransactionOptions,
   ): ConnectionTransactionFactory<CloudflareDurableObjectSQLiteConnection> =>
-  (connect, connection) => {
-    const initTransaction = cloudflareDurableObjectSQLiteTransaction(
-      connection,
-      serializer,
-    );
+  (connection) => {
+    const runStorageTransaction = storageTransactionRunner();
 
-    const resolveOptions = (
-      options?: CloudflareDurableObjectSQLiteTransactionOptions,
-    ): CloudflareDurableObjectSQLiteTransactionOptions => ({
-      ...defaultOptions,
-      ...options,
-    });
-
-    const transactionWithOptions = (
+    const contextFor = (
       options: CloudflareDurableObjectSQLiteTransactionOptions,
-    ) => {
+    ): TransactionContext => {
       Abort.throwIfAborted(options);
-      return initTransaction(connect({ abort: Abort.from(options) }), options);
+      return { connection: connection(), runStorageTransaction };
     };
 
     return {
-      transaction: (options) => transactionWithOptions(resolveOptions(options)),
-      withTransaction: (handle, options) => {
-        const resolvedOptions = resolveOptions(options);
-        const abortRejection = Abort.rejectIfAborted(resolvedOptions);
-        if (abortRejection) return abortRejection;
-        return transactionWithOptions(resolvedOptions).withTransaction(handle);
+      transaction: (perCallOptions) => {
+        const options = { ...defaultOptions, ...perCallOptions };
+        return deferredTransaction(contextFor(options), options);
+      },
+      withTransaction: async (handle, perCallOptions) => {
+        const options = { ...defaultOptions, ...perCallOptions };
+        return executeInStorageTransaction(
+          contextFor(options),
+          options,
+          handle,
+        );
       },
     };
   };

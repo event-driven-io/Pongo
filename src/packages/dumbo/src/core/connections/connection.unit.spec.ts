@@ -12,7 +12,10 @@ import {
   type AnyConnection,
   type ConnectionTransactionFactory,
 } from './connection';
-import { transactionFactoryWithDbClient } from './transaction';
+import {
+  transactionFactoryWithDbClient,
+  type DatabaseTransactionOptions,
+} from './transaction';
 
 const fakeDriverType = 'fake-driver' as unknown as AnyConnection['driverType'];
 
@@ -32,10 +35,8 @@ const executor = () =>
     formatter: SQLFormatter({}),
   }) satisfies DbSQLExecutor;
 
-const initTransaction = (_connection: () => AnyConnection) => () => {
+const initTransaction = () => {
   const transaction = {
-    driverType: fakeDriverType,
-    connection: undefined,
     execute: {
       explain: () => Promise.resolve(emptySQLQueryPlan()),
       query: () => Promise.resolve({ rowCount: 0, rows: [] }),
@@ -46,6 +47,7 @@ const initTransaction = (_connection: () => AnyConnection) => () => {
     begin: () => Promise.resolve(),
     commit: () => Promise.resolve(),
     rollback: () => Promise.resolve(),
+    transaction: () => transaction,
     withTransaction: () => Promise.reject(new Error('not implemented')),
     _transactionOptions: {},
   };
@@ -54,12 +56,11 @@ const initTransaction = (_connection: () => AnyConnection) => () => {
 };
 
 const transactionFactory: ConnectionTransactionFactory<AnyConnection> = (
-  connect,
   connection,
 ) =>
-  transactionFactoryWithDbClient<AnyConnection>({
-    connect,
-    initTransaction: initTransaction(connection),
+  transactionFactoryWithDbClient<AnyConnection, DatabaseTransactionOptions>({
+    connection,
+    initTransaction,
   });
 
 const connectionFactories: Array<[string, () => AnyConnection]> = [

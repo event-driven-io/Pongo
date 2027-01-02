@@ -157,54 +157,52 @@ export const sqlite3Client = (
 
   const connectionPragmas = buildConnectionPragmaStatements(finalPragmas);
 
+  let connecting: Promise<void> | undefined;
   const connect: () => Promise<void> = () =>
-    db
-      ? Promise.resolve()
-      : new Promise((resolve, reject) => {
-          try {
-            db = new sqlite3.Database(
-              connectionString,
-              sqlite3.OPEN_URI | sqlite3.OPEN_READWRITE | sqlite3.OPEN_CREATE,
-              (err) => {
-                if (err) {
-                  reject(err);
-                  return;
+    (connecting ??= new Promise((resolve, reject) => {
+      try {
+        const database = new sqlite3.Database(
+          connectionString,
+          sqlite3.OPEN_URI | sqlite3.OPEN_READWRITE | sqlite3.OPEN_CREATE,
+          (err) => {
+            if (err) {
+              reject(err);
+              return;
+            }
+            db = database;
+
+            const busyTimeout =
+              finalPragmas.busy_timeout ??
+              DEFAULT_SQLITE_PRAGMA_OPTIONS.busy_timeout!;
+
+            db.configure('busyTimeout', busyTimeout);
+
+            applyPragmas(
+              db,
+              connectionPragmas.filter((p) => p.pragma !== 'busy_timeout'),
+            )
+              .then(async () => {
+                if (options.skipDatabasePragmas) return;
+
+                const databasePragmas =
+                  buildDatabasePragmaStatements(finalPragmas);
+                for (const { pragma, value } of databasePragmas) {
+                  const current = await queryPragma(db, pragma);
+                  if (current.toUpperCase() !== String(value).toUpperCase()) {
+                    await applyPragma(db, pragma, value);
+                  }
                 }
+              })
+              .then(() => resolve())
+              .catch(reject);
+          },
+        );
 
-                const busyTimeout =
-                  finalPragmas.busy_timeout ??
-                  DEFAULT_SQLITE_PRAGMA_OPTIONS.busy_timeout!;
-
-                db.configure('busyTimeout', busyTimeout);
-
-                applyPragmas(
-                  db,
-                  connectionPragmas.filter((p) => p.pragma !== 'busy_timeout'),
-                )
-                  .then(async () => {
-                    if (options.skipDatabasePragmas) return;
-
-                    const databasePragmas =
-                      buildDatabasePragmaStatements(finalPragmas);
-                    for (const { pragma, value } of databasePragmas) {
-                      const current = await queryPragma(db, pragma);
-                      if (
-                        current.toUpperCase() !== String(value).toUpperCase()
-                      ) {
-                        await applyPragma(db, pragma, value);
-                      }
-                    }
-                  })
-                  .then(() => resolve())
-                  .catch(reject);
-              },
-            );
-
-            // Apply connection-level pragmas first (busy_timeout is first)
-          } catch (error) {
-            reject(asRejectionError(error));
-          }
-        });
+        // Apply connection-level pragmas first (busy_timeout is first)
+      } catch (error) {
+        reject(asRejectionError(error));
+      }
+    }));
 
   const executeQuery = <T>(
     sql: string,

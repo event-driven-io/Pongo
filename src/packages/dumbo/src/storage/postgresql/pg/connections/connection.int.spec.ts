@@ -3,6 +3,7 @@ import {
   type SharedPostgreSQLDatabase,
 } from '@event-driven-io/testing/postgresql';
 import assert from 'assert';
+import { randomUUID } from 'crypto';
 import { afterAll, beforeAll, describe, it } from 'vitest';
 import pg from 'pg';
 import { pgPool } from '.';
@@ -37,6 +38,41 @@ describe('pg', () => {
         await pool.close();
       }
     });
+
+    it.each([{ pooled: true }, { pooled: false }])(
+      'connects again after a failed connect when pooled is $pooled',
+      async ({ pooled }) => {
+        const databaseName = `late_${randomUUID().replaceAll('-', '')}`;
+        const lateDatabase = new URL(connectionString);
+        lateDatabase.pathname = databaseName;
+        const admin = pgPool({ connectionString });
+        const pool = pooled
+          ? pgPool({ connectionString: lateDatabase.href })
+          : pgPool({ connectionString: lateDatabase.href, pooled: false });
+        const connection = await pool.connection();
+
+        try {
+          await assert.rejects(
+            connection.execute.query(SQL`SELECT 1`),
+            /does not exist/,
+          );
+          await admin.execute.command(
+            SQL`CREATE DATABASE ${SQL.identifier(databaseName)}`,
+          );
+
+          const result = await connection.execute.query(SQL`SELECT 1 AS value`);
+
+          assert.deepStrictEqual(result.rows, [{ value: 1 }]);
+        } finally {
+          await connection.close();
+          await pool.close();
+          await admin.execute.command(
+            SQL`DROP DATABASE IF EXISTS ${SQL.identifier(databaseName)}`,
+          );
+          await admin.close();
+        }
+      },
+    );
 
     it('does not close a supplied native pool when the pool closes', async () => {
       const nativePool = getPgPool(connectionString);
@@ -509,7 +545,7 @@ describe('pg', () => {
       }
     });
 
-    it('treats nested rollback as a no-op without savepoints', async () => {
+    it('saves nothing and refuses to commit when a nested transaction rolled back without savepoints', async () => {
       const pool = pgPool({ connectionString });
       const connection = await pool.connection();
 
@@ -518,25 +554,28 @@ describe('pg', () => {
           SQL`CREATE TEMP TABLE tx_nested_no_savepoints (id INTEGER PRIMARY KEY)`,
         );
 
-        await connection.withTransaction(
-          async () => {
-            await connection.execute.command(
-              SQL`INSERT INTO tx_nested_no_savepoints (id) VALUES (1)`,
-            );
-
-            await connection.withTransaction(async () => {
+        await assert.rejects(
+          connection.withTransaction(
+            async () => {
               await connection.execute.command(
-                SQL`INSERT INTO tx_nested_no_savepoints (id) VALUES (2)`,
+                SQL`INSERT INTO tx_nested_no_savepoints (id) VALUES (1)`,
               );
 
-              return { success: false, result: undefined };
-            });
+              await connection.withTransaction(async () => {
+                await connection.execute.command(
+                  SQL`INSERT INTO tx_nested_no_savepoints (id) VALUES (2)`,
+                );
 
-            await connection.execute.command(
-              SQL`INSERT INTO tx_nested_no_savepoints (id) VALUES (3)`,
-            );
-          },
-          { allowNestedTransactions: true },
+                return { success: false, result: undefined };
+              });
+
+              await connection.execute.command(
+                SQL`INSERT INTO tx_nested_no_savepoints (id) VALUES (3)`,
+              );
+            },
+            { allowNestedTransactions: true },
+          ),
+          /a nested transaction in it was rolled back/,
         );
 
         const result = await connection.execute.query<{ id: number }>(
@@ -545,7 +584,7 @@ describe('pg', () => {
 
         assert.deepStrictEqual(
           result.rows.map((row) => row.id),
-          [1, 2, 3],
+          [],
         );
       } finally {
         await connection.close();

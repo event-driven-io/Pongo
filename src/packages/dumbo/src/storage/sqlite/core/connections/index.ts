@@ -13,6 +13,7 @@ import {
   type DatabaseConnectionOptions,
   type InferDbClientFromConnection,
   type InferDriverTypeFromConnection,
+  tracer,
   transactionFactoryWithDbClient,
   SQL,
   type ConnectionTransactionFactory,
@@ -200,15 +201,11 @@ export const sqliteAmbientClientConnection = <
     client,
     transactionFactory:
       transactionFactory ??
-      ((connect, connection) =>
+      ((connection) =>
         transactionFactoryWithDbClient({
-          connect,
+          connection,
           defaultOptions,
-          initTransaction: sqliteTransaction(
-            driverType,
-            connection,
-            serializer,
-          ),
+          initTransaction: sqliteTransaction,
         })),
     executor: ({ serializer }) =>
       sqliteSQLExecutor<
@@ -216,6 +213,7 @@ export const sqliteAmbientClientConnection = <
         InferTimeoutsFromConnection<SQLiteConnectionType>
       >(driverType, serializer, undefined, errorMapper),
     serializer,
+    connectionOptions: { transactionOptions: defaultOptions },
   });
 };
 
@@ -257,21 +255,21 @@ export function sqliteConnection<
     ...connectionOptions.transactionOptions,
   };
 
-  let client: InferDbClientFromConnection<SQLiteConnectionType> | null = null;
-
   const connect = async (): Promise<
     InferDbClientFromConnection<SQLiteConnectionType>
   > => {
-    if (client) return Promise.resolve(client);
-
-    const created = sqliteClientFactory(connectionOptions as ClientOptions);
-    client = created;
-    const lifecycle = created as SQLiteClient | SQLitePoolClient;
+    const client = sqliteClientFactory(connectionOptions as ClientOptions);
+    const lifecycle = client as SQLiteClient | SQLitePoolClient;
 
     if ('connect' in lifecycle) {
       try {
         await lifecycle.connect();
       } catch (error) {
+        try {
+          await lifecycle.close();
+        } catch (closeError) {
+          tracer.warn('db:connection:close:error', { error: closeError });
+        }
         throw mapSqliteError(error);
       }
     }
@@ -286,29 +284,24 @@ export function sqliteConnection<
           SQL`PRAGMA busy_timeout = ${SQL.plain(String(connectionOptions.timeouts.busyMS))}`,
         );
     }
-    return created;
+    return client;
   };
 
   return createConnection<SQLiteConnectionType>({
     driverType: options.driverType,
     connect,
-    close: async () => {
-      if (client === null) return;
+    close: async (client) => {
       const lifecycle = client as SQLiteClient | SQLitePoolClient;
       if (options.type === 'PoolClient') {
         (lifecycle as SQLitePoolClient).release();
       } else if ('close' in lifecycle) await lifecycle.close();
       else lifecycle.release();
     },
-    transactionFactory: (connect, connection) =>
+    transactionFactory: (connection) =>
       transactionFactoryWithDbClient({
-        connect,
+        connection,
         defaultOptions,
-        initTransaction: sqliteTransaction(
-          options.driverType,
-          connection,
-          serializer,
-        ),
+        initTransaction: sqliteTransaction,
       }),
     executor: ({ serializer }) =>
       sqliteSQLExecutor<
@@ -316,6 +309,7 @@ export function sqliteConnection<
         InferTimeoutsFromConnection<SQLiteConnectionType>
       >(options.driverType, serializer, undefined, undefined),
     serializer,
+    connectionOptions: { transactionOptions: defaultOptions },
   });
 }
 

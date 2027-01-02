@@ -1,3 +1,4 @@
+import { tracer } from '@event-driven-io/dumbo';
 import type { CacheConfig, PongoCache } from './cache';
 import { PongoError } from './errors';
 import { pongoTransaction } from './pongoTransaction';
@@ -91,14 +92,21 @@ export const pongoSession = (options?: PongoSessionOptions): PongoSession => {
     ): Promise<T> => {
       startTransaction(options);
 
+      let result: T;
       try {
-        const result = await fn(session);
-        await commitTransaction();
-        return result;
+        result = await fn(session);
       } catch (error) {
-        await abortTransaction();
+        if (isActive(transaction))
+          await transaction.rollback(error).catch((rollbackError: unknown) => {
+            tracer.warn('pongo:session:rollback:error', {
+              error: rollbackError,
+            });
+          });
         throw error;
       }
+
+      await commitTransaction();
+      return result;
     },
   };
 

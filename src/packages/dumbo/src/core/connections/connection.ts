@@ -10,6 +10,7 @@ import {
 import type { SQLTimeouts } from '../execute/timeouts';
 import type { JSONSerializer } from '../serializer';
 import { Abort, type AbortContext, type AbortOptions } from '../taskProcessing';
+import { tracer } from '../tracing';
 import type {
   AnyDatabaseTransaction,
   DatabaseTransactionOptions,
@@ -119,12 +120,12 @@ export type WithConnectionOptions<Timeouts extends SQLTimeouts = never> =
 export interface WithConnectionFactory<
   ConnectionType extends AnyConnection = AnyConnection,
 > {
-  connection: (
-    options?: Omit<
-      WithConnectionOptions<InferTimeoutsFromConnection<ConnectionType>>,
-      'timeouts'
+  connection(
+    this: void,
+    options?: WithConnectionOptions<
+      InferTimeoutsFromConnection<ConnectionType>
     >,
-  ) => Promise<ConnectionType>;
+  ): Promise<ConnectionType>;
 
   withConnection<Result = unknown>(
     this: void,
@@ -141,9 +142,6 @@ export interface WithConnectionFactory<
 export type ConnectionTransactionFactory<
   ConnectionType extends AnyConnection = AnyConnection,
 > = (
-  connect: (
-    context?: AbortContext,
-  ) => Promise<InferDbClientFromConnection<ConnectionType>>,
   connection: () => ConnectionType,
 ) => WithDatabaseTransactionFactory<ConnectionType>;
 
@@ -208,7 +206,7 @@ export const createAmbientConnection = <
     driverType,
     open,
     close,
-    ...transactionFactory(open, () => typedConnection),
+    ...transactionFactory(() => typedConnection),
     execute: sqlExecutor(executor({ serializer }), { connect: open }),
     _connectionOptions: options.connectionOptions ?? {},
   };
@@ -238,46 +236,7 @@ export const createSingletonConnection = <
   ConnectionType extends AnyConnection = AnyConnection,
 >(
   options: CreateSingletonConnectionOptions<ConnectionType>,
-): ConnectionType => {
-  const {
-    driverType,
-    connect,
-    close,
-    executor,
-    serializer,
-    transactionFactory,
-  } = options;
-
-  let client: InferDbClientFromConnection<ConnectionType> | null = null;
-  let connectPromise: Promise<
-    InferDbClientFromConnection<ConnectionType>
-  > | null = null;
-
-  const getClient = async (context?: AbortContext) => {
-    Abort.throwIfAborted(context);
-    if (client) return client;
-    if (!connectPromise) {
-      connectPromise = connect(context ?? { abort: Abort.never }).then((c) => {
-        client = c;
-        return c;
-      });
-    }
-    return connectPromise;
-  };
-
-  const connection: InferredConnection<ConnectionType> = {
-    driverType,
-    open: getClient,
-    close: () => (client ? close(client) : Promise.resolve()),
-    ...transactionFactory(getClient, () => typedConnection),
-    execute: sqlExecutor(executor({ serializer }), { connect: getClient }),
-    _connectionOptions: options.connectionOptions ?? {},
-  };
-
-  const typedConnection = connection as unknown as ConnectionType;
-
-  return typedConnection;
-};
+): ConnectionType => createConnection(options);
 
 export type CreateTransientConnectionOptions<
   ConnectionType extends AnyConnection = AnyConnection,
@@ -311,7 +270,7 @@ export const createTransientConnection = <
     driverType,
     open: openIfNotAborted,
     close,
-    ...transactionFactory(openIfNotAborted, () => typedConnection),
+    ...transactionFactory(() => typedConnection),
     execute: sqlExecutor(executor({ serializer }), {
       connect: openIfNotAborted,
     }),
@@ -346,10 +305,16 @@ export const createConnection = <
     Abort.throwIfAborted(context);
     if (client) return client;
     if (!connectPromise) {
-      connectPromise = connect(context ?? { abort: Abort.never }).then((c) => {
-        client = c;
-        return c;
-      });
+      connectPromise = connect(context ?? { abort: Abort.never }).then(
+        (c) => {
+          client = c;
+          return c;
+        },
+        (error) => {
+          connectPromise = null;
+          throw error;
+        },
+      );
     }
     return connectPromise;
   };
@@ -357,8 +322,18 @@ export const createConnection = <
   const connection: InferredConnection<ConnectionType> = {
     driverType,
     open: getClient,
-    close: () => (client ? close(client) : Promise.resolve()),
-    ...transactionFactory(getClient, () => typedConnection),
+    close: () => {
+      if (client) return close(client);
+      connectPromise?.then(
+        (connected) =>
+          close(connected).catch((error: unknown) =>
+            tracer.warn('db:connection:close:error', { error }),
+          ),
+        () => {},
+      );
+      return Promise.resolve();
+    },
+    ...transactionFactory(() => typedConnection),
     execute: sqlExecutor(executor({ serializer }), { connect: getClient }),
     _connectionOptions: options.connectionOptions ?? {},
   };

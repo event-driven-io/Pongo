@@ -1,6 +1,7 @@
 import { cpus } from 'os';
 import {
   createBoundedConnectionPool,
+  createConnectionPool,
   type AbortContext,
 } from '../../../../core';
 import { guardInitializedOnce } from '../../../../core/taskProcessing';
@@ -118,34 +119,17 @@ export const sqliteDualConnectionPool = <
 
   const hasActiveConnection = () => !!connectionContext?.current();
 
-  return {
+  return createConnectionPool<SQLiteConnectionType>({
     driverType: options.driverType,
+    maxConnections: writerPool.maxConnections,
     connection: (connectionOptions) =>
       connectionOptions?.readonly && !hasActiveConnection()
         ? readerPool.connection(connectionOptions)
         : writerPool.connection(connectionOptions),
-    execute: {
-      explain: (...args) =>
-        hasActiveConnection()
-          ? writerPool.execute.explain(...args)
-          : readerPool.execute.explain(...args),
-      query: (...args) =>
-        hasActiveConnection()
-          ? writerPool.execute.query(...args)
-          : readerPool.execute.query(...args),
-      batchQuery: (...args) =>
-        hasActiveConnection()
-          ? writerPool.execute.batchQuery(...args)
-          : readerPool.execute.batchQuery(...args),
-      command: (...args) => writerPool.execute.command(...args),
-      batchCommand: (...args) => writerPool.execute.batchCommand(...args),
-    },
     withConnection: (handle, connectionOptions) =>
       connectionOptions?.readonly && !hasActiveConnection()
         ? readerPool.withConnection(handle, connectionOptions)
         : writerPool.withConnection(handle, connectionOptions),
-    transaction: writerPool.transaction,
-    withTransaction: writerPool.withTransaction,
     close: async (closeOptions) => {
       await guardSingleConnection.stop(closeOptions);
       await Promise.all([
@@ -153,5 +137,5 @@ export const sqliteDualConnectionPool = <
         readerPool.close(closeOptions),
       ]);
     },
-  };
+  });
 };

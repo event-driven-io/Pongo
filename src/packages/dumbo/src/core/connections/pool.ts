@@ -1,10 +1,9 @@
 import { InvalidOperationError } from '../errors';
 import {
-  executeInAmbientConnection,
   executeInNewConnection,
-  sqlExecutorInAmbientConnection,
+  mergeSQLTimeouts,
   rejectSQLTimeouts,
-  sqlExecutorInNewConnection,
+  sqlExecutorInConnection,
   type WithSQLExecutor,
 } from '../execute';
 import type { AbortContext, AbortOptions } from '../taskProcessing';
@@ -19,11 +18,9 @@ import type {
   InferExecutorCapabilitiesFromConnection,
   InferTimeoutsFromConnection,
   WithConnectionFactory,
-  WithConnectionOptions,
 } from './connection';
 import {
-  transactionFactoryWithAsyncAmbientConnection,
-  transactionFactoryWithNewConnection,
+  transactionFactoryWithConnection,
   type WithDatabaseTransactionFactory,
 } from './transaction';
 
@@ -40,28 +37,187 @@ export interface ConnectionPool<
     WithConnectionFactory<ConnectionType>,
     WithDatabaseTransactionFactory<ConnectionType> {
   driverType: ConnectionType['driverType'];
+  maxConnections: number;
   close: (options?: PoolCloseOptions) => Promise<void>;
 }
-
-const wrapPooledConnection = <ConnectionType extends AnyConnection>(
-  conn: ConnectionType,
-  onClose: () => Promise<void>,
-): ConnectionType => ({ ...conn, close: onClose });
 
 export type ConnectionPoolFactory<
   ConnectionPoolType extends ConnectionPool = ConnectionPool,
   ConnectionPoolOptions = unknown,
 > = (options: ConnectionPoolOptions) => ConnectionPoolType;
 
+type ConnectionContext<ConnectionType extends AnyConnection> = AbortContext & {
+  timeouts?: InferTimeoutsFromConnection<ConnectionType> | undefined;
+};
+
+type SetConnectionTimeouts<ConnectionType extends AnyConnection> = (
+  connection: ConnectionType,
+  context: ConnectionContext<ConnectionType>,
+) => Promise<ConnectionType>;
+
+export const wrapPooledConnection = <ConnectionType extends AnyConnection>(
+  connection: ConnectionType,
+  onClose: () => void | Promise<void>,
+): ConnectionType => {
+  let closePromise: Promise<void> | null = null;
+  const throwIfClosed = () => {
+    if (closePromise)
+      throw new InvalidOperationError('Connection has already been closed');
+  };
+
+  return {
+    ...connection,
+    open: async (context?: AbortContext) => {
+      throwIfClosed();
+      return connection.open(context);
+    },
+    execute: sqlExecutorInConnection(async (handle) => {
+      throwIfClosed();
+      return handle(connection);
+    }),
+    transaction: (options) => {
+      throwIfClosed();
+      return connection.transaction(options);
+    },
+    withTransaction: async (handle, options) => {
+      throwIfClosed();
+      return connection.withTransaction(handle, options);
+    },
+    close: () => (closePromise ??= Promise.resolve(onClose())),
+  };
+};
+
+const connectionFactoryWithNewConnection = <
+  ConnectionType extends AnyConnection,
+>(
+  getConnection: (context: ConnectionContext<ConnectionType>) => ConnectionType,
+): WithConnectionFactory<ConnectionType> => {
+  const connection: WithConnectionFactory<ConnectionType>['connection'] = (
+    options,
+  ) => {
+    Abort.throwIfAborted(options);
+    const newConnection = getConnection({
+      abort: Abort.from(options),
+      timeouts: options?.timeouts,
+    });
+    return Promise.resolve(
+      wrapPooledConnection(newConnection, newConnection.close),
+    );
+  };
+
+  return {
+    connection,
+    withConnection: (handle, options) =>
+      executeInNewConnection(
+        (newConnection) =>
+          handle(newConnection, { abort: Abort.from(options) }),
+        { ...options, connection: () => connection(options) },
+      ),
+  };
+};
+
+const connectionFactoryWithTimeouts = <ConnectionType extends AnyConnection>(
+  { connection, withConnection }: WithConnectionFactory<ConnectionType>,
+  options: {
+    setTimeouts?: SetConnectionTimeouts<ConnectionType> | undefined;
+    timeouts?: InferTimeoutsFromConnection<ConnectionType> | undefined;
+  },
+): WithConnectionFactory<ConnectionType> => {
+  const { setTimeouts } = options;
+  const timeoutsFor = (perCall?: {
+    timeouts?: InferTimeoutsFromConnection<ConnectionType> | undefined;
+  }) => {
+    if (!setTimeouts) rejectSQLTimeouts(perCall?.timeouts);
+    return mergeSQLTimeouts<InferTimeoutsFromConnection<ConnectionType>>(
+      options.timeouts,
+      perCall?.timeouts,
+    );
+  };
+
+  return {
+    connection: async (connectionOptions) => {
+      const timeouts = timeoutsFor(connectionOptions);
+      const pooled = await connection(connectionOptions);
+      if (!timeouts || !setTimeouts) return pooled;
+
+      try {
+        const scoped = await setTimeouts(pooled, {
+          abort: Abort.from(connectionOptions),
+          timeouts,
+        });
+        return wrapPooledConnection(scoped, async () => {
+          try {
+            await scoped.close();
+          } finally {
+            await pooled.close();
+          }
+        });
+      } catch (error) {
+        await pooled.close();
+        throw error;
+      }
+    },
+    withConnection: async (handle, connectionOptions) => {
+      const timeouts = timeoutsFor(connectionOptions);
+      if (!timeouts || !setTimeouts)
+        return withConnection(handle, connectionOptions);
+
+      return withConnection(
+        (pooled, context) =>
+          executeInNewConnection((scoped) => handle(scoped, context), {
+            ...context,
+            connection: () => setTimeouts(pooled, { ...context, timeouts }),
+          }),
+        connectionOptions,
+      );
+    },
+  };
+};
+
+export type CreateConnectionPoolOptions<ConnectionType extends AnyConnection> =
+  {
+    driverType: ConnectionType['driverType'];
+    close?: ConnectionPool<ConnectionType>['close'];
+  } & (
+    | {
+        getConnection: (
+          context: ConnectionContext<ConnectionType>,
+        ) => ConnectionType;
+        maxConnections?: number;
+      }
+    | (WithConnectionFactory<ConnectionType> & { maxConnections: number })
+  );
+
+export const createConnectionPool = <ConnectionType extends AnyConnection>(
+  pool: CreateConnectionPoolOptions<ConnectionType>,
+): ConnectionPool<ConnectionType> => {
+  const {
+    driverType,
+    maxConnections = Infinity,
+    close = () => Promise.resolve(),
+  } = pool;
+  const { connection, withConnection } =
+    'getConnection' in pool
+      ? connectionFactoryWithNewConnection(pool.getConnection)
+      : pool;
+
+  return {
+    driverType,
+    maxConnections,
+    connection,
+    withConnection,
+    close,
+    execute: sqlExecutorInConnection(withConnection),
+    ...transactionFactoryWithConnection(driverType, withConnection),
+  };
+};
+
 export type AmbientConnectionPoolOptions<ConnectionType extends AnyConnection> =
   {
     driverType: ConnectionType['driverType'];
     connection: ConnectionType;
-    getConnection?: (
-      context: AbortContext & {
-        timeouts?: InferTimeoutsFromConnection<ConnectionType> | undefined;
-      },
-    ) => Promise<ConnectionType>;
+    setTimeouts?: SetConnectionTimeouts<ConnectionType>;
+    timeouts?: InferTimeoutsFromConnection<ConnectionType> | undefined;
   };
 
 export const createAmbientConnectionPool = <
@@ -69,41 +225,24 @@ export const createAmbientConnectionPool = <
 >(
   options: AmbientConnectionPoolOptions<ConnectionType>,
 ): ConnectionPool<ConnectionType> => {
-  const { driverType, connection, getConnection } = options;
+  const { driverType, connection } = options;
 
-  return createConnectionPool<ConnectionType>({
+  return createConnectionPool({
     driverType,
-    getConnection: () => connection,
-    execute: connection.execute,
-    transaction: (options) => connection.transaction(options),
-    withConnection: <Result>(
-      handle: (
-        connection: ConnectionType,
-        context: AbortContext,
-      ) => Promise<Result>,
-      options?: WithConnectionOptions<
-        InferTimeoutsFromConnection<ConnectionType>
-      >,
-    ) => {
-      Abort.throwIfAborted(options);
-      if (options?.timeouts === undefined || !getConnection) {
-        rejectSQLTimeouts(options?.timeouts);
-        return handle(connection, { abort: Abort.from(options) });
-      }
-      return executeInNewConnection<ConnectionType, Result>(
-        (scoped) => handle(scoped, { abort: Abort.from(options) }),
-        {
-          ...options,
-          connection: (context) =>
-            getConnection({ ...context, timeouts: options.timeouts }),
+    maxConnections: 1,
+    ...connectionFactoryWithTimeouts<ConnectionType>(
+      {
+        connection: (connectionOptions) => {
+          Abort.throwIfAborted(connectionOptions);
+          return Promise.resolve(wrapPooledConnection(connection, () => {}));
         },
-      );
-    },
-    withTransaction: (handle, options) => {
-      const withTx =
-        connection.withTransaction as WithDatabaseTransactionFactory<ConnectionType>['withTransaction'];
-      return withTx(handle, options);
-    },
+        withConnection: async (handle, connectionOptions) => {
+          Abort.throwIfAborted(connectionOptions);
+          return handle(connection, { abort: Abort.from(connectionOptions) });
+        },
+      },
+      options,
+    ),
   });
 };
 
@@ -115,7 +254,6 @@ export type SingletonConnectionPoolOptions<
     context: AbortContext,
   ) => ConnectionType | Promise<ConnectionType>;
   closeConnection?: (connection: ConnectionType) => void | Promise<void>;
-  connectionOptions?: never;
 };
 
 export const createSingletonConnectionPool = <
@@ -140,80 +278,37 @@ export const createSingletonConnectionPool = <
     return operationGuard.execute(operation, operationOptions);
   };
 
-  const getExistingOrNewConnection = (context: AbortContext) => {
-    if (!connectionPromise) {
-      connectionPromise ??= Promise.resolve(getConnection(context));
-    }
-    return connectionPromise;
-  };
+  const getExistingOrNewConnection = (context: AbortContext) =>
+    (connectionPromise ??= Promise.resolve(getConnection(context)).catch(
+      (error) => {
+        connectionPromise = null;
+        throw error;
+      },
+    ));
 
-  const innerTransactionFactory = transactionFactoryWithAsyncAmbientConnection(
-    options.driverType,
-    getExistingOrNewConnection,
-  );
-
-  const result: ConnectionPool<ConnectionType> = {
+  const pool = createConnectionPool<ConnectionType>({
     driverType,
-    connection: (connectionOptions) =>
-      executeIfOpen(
-        (context) =>
-          getExistingOrNewConnection(context).then((conn) =>
-            wrapPooledConnection(conn, () => Promise.resolve()),
+    maxConnections: 1,
+    ...connectionFactoryWithTimeouts<ConnectionType>(
+      {
+        connection: (connectionOptions) =>
+          executeIfOpen(
+            async (context) =>
+              wrapPooledConnection(
+                await getExistingOrNewConnection(context),
+                () => {},
+              ),
+            connectionOptions,
           ),
-        connectionOptions,
-      ),
-    execute: (() => {
-      const ambientExecutor = sqlExecutorInAmbientConnection({
-        driverType,
-        connection: getExistingOrNewConnection,
-      });
-
-      return {
-        explain: (sql, opts) =>
-          executeIfOpen(() => ambientExecutor.explain(sql, opts), opts),
-        query: (sql, opts) =>
-          executeIfOpen(() => ambientExecutor.query(sql, opts), opts),
-        batchQuery: (sqls, opts) =>
-          executeIfOpen(() => ambientExecutor.batchQuery(sqls, opts), opts),
-        command: (sql, opts) =>
-          executeIfOpen(() => ambientExecutor.command(sql, opts), opts),
-        batchCommand: (sqls, opts) =>
-          executeIfOpen(() => ambientExecutor.batchCommand(sqls, opts), opts),
-      };
-    })(),
-    withConnection: <Result>(
-      handle: (
-        connection: ConnectionType,
-        context: AbortContext,
-      ) => Promise<Result>,
-      options?: WithConnectionOptions<
-        InferTimeoutsFromConnection<ConnectionType>
-      >,
-    ) =>
-      executeIfOpen(
-        (context) =>
-          executeInAmbientConnection<ConnectionType, Result>(
-            (connection) => handle(connection, context),
-            {
-              connection: getExistingOrNewConnection,
-              ...options,
-            },
+        withConnection: (handle, connectionOptions) =>
+          executeIfOpen(
+            async (context) =>
+              handle(await getExistingOrNewConnection(context), context),
+            connectionOptions,
           ),
-        options,
-      ),
-    transaction: (transactionOptions) => {
-      if (closed) throw closedError();
-      return innerTransactionFactory.transaction(transactionOptions);
-    },
-    withTransaction: (handle, transactionOptions) =>
-      executeIfOpen(
-        (context) =>
-          innerTransactionFactory.withTransaction(
-            (tx) => handle(tx, context),
-            transactionOptions,
-          ),
-        transactionOptions,
-      ),
+      },
+      {},
+    ),
     close: async (closeOptions) => {
       if (closed) return;
       closed = true;
@@ -221,17 +316,19 @@ export const createSingletonConnectionPool = <
 
       if (!connectionPromise) return;
       const connection = await connectionPromise;
-      connectionPromise = null;
-      if (options.closeConnection) {
-        await options.closeConnection(connection);
-        return;
-      }
+      await (options.closeConnection
+        ? options.closeConnection(connection)
+        : connection.close());
+    },
+  });
 
-      await connection.close();
+  return {
+    ...pool,
+    transaction: (transactionOptions) => {
+      if (closed) throw closedError();
+      return pool.transaction(transactionOptions);
     },
   };
-
-  return result;
 };
 
 export type CreateBoundedConnectionPoolOptions<
@@ -242,6 +339,7 @@ export type CreateBoundedConnectionPoolOptions<
     context: AbortContext,
   ) => ConnectionType | Promise<ConnectionType>;
   maxConnections: number;
+  setTimeouts?: SetConnectionTimeouts<ConnectionType>;
 };
 
 export const createBoundedConnectionPool = <
@@ -266,64 +364,38 @@ export const createBoundedConnectionPool = <
     if (closed) throw closedError();
   };
 
-  const executeWithPooledConnection = async <Result>(
-    operation: (conn: ConnectionType, context: AbortContext) => Promise<Result>,
-    operationOptions?: AbortOptions,
-  ): Promise<Result> => {
-    ensureOpen();
-    return guardMaxConnections.execute(operation, operationOptions);
-  };
-
-  return {
+  const pool = createConnectionPool<ConnectionType>({
     driverType,
-    connection: async (connectionOptions) => {
-      ensureOpen();
-      const conn = await guardMaxConnections.acquire(connectionOptions);
-      return wrapPooledConnection(conn, () =>
-        Promise.resolve(guardMaxConnections.release(conn)),
-      );
-    },
-    execute: {
-      explain: (sql, opts) =>
-        executeWithPooledConnection((c) => c.execute.explain(sql, opts), opts),
-      query: (sql, opts) =>
-        executeWithPooledConnection((c) => c.execute.query(sql, opts), opts),
-      batchQuery: (sqls, opts) =>
-        executeWithPooledConnection(
-          (c) => c.execute.batchQuery(sqls, opts),
-          opts,
-        ),
-      command: (sql, opts) =>
-        executeWithPooledConnection((c) => c.execute.command(sql, opts), opts),
-      batchCommand: (sqls, opts) =>
-        executeWithPooledConnection(
-          (c) => c.execute.batchCommand(sqls, opts),
-          opts,
-        ),
-    },
-    withConnection: executeWithPooledConnection,
-    transaction: (transactionOptions) => {
-      ensureOpen();
-      return transactionFactoryWithAsyncAmbientConnection(
-        driverType,
-        (context) =>
-          guardMaxConnections.acquire({
-            ...transactionOptions,
-            abort: context.abort,
-          }),
-        guardMaxConnections.release,
-      ).transaction(transactionOptions);
-    },
-    withTransaction: (handle, transactionOptions) =>
-      executeWithPooledConnection((conn, context) => {
-        const withTx =
-          conn.withTransaction as WithDatabaseTransactionFactory<ConnectionType>['withTransaction'];
-        return withTx((tx) => handle(tx, context), transactionOptions);
-      }, transactionOptions),
+    maxConnections,
+    ...connectionFactoryWithTimeouts<ConnectionType>(
+      {
+        connection: async (connectionOptions) => {
+          ensureOpen();
+          const connection =
+            await guardMaxConnections.acquire(connectionOptions);
+          return wrapPooledConnection(connection, () =>
+            guardMaxConnections.release(connection),
+          );
+        },
+        withConnection: async (handle, connectionOptions) => {
+          ensureOpen();
+          return guardMaxConnections.execute(handle, connectionOptions);
+        },
+      },
+      options,
+    ),
     close: async (closeOptions) => {
       if (closed) return;
       closed = true;
       await guardMaxConnections.stop(closeOptions);
+    },
+  });
+
+  return {
+    ...pool,
+    transaction: (transactionOptions) => {
+      ensureOpen();
+      return pool.transaction(transactionOptions);
     },
   };
 };
@@ -387,80 +459,4 @@ export const createAlwaysNewConnectionPool = <
         ? getConnection(connectionOptions, context)
         : getConnection(context),
   });
-};
-
-export type CreateConnectionPoolOptions<ConnectionType extends AnyConnection> =
-  Pick<ConnectionPool<ConnectionType>, 'driverType'> &
-    Partial<ConnectionPool<ConnectionType>> & {
-      getConnection: (
-        context: AbortContext & {
-          timeouts?: InferTimeoutsFromConnection<ConnectionType> | undefined;
-        },
-      ) => ConnectionType;
-    };
-
-export const createConnectionPool = <ConnectionType extends AnyConnection>(
-  pool: CreateConnectionPoolOptions<ConnectionType>,
-): ConnectionPool<ConnectionType> => {
-  const { driverType, getConnection } = pool;
-
-  const connection =
-    'connection' in pool
-      ? pool.connection
-      : (options?: WithConnectionOptions) => {
-          Abort.throwIfAborted(options);
-          return Promise.resolve(getConnection({ abort: Abort.from(options) }));
-        };
-
-  const withConnection =
-    'withConnection' in pool
-      ? pool.withConnection
-      : <Result>(
-          handle: (
-            connection: ConnectionType,
-            context: AbortContext,
-          ) => Promise<Result>,
-          options?: WithConnectionOptions<
-            InferTimeoutsFromConnection<ConnectionType>
-          >,
-        ) =>
-          executeInNewConnection<ConnectionType, Result>(
-            (connection) => handle(connection, { abort: Abort.from(options) }),
-            {
-              ...options,
-              connection: (context) =>
-                Promise.resolve(
-                  getConnection({ ...context, timeouts: options?.timeouts }),
-                ),
-            },
-          );
-
-  const close = 'close' in pool ? pool.close : () => Promise.resolve();
-
-  const execute =
-    'execute' in pool
-      ? pool.execute
-      : sqlExecutorInNewConnection({
-          driverType,
-          connection,
-        });
-
-  const transaction =
-    'transaction' in pool && 'withTransaction' in pool
-      ? {
-          transaction: pool.transaction,
-          withTransaction: pool.withTransaction,
-        }
-      : transactionFactoryWithNewConnection(getConnection);
-
-  const result: ConnectionPool<ConnectionType> = {
-    driverType,
-    connection,
-    withConnection,
-    close,
-    execute,
-    ...transaction,
-  };
-
-  return result;
 };

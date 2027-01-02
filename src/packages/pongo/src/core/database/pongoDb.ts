@@ -169,7 +169,20 @@ export const PongoDatabase = <
     };
     await (autoMigration === 'EnsureMigrated'
       ? migrator.ensureMigrated(migrationOptions)
-      : migrator.migrate(migrationOptions));
+      : migrator.migrate({
+          ...migrationOptions,
+          execute: await openTransactionExecutor(operationOptions),
+        }));
+  };
+
+  const openTransactionExecutor = async (
+    operationOptions?: CollectionOperationOptions,
+  ) => {
+    const isOpen =
+      operationOptions?.session?.transaction?.databaseName === databaseName;
+    if (!isOpen || pool.maxConnections > 1) return undefined;
+
+    return (await enlistIntoTransactionIfActive(db, operationOptions))?.execute;
   };
 
   const migrate = async ({

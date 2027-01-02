@@ -1,6 +1,7 @@
 import {
   DataError,
   DumboError,
+  InvalidOperationError,
   QueryCanceledError,
   SQL,
 } from '@event-driven-io/dumbo';
@@ -1129,6 +1130,49 @@ describe('MongoDB Compatibility Tests', () => {
       });
 
       assert.equal(3, count);
+    });
+  });
+
+  describe('Sessions', () => {
+    it('rolls back first writes that run in parallel', async () => {
+      const users = pongoDb.collection<User>('parallelSessionUsers');
+      const orders = pongoDb.collection<Order>('parallelSessionOrders');
+      await users.createCollection();
+      await orders.createCollection();
+
+      await client.withSession(async (session) => {
+        session.startTransaction();
+        await Promise.all([
+          users.insertOne({ name: 'Anita', age: 25 }, { session }),
+          orders.insertOne(
+            { _id: uuid(), customerId: 'anita', total: 10 },
+            { session },
+          ),
+        ]);
+        await session.abortTransaction();
+      });
+
+      assert.deepStrictEqual(await users.find({}), []);
+      assert.deepStrictEqual(await orders.find({}), []);
+    });
+
+    it('throws the error that made its transaction fail to commit', async () => {
+      const users = pongoDb.collection<User>('failedCommitUsers');
+      await users.createCollection();
+
+      await assert.rejects(
+        client.withSession((session) =>
+          session.withTransaction(async () => {
+            await users.insertOne({ name: 'Anita', age: 25 }, { session });
+            await users.sql
+              .query(SQL`SELECT 1 / 0`, { session })
+              .catch(() => {});
+          }),
+        ),
+        InvalidOperationError,
+      );
+
+      assert.deepStrictEqual(await users.find({}), []);
     });
   });
 

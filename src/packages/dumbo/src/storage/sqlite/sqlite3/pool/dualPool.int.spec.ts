@@ -1,5 +1,7 @@
 import assert from 'node:assert';
 import * as fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterAll, beforeAll, describe, it } from 'vitest';
 import { InvalidOperationError, SQL } from '../../../../core';
 import { sqlite3Pool } from '../../sqlite3';
@@ -101,6 +103,45 @@ describe('SQLite Dual Connection Pool', () => {
       }
     },
   );
+
+  it('writes after the first write could not open the database', async () => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'dual-pool-'));
+    const missingFolder = path.join(folder, 'missing');
+    const pool = sqlite3Pool({
+      fileName: path.join(missingFolder, 'test.db'),
+    });
+    const createTable = () =>
+      pool.execute.command(SQL`CREATE TABLE test (id INTEGER PRIMARY KEY)`);
+
+    try {
+      await assert.rejects(createTable(), /unable to open database file/);
+      fs.mkdirSync(missingFolder);
+
+      await createTable();
+    } finally {
+      await pool.close();
+      fs.rmSync(folder, { recursive: true });
+    }
+  });
+
+  it('writes after the first write was aborted while the database opened', async () => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'dual-pool-'));
+    const pool = sqlite3Pool({ fileName: path.join(folder, 'test.db') });
+    const controller = new AbortController();
+
+    try {
+      const aborted = pool.execute.command(SQL`CREATE TABLE aborted (id INT)`, {
+        abort: { signal: controller.signal },
+      });
+      controller.abort(new Error('stopped'));
+      await assert.rejects(aborted, /stopped/);
+
+      await pool.execute.command(SQL`CREATE TABLE test (id INT)`);
+    } finally {
+      await pool.close();
+      fs.rmSync(folder, { recursive: true });
+    }
+  });
 
   it('handles concurrent reads during writes', withDeadline, async () => {
     const concurrentFileName = 'concurrent-test.db';
@@ -204,6 +245,41 @@ describe('SQLite Dual Connection Pool', () => {
       cleanupDb(customFileName);
     }
   });
+
+  it(
+    'keeps every reader usable, whenever a request for one is aborted',
+    withDeadline,
+    async () => {
+      const abortedFileName = 'aborted-reader-test.db';
+      cleanupDb(abortedFileName);
+      const options = { fileName: abortedFileName, readerPoolSize: 1 };
+      const pool = sqlite3Pool(options);
+
+      try {
+        await pool.execute.query(SQL`SELECT 1`);
+        for (let steps = 0; steps < 20; steps++) {
+          const controller = new AbortController();
+          const requested = pool.connection({
+            readonly: true,
+            abort: { signal: controller.signal },
+          });
+          for (let step = 0; step < steps; step++) await Promise.resolve();
+          controller.abort(new Error('stopped'));
+          await requested.then(
+            (connection) => connection.close(),
+            () => {},
+          );
+
+          await pool.execute.query(SQL`SELECT 1`, {
+            abort: { signal: AbortSignal.timeout(1000) },
+          });
+        }
+      } finally {
+        await pool.close({ force: true });
+        cleanupDb(abortedFileName);
+      }
+    },
+  );
 
   it('releases connections on query errors', withDeadline, async () => {
     const errorFileName = 'error-test.db';

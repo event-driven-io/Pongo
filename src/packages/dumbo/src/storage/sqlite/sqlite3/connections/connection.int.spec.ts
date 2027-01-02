@@ -481,6 +481,56 @@ describe('Node SQLite3 pool', () => {
     });
   }
 
+  describe('when the database could not be opened', () => {
+    const missingDirectory = path.resolve(testDatabasePath, 'missing');
+    const options = {
+      fileName: path.resolve(missingDirectory, 'test.db'),
+      serializer: JSONSerializer,
+    };
+
+    afterEach(() =>
+      fs.rmSync(missingDirectory, { recursive: true, force: true }),
+    );
+
+    it.each([
+      { kind: 'connection', create: () => sqlite3Connection(options) },
+      { kind: 'file pool', create: () => sqlite3Pool(options) },
+      {
+        kind: 'singleton pool',
+        create: () => sqlite3Pool({ ...options, singleton: true }),
+      },
+    ])('connects the $kind on the next query', withDeadline, async (test) => {
+      const database = test.create();
+
+      try {
+        await assert.rejects(
+          database.execute.query(SQL`SELECT 1`),
+          /SQLITE_CANTOPEN/,
+        );
+        fs.mkdirSync(missingDirectory);
+
+        const result = await database.execute.query(SQL`SELECT 1 AS value`);
+
+        assert.deepStrictEqual(result.rows, [{ value: 1 }]);
+      } finally {
+        await database.close();
+      }
+    });
+
+    it(
+      'closes a connection that is still connecting',
+      withDeadline,
+      async () => {
+        const connection = sqlite3Connection(options);
+        const opening = assert.rejects(connection.open(), /SQLITE_CANTOPEN/);
+
+        await connection.close();
+
+        await opening;
+      },
+    );
+  });
+
   describe('dual pool concurrency (file-based)', () => {
     it(
       'handles concurrent writes and consumers without SQLITE_BUSY',
@@ -961,7 +1011,7 @@ describe('Node SQLite3 pool', () => {
         const secondConn = await pool.connection({ readonly: true });
         try {
           secondClient = await secondConn.open();
-          await firstConn.execute.query(SQL`SELECT 1 FROM test_reuse limit 1`);
+          await secondConn.execute.query(SQL`SELECT 1 FROM test_reuse limit 1`);
         } finally {
           await secondConn.close();
         }

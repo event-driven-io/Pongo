@@ -1,24 +1,12 @@
-import type {
-  InferTransactionFromConnection,
-  JSONSerializer,
-} from '../../../../core';
 import {
   DataError,
-  databaseTransaction,
   rejectSQLTimeouts,
-  executeInNestedTransaction,
   SQL,
-  sqlExecutor,
+  tracer,
   type DatabaseTransaction,
   type DatabaseTransactionOptions,
-  type DbClientTransactionContext,
-  type InferDbClientFromConnection,
 } from '../../../../core';
-import { sqliteSQLExecutor } from '../../core/execute';
-import type {
-  AnySQLiteConnection,
-  SQLiteClientOrPoolClient,
-} from '../connections';
+import type { AnySQLiteConnection } from '../connections';
 
 export type SQLiteTransaction<
   ConnectionType extends AnySQLiteConnection = AnySQLiteConnection,
@@ -39,85 +27,43 @@ export type SQLiteTransactionOptions = DatabaseTransactionOptions & {
   useSavepoints?: boolean;
 };
 
-export const sqliteTransaction =
-  <ConnectionType extends AnySQLiteConnection = AnySQLiteConnection>(
-    driverType: ConnectionType['driverType'],
-    connection: () => ConnectionType,
-    serializer: JSONSerializer,
-  ) =>
-  (
-    context: DbClientTransactionContext<
-      InferDbClientFromConnection<ConnectionType>,
-      SQLiteTransactionOptions
-    >,
-  ): InferTransactionFromConnection<ConnectionType> => {
-    const { client: getClient, onTransactionFinished, options } = context;
-    const allowNestedTransactions = options.allowNestedTransactions ?? false;
-    const useSavepoints = options.useSavepoints ?? false;
-
-    const tx = databaseTransaction(
-      {
-        begin: async () => {
-          const client = (await getClient) as SQLiteClientOrPoolClient;
-          rejectSQLTimeouts(options.timeouts);
-          const mode = options.mode ?? 'IMMEDIATE';
-          if (!sqliteTransactionModes.includes(mode))
-            throw new DataError(`Unknown SQLite transaction mode: ${mode}`);
-          await client.command(SQL`BEGIN ${SQL.plain(mode)} TRANSACTION`);
-        },
-        commit: async () => {
-          const client = (await getClient) as SQLiteClientOrPoolClient;
-          await client.command(SQL`COMMIT`);
-        },
-        rollback: async () => {
-          const client = (await getClient) as SQLiteClientOrPoolClient;
-          await client.command(SQL`ROLLBACK`);
-        },
-        savepoint: async (level) => {
-          const client = (await getClient) as SQLiteClientOrPoolClient;
-          await client.command(
-            SQL`SAVEPOINT transaction${SQL.plain(level.toString())}`,
-          );
-        },
-        releaseSavepoint: async (level) => {
-          const client = (await getClient) as SQLiteClientOrPoolClient;
-          await client.command(
-            SQL`RELEASE transaction${SQL.plain(level.toString())}`,
-          );
-        },
-        rollbackToSavepoint: async (level) => {
-          const client = (await getClient) as SQLiteClientOrPoolClient;
-          await client.command(
-            SQL`ROLLBACK TO transaction${SQL.plain(level.toString())}`,
-          );
-        },
-      },
-      {
-        abort: options.abort,
-        allowNestedTransactions,
-        onTransactionFinished,
-        useSavepoints,
-      },
-    );
-
-    const transaction: DatabaseTransaction<ConnectionType> = {
-      connection: connection(),
-      driverType,
-      begin: tx.begin,
-      commit: tx.commit,
-      rollback: tx.rollback,
-      execute: sqlExecutor(sqliteSQLExecutor(driverType, serializer), {
-        connect: () => getClient,
-      }),
-      withTransaction: async (handle, options) => {
-        rejectSQLTimeouts(options?.timeouts);
-        return executeInNestedTransaction(transaction, handle, options);
-      },
-      _transactionOptions: {
-        ...options,
-        allowNestedTransactions,
-      },
-    };
-
-    return transaction;
+export const sqliteTransaction = <
+  ConnectionType extends AnySQLiteConnection = AnySQLiteConnection,
+>(
+  { execute }: ConnectionType,
+  options: SQLiteTransactionOptions,
+) => {
+  const command = async (sql: SQL) => {
+    await execute.command(sql);
   };
+
+  return {
+    execute,
+    begin: async () => {
+      rejectSQLTimeouts(options.timeouts);
+      const mode = options.mode ?? 'IMMEDIATE';
+      if (!sqliteTransactionModes.includes(mode))
+        throw new DataError(`Unknown SQLite transaction mode: ${mode}`);
+      await command(SQL`BEGIN ${SQL.plain(mode)} TRANSACTION`);
+    },
+    commit: async () => {
+      try {
+        await command(SQL`COMMIT`);
+      } catch (commitError) {
+        await command(SQL`ROLLBACK`).catch((error: unknown) =>
+          tracer.warn('db:transaction:rollback:error', { error }),
+        );
+        throw commitError;
+      }
+    },
+    rollback: () => command(SQL`ROLLBACK`),
+    savepoint: (level: number) => {
+      const name = SQL`transaction${SQL.plain(level.toString())}`;
+      return {
+        begin: () => command(SQL`SAVEPOINT ${name}`),
+        commit: () => command(SQL`RELEASE ${name}`),
+        rollback: () => command(SQL`ROLLBACK TO ${name}`),
+      };
+    },
+  };
+};
