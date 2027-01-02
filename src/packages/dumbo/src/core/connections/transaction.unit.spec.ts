@@ -115,16 +115,15 @@ const makeBackend = () => {
         return Promise.resolve();
       },
       savepoint: (level: number) => {
-        calls.push(`savepoint:${level}`);
-        return Promise.resolve();
-      },
-      releaseSavepoint: (level: number) => {
-        calls.push(`release:${level}`);
-        return Promise.resolve();
-      },
-      rollbackToSavepoint: (level: number) => {
-        calls.push(`rollbackTo:${level}`);
-        return Promise.resolve();
+        const record = (call: string) => () => {
+          calls.push(`${call}:${level}`);
+          return Promise.resolve();
+        };
+        return {
+          begin: record('savepoint'),
+          commit: record('release'),
+          rollback: record('rollbackTo'),
+        };
       },
     },
   };

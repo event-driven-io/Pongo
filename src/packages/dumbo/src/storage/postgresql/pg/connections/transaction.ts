@@ -8,7 +8,6 @@ import {
   type DatabaseTransaction,
   type DatabaseTransactionOptions,
   type DbClientTransactionContext,
-  type OutermostDatabaseTransaction,
   type JSONSerializer,
 } from '../../../../core';
 import { mapPostgresError } from '../../core/errors/errorMapper';
@@ -98,10 +97,7 @@ export const pgTransaction =
   ({
     getClient: getSource,
     options,
-  }: DbClientTransactionContext<
-    PgPoolOrClient,
-    PgTransactionOptions
-  >): OutermostDatabaseTransaction<ConnectionType, PgTransactionOptions> => {
+  }: DbClientTransactionContext<PgPoolOrClient, PgTransactionOptions>) => {
     let previousTimeouts: Awaited<ReturnType<typeof setTimeouts>>;
     let leasedClient: PgPoolClient | undefined;
     let timeoutRestoreFailed = false;
@@ -120,6 +116,8 @@ export const pgTransaction =
       onTimeoutRestoreError: recordTimeoutRestoreError,
     });
 
+    const execute = sqlExecutor(executor, { connect: getClient });
+
     const releaseClient = () => {
       leasedClient?.release(timeoutRestoreFailed ? true : undefined);
       leasedClient = undefined;
@@ -128,7 +126,7 @@ export const pgTransaction =
     return {
       driverType: PgDriverType,
       connection: connection(),
-      execute: sqlExecutor(executor, { connect: getClient }),
+      execute,
       begin: async () => {
         // Wait for the client so closing the connection after a rejected begin releases it.
         const client = await getClient();
@@ -178,19 +176,21 @@ export const pgTransaction =
           releaseClient();
         }
       },
-      savepoint: async (level) => {
-        const client = await getClient();
-        await client.query(`SAVEPOINT pg_savepoint_${level}`);
+      savepoint: (level: number) => {
+        const name = SQL.plain(`pg_savepoint_${level}`);
+        return {
+          begin: async () => {
+            await execute.command(SQL`SAVEPOINT ${name}`);
+          },
+          commit: async () => {
+            await execute.command(SQL`RELEASE SAVEPOINT ${name}`);
+          },
+          rollback: async () => {
+            await execute.command(SQL`ROLLBACK TO SAVEPOINT ${name}`);
+          },
+        };
       },
-      releaseSavepoint: async (level) => {
-        const client = await getClient();
-        await client.query(`RELEASE SAVEPOINT pg_savepoint_${level}`);
-      },
-      rollbackToSavepoint: async (level) => {
-        const client = await getClient();
-        await client.query(`ROLLBACK TO SAVEPOINT pg_savepoint_${level}`);
-      },
-      setTimeouts: async (timeouts) => {
+      setTimeouts: async (timeouts: PgTimeouts) => {
         const client = await getClient();
         const previous = await setTimeouts(client, { timeouts }, serializer);
         return () =>

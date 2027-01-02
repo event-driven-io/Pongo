@@ -9,7 +9,6 @@ import {
   type AbortContext,
   type ConnectionTransactionFactory,
   type DatabaseTransaction,
-  type OutermostDatabaseTransaction,
   type DatabaseTransactionOptions,
   type JSONSerializer,
   type TransactionLifecycle,
@@ -39,9 +38,9 @@ type RunStorageTransaction = <Result>(
 ) => Promise<Result>;
 
 type TransactionContext = {
-  transaction: Omit<
-    OutermostDatabaseTransaction<CloudflareDurableObjectSQLiteConnection>,
-    keyof TransactionLifecycle
+  transaction: Pick<
+    CloudflareDurableObjectSQLiteTransaction,
+    'driverType' | 'connection' | 'execute'
   >;
   client: Promise<CloudflareDurableObjectSQLiteClient>;
   runStorageTransaction: RunStorageTransaction;

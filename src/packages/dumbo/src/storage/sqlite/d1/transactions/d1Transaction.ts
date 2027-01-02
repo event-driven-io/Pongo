@@ -4,7 +4,6 @@ import {
   rejectSQLTimeouts,
   sqlExecutor,
   type DatabaseTransaction,
-  type OutermostDatabaseTransaction,
   type DatabaseTransactionOptions,
   type DbClientTransactionContext,
 } from '../../../../core';
@@ -45,10 +44,7 @@ export const d1Transaction = (connection: () => D1Connection) => {
   return ({
     getClient,
     options,
-  }: DbClientTransactionContext<
-    D1Client,
-    D1TransactionOptions
-  >): OutermostDatabaseTransaction<D1Connection> => {
+  }: DbClientTransactionContext<D1Client, D1TransactionOptions>) => {
     rejectSQLTimeouts(options.timeouts);
     let sessionClient: D1Client | null = null;
 

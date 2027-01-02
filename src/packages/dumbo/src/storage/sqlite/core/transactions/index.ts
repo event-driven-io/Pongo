@@ -9,7 +9,6 @@ import {
   type DatabaseTransactionOptions,
   type DbClientTransactionContext,
   type InferDbClientFromConnection,
-  type OutermostDatabaseTransaction,
 } from '../../../../core';
 import { sqliteSQLExecutor } from '../../core/execute';
 import type {
@@ -48,16 +47,11 @@ export const sqliteTransaction =
   }: DbClientTransactionContext<
     InferDbClientFromConnection<ConnectionType>,
     SQLiteTransactionOptions
-  >): OutermostDatabaseTransaction<
-    ConnectionType,
-    SQLiteTransactionOptions
-  > => {
+  >) => {
     const command = async (sql: SQL) => {
       const client = (await getClient()) as SQLiteClientOrPoolClient;
       await client.command(sql);
     };
-    const savepointName = (level: number) =>
-      SQL`transaction${SQL.plain(level.toString())}`;
 
     return {
       driverType,
@@ -83,10 +77,13 @@ export const sqliteTransaction =
         }
       },
       rollback: () => command(SQL`ROLLBACK`),
-      savepoint: (level) => command(SQL`SAVEPOINT ${savepointName(level)}`),
-      releaseSavepoint: (level) =>
-        command(SQL`RELEASE ${savepointName(level)}`),
-      rollbackToSavepoint: (level) =>
-        command(SQL`ROLLBACK TO ${savepointName(level)}`),
+      savepoint: (level: number) => {
+        const name = SQL`transaction${SQL.plain(level.toString())}`;
+        return {
+          begin: () => command(SQL`SAVEPOINT ${name}`),
+          commit: () => command(SQL`RELEASE ${name}`),
+          rollback: () => command(SQL`ROLLBACK TO ${name}`),
+        };
+      },
     };
   };

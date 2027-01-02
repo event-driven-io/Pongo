@@ -207,6 +207,29 @@ describe('PostgreSQL transaction recovery', () => {
     await assertConnectionIsReusable();
   });
 
+  it('commits after a nested transaction was refused because of an invalid timeout', async () => {
+    const connection = await pool.connection();
+    const transaction = connection.transaction({
+      allowNestedTransactions: true,
+    });
+
+    try {
+      await transaction.begin();
+      await assert.rejects(
+        transaction.transaction({ timeouts: { lockMS: -1 } }).begin(),
+        /lockMS/,
+      );
+
+      await transaction.commit();
+
+      assert.strictEqual(nativeClient.getTransactionStatus(), 'I');
+    } finally {
+      await connection.close();
+    }
+
+    await assertConnectionIsReusable();
+  });
+
   it('recovers the outer transaction after rolling back a failed nested statement to its savepoint', async () => {
     await pool.withTransaction(
       async (transaction) => {
