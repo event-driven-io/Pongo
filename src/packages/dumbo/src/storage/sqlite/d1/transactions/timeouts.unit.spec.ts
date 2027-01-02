@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'vitest';
-import { databaseTransaction, InvalidOperationError } from '../../../../core';
+import {
+  transactionFactoryWithDbClient,
+  InvalidOperationError,
+} from '../../../../core';
 import type { D1Client, D1Connection } from '../connections';
 import type { D1TransactionOptions } from './d1Transaction';
 import { d1Transaction } from './d1Transaction';
@@ -12,13 +15,13 @@ describe('D1 nested transaction timeout options', () => {
       mode: 'session_based',
       allowNestedTransactions: true,
     };
-    const transaction = databaseTransaction(
-      d1Transaction(() => ({}) as D1Connection)({
-        getClient: () => Promise.resolve(client),
-        options,
-      }),
-      options,
-    );
+    const connection = {
+      open: () => Promise.resolve(client),
+    } as unknown as D1Connection;
+    const transaction = transactionFactoryWithDbClient({
+      connection: () => connection,
+      initTransaction: d1Transaction(),
+    }).transaction(options);
     await transaction.begin();
     let called = false;
     try {

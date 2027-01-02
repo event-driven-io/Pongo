@@ -1703,6 +1703,52 @@ describe('SQLite3 Transactions', () => {
           await assertNextTransactionWorks(pool, []);
         }));
 
+      it.each(['connection', 'transaction'] as const)(
+        'saves the rest when a nested transaction from the %s fails after one inside it committed',
+        (source) =>
+          withPool(async (pool) => {
+            await pool.withConnection((connection) =>
+              connection.withTransaction(
+                async (transaction) => {
+                  await insert(transaction, 1);
+                  const outer = { connection, transaction }[source];
+                  await assert.rejects(
+                    outer.withTransaction(async (nested) => {
+                      await insert(nested, 2);
+                      await connection.withTransaction((inner) =>
+                        insert(inner, 3),
+                      );
+                      throw new Error('failed');
+                    }),
+                    /failed/,
+                  );
+                },
+                { allowNestedTransactions: true, useSavepoints: true },
+              ),
+            );
+            await assertNextTransactionWorks(pool, [1]);
+          }),
+      );
+
+      it.each([true, false])(
+        'can begin after the transaction that was open when it was created ended, with nested transactions allowed: %s',
+        (allowNestedTransactions) =>
+          withPool(async (pool) => {
+            await pool.withConnection(async (connection) => {
+              const first = connection.transaction({ allowNestedTransactions });
+              await insert(first, 1);
+              const second = connection.transaction({
+                allowNestedTransactions,
+              });
+              await first.commit();
+
+              await insert(second, 2);
+              await second.commit();
+            });
+            await assertNextTransactionWorks(pool, [1, 2]);
+          }),
+      );
+
       it('refuses to commit when one of two nested transactions of a connection at once fails', () =>
         withPool(async (pool) => {
           await assert.rejects(

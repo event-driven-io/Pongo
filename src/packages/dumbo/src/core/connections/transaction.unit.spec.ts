@@ -9,9 +9,9 @@ import { Abort, type AbortContext } from '../taskProcessing';
 import {
   type DatabaseTransaction,
   type DatabaseTransactionOptions,
-  databaseTransaction,
   executeInTransaction,
   transactionFactoryWithDbClient,
+  type TransactionLifecycle,
 } from './transaction';
 import { createConnectionPool, createSingletonConnectionPool } from './pool';
 
@@ -79,6 +79,24 @@ const makeTransaction = (): DatabaseTransaction<
   return tx;
 };
 
+type SavepointTransaction =
+  TransactionLifecycle<TransactionOptionsWithSavepoints> &
+    Pick<DatabaseTransaction<TestConnection>, 'execute'>;
+
+const transactionWith = (
+  transaction: Omit<SavepointTransaction, 'savepoint'> &
+    Partial<Pick<SavepointTransaction, 'savepoint'>>,
+  defaultOptions: TransactionOptionsWithSavepoints = {},
+) =>
+  transactionFactoryWithDbClient<
+    TestConnection,
+    TransactionOptionsWithSavepoints
+  >({
+    connection: makeConnection,
+    defaultOptions,
+    initTransaction: () => transaction as SavepointTransaction,
+  }).transaction();
+
 const makeConnection = (): TestConnection =>
   ({
     driverType: fakeDriverType,
@@ -132,10 +150,7 @@ const makeBackend = () => {
 describe('databaseTransaction', () => {
   it('runs backend begin and commit for a single transaction', async () => {
     const { backend, calls } = makeBackend();
-    const tx = databaseTransaction<
-      TestConnection,
-      TransactionOptionsWithSavepoints
-    >(backend);
+    const tx = transactionWith(backend);
 
     await tx.begin();
     await tx.commit();
@@ -145,10 +160,7 @@ describe('databaseTransaction', () => {
 
   it('rejects nested begin when nested transactions are disabled', async () => {
     const { backend, calls } = makeBackend();
-    const tx = databaseTransaction<
-      TestConnection,
-      TransactionOptionsWithSavepoints
-    >(backend);
+    const tx = transactionWith(backend);
 
     await tx.begin();
     await assert.rejects(
@@ -164,10 +176,7 @@ describe('databaseTransaction', () => {
   it('treats nested commit and rollback as backend no-ops without savepoints', async () => {
     const { backend, calls } = makeBackend();
     const begin = async () => {
-      const outer = databaseTransaction<
-        TestConnection,
-        TransactionOptionsWithSavepoints
-      >(backend, {
+      const outer = transactionWith(backend, {
         allowNestedTransactions: true,
       });
       const nested = outer.transaction();
@@ -188,10 +197,7 @@ describe('databaseTransaction', () => {
 
   it('rolls back instead of committing after a nested rollback without savepoints', async () => {
     const { backend, calls } = makeBackend();
-    const outer = databaseTransaction<
-      TestConnection,
-      TransactionOptionsWithSavepoints
-    >(backend, {
+    const outer = transactionWith(backend, {
       allowNestedTransactions: true,
     });
     const nested = outer.transaction();
@@ -205,16 +211,13 @@ describe('databaseTransaction', () => {
 
   it('lets a nested begin finish only after the root begin finished', async () => {
     const calls: string[] = [];
-    let finishRootBegin: () => void = () => {};
-    const tx = databaseTransaction(
+    const rootBegun = Promise.withResolvers<void>();
+    const tx = transactionWith(
       {
         ...makeTransaction(),
         begin: () =>
-          new Promise<void>((resolve) => {
-            finishRootBegin = () => {
-              calls.push('root begun');
-              resolve();
-            };
+          rootBegun.promise.then(() => {
+            calls.push('root begun');
           }),
         commit: () => Promise.resolve(),
         rollback: () => Promise.resolve(),
@@ -229,14 +232,14 @@ describe('databaseTransaction', () => {
       .then(() => calls.push('nested begun'));
 
     await Promise.resolve();
-    finishRootBegin();
+    rootBegun.resolve();
     await Promise.all([rootBegin, nestedBegin]);
 
     assert.deepStrictEqual(calls, ['root begun', 'nested begun']);
   });
 
   it('rejects a nested begin when the root begin fails', async () => {
-    const tx = databaseTransaction(
+    const tx = transactionWith(
       {
         ...makeTransaction(),
         begin: () => Promise.reject(new Error('root begin failed')),
@@ -255,10 +258,7 @@ describe('databaseTransaction', () => {
 
   it('uses savepoints for nested commit and rollback when enabled', async () => {
     const { backend, calls } = makeBackend();
-    const tx = databaseTransaction<
-      TestConnection,
-      TransactionOptionsWithSavepoints
-    >(backend, {
+    const tx = transactionWith(backend, {
       allowNestedTransactions: true,
       useSavepoints: true,
     });
@@ -284,7 +284,7 @@ describe('databaseTransaction', () => {
 
   it('skips savepoint calls when hooks are not provided', async () => {
     const calls: string[] = [];
-    const tx = databaseTransaction(
+    const tx = transactionWith(
       {
         ...makeTransaction(),
         begin: () => {
@@ -316,10 +316,9 @@ describe('databaseTransaction', () => {
     const controller = new AbortController();
     const abortReason = new Error('transaction aborted before commit');
     const { backend, calls } = makeBackend();
-    const tx = databaseTransaction<
-      TestConnection,
-      TransactionOptionsWithSavepoints
-    >(backend, { abort: { signal: controller.signal } });
+    const tx = transactionWith(backend, {
+      abort: { signal: controller.signal },
+    });
 
     await tx.begin();
     controller.abort(abortReason);
@@ -493,14 +492,14 @@ describe('transaction factories', () => {
     const abortController = new AbortController();
     let observedSignal: AbortSignal | undefined;
     const factory = transactionFactoryWithDbClient<TestConnection>({
-      connect: ({ abort }) => {
-        observedSignal = abort.signal;
-        return Promise.resolve(undefined);
-      },
-      initTransaction: ({ getClient }) => {
-        void getClient();
-        return makeTransaction();
-      },
+      connection: () => ({
+        ...makeConnection(),
+        open: (context) => {
+          observedSignal = context?.abort.signal;
+          return Promise.resolve(undefined);
+        },
+      }),
+      initTransaction: () => makeTransaction(),
     });
 
     await factory.withTransaction(() => Promise.resolve(undefined), {
@@ -514,10 +513,13 @@ describe('transaction factories', () => {
     let connectCalls = 0;
     let initTransactionCalls = 0;
     const factory = transactionFactoryWithDbClient<TestConnection>({
-      connect: () => {
-        connectCalls++;
-        return Promise.resolve(undefined);
-      },
+      connection: () => ({
+        ...makeConnection(),
+        open: () => {
+          connectCalls++;
+          return Promise.resolve(undefined);
+        },
+      }),
       initTransaction: () => {
         initTransactionCalls++;
         return makeTransaction();
@@ -546,17 +548,19 @@ describe('transaction factories', () => {
     let resolvedOptions: DatabaseTransactionOptions | undefined;
 
     const factory = transactionFactoryWithDbClient<TestConnection>({
-      connect: ({ abort }) => {
-        acquisitionSignal = abort.signal;
-        return Promise.resolve(undefined);
-      },
+      connection: () => ({
+        ...makeConnection(),
+        open: (context) => {
+          acquisitionSignal = context?.abort.signal;
+          return Promise.resolve(undefined);
+        },
+      }),
       defaultOptions: {
         abort: { signal: defaultController.signal },
         allowNestedTransactions: false,
         readonly: true,
       },
-      initTransaction: ({ getClient, options }) => {
-        void getClient();
+      initTransaction: (_connection, options) => {
         resolvedOptions = options;
         return { ...makeTransaction(), _transactionOptions: options };
       },
@@ -590,10 +594,13 @@ describe('transaction factories', () => {
     let initTransactionCalls = 0;
 
     const factory = transactionFactoryWithDbClient<TestConnection>({
-      connect: () => {
-        connectCalls++;
-        return Promise.resolve(undefined);
-      },
+      connection: () => ({
+        ...makeConnection(),
+        open: () => {
+          connectCalls++;
+          return Promise.resolve(undefined);
+        },
+      }),
       defaultOptions: { abort: { signal: controller.signal } },
       initTransaction: () => {
         initTransactionCalls++;
@@ -619,7 +626,7 @@ describe('transaction factories', () => {
     let backendBeginCalls = 0;
 
     const factory = transactionFactoryWithDbClient<TestConnection>({
-      connect: () => Promise.resolve(undefined),
+      connection: makeConnection,
       initTransaction: () => ({
         ...makeTransaction(),
         begin: () => {
@@ -649,8 +656,8 @@ describe('transaction factories', () => {
     let transactionNumber = 0;
 
     const factory = transactionFactoryWithDbClient<TestConnection>({
-      connect: () => Promise.resolve(undefined),
-      initTransaction: ({ options }) => {
+      connection: makeConnection,
+      initTransaction: (_connection, options) => {
         const currentTransactionNumber = transactionNumber++;
         initializedOptions.push(options);
         return {
@@ -687,7 +694,7 @@ describe('transaction factories', () => {
       let transactionNumber = 0;
 
       const factory = transactionFactoryWithDbClient<TestConnection>({
-        connect: () => Promise.resolve(undefined),
+        connection: makeConnection,
         initTransaction: () => {
           const currentTransactionNumber = transactionNumber++;
           return {
@@ -721,7 +728,7 @@ describe('transaction factories', () => {
 
   it('keeps the root active after a rejected nested begin', async () => {
     const factory = transactionFactoryWithDbClient<TestConnection>({
-      connect: () => Promise.resolve(undefined),
+      connection: makeConnection,
       initTransaction: () => ({
         ...makeTransaction(),
         begin: () => Promise.resolve(),
@@ -742,7 +749,7 @@ describe('transaction factories', () => {
   for (const operation of ['commit', 'rollback'] as const) {
     it(`keeps the root active after a nested ${operation}`, async () => {
       const factory = transactionFactoryWithDbClient<TestConnection>({
-        connect: () => Promise.resolve(undefined),
+        connection: makeConnection,
         defaultOptions: { allowNestedTransactions: true },
         initTransaction: () => ({
           ...makeTransaction(),
@@ -880,10 +887,7 @@ describe('transaction factories', () => {
 describe('nested withTransaction', () => {
   it('rejects when nested transactions are disabled on the transaction object', async () => {
     const { backend } = makeBackend();
-    const { withTransaction } = databaseTransaction<
-      TestConnection,
-      TransactionOptionsWithSavepoints
-    >(backend);
+    const { withTransaction } = transactionWith(backend);
 
     await assert.rejects(
       () => withTransaction(() => Promise.resolve(undefined)),
@@ -895,10 +899,7 @@ describe('nested withTransaction', () => {
 
   it('reports caller abort before nested-transaction policy when the caller is already aborted', async () => {
     const { backend } = makeBackend();
-    const { withTransaction } = databaseTransaction<
-      TestConnection,
-      TransactionOptionsWithSavepoints
-    >(backend);
+    const { withTransaction } = transactionWith(backend);
 
     await assert.rejects(
       () =>
@@ -914,10 +915,7 @@ describe('nested withTransaction', () => {
     const rootController = new AbortController();
     const perCallController = new AbortController();
     const { backend } = makeBackend();
-    const { withTransaction } = databaseTransaction<
-      TestConnection,
-      TransactionOptionsWithSavepoints
-    >(backend, {
+    const { withTransaction } = transactionWith(backend, {
       abort: { signal: rootController.signal },
       allowNestedTransactions: true,
     });
@@ -934,10 +932,7 @@ describe('nested withTransaction', () => {
   it('passes the root abort signal to the nested callback by default', async () => {
     const rootController = new AbortController();
     const { backend } = makeBackend();
-    const { withTransaction } = databaseTransaction<
-      TestConnection,
-      TransactionOptionsWithSavepoints
-    >(backend, {
+    const { withTransaction } = transactionWith(backend, {
       abort: { signal: rootController.signal },
       allowNestedTransactions: true,
     });

@@ -201,15 +201,11 @@ export const sqliteAmbientClientConnection = <
     client,
     transactionFactory:
       transactionFactory ??
-      ((connect, connection) =>
+      ((connection) =>
         transactionFactoryWithDbClient({
-          connect,
+          connection,
           defaultOptions,
-          initTransaction: sqliteTransaction(
-            driverType,
-            connection,
-            serializer,
-          ),
+          initTransaction: sqliteTransaction,
         })),
     executor: ({ serializer }) =>
       sqliteSQLExecutor<
@@ -301,15 +297,11 @@ export function sqliteConnection<
       } else if ('close' in lifecycle) await lifecycle.close();
       else lifecycle.release();
     },
-    transactionFactory: (connect, connection) =>
+    transactionFactory: (connection) =>
       transactionFactoryWithDbClient({
-        connect,
+        connection,
         defaultOptions,
-        initTransaction: sqliteTransaction(
-          options.driverType,
-          connection,
-          serializer,
-        ),
+        initTransaction: sqliteTransaction,
       }),
     executor: ({ serializer }) =>
       sqliteSQLExecutor<

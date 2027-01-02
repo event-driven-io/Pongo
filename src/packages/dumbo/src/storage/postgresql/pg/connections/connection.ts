@@ -183,12 +183,11 @@ const createPgConnection = <ConnectionType extends PgConnection>(
     driverType: PgDriverType,
     connect: lifecycle.connect,
     close: lifecycle.close,
-    transactionFactory: (connect, connection) =>
+    transactionFactory: (connection) =>
       transactionFactoryWithDbClient({
-        connect,
+        connection,
         defaultOptions: options.transactionOptions,
         initTransaction: pgTransaction(
-          connection,
           options.serializer,
           lifecycle.onTimeoutRestoreError,
         ),

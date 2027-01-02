@@ -1,25 +1,21 @@
 import {
   Abort,
-  databaseTransaction,
+  transactionFactoryWithDbClient,
   executeInTransaction,
   InvalidOperationError,
   rejectSQLTimeouts,
   nestedTransactionNotAllowed,
-  sqlExecutor,
   type AbortContext,
   type ConnectionTransactionFactory,
   type DatabaseTransaction,
   type DatabaseTransactionOptions,
-  type JSONSerializer,
   type TransactionLifecycle,
   type TransactionResult,
 } from '../../../../core';
-import {
-  CloudflareDurableObjectSQLiteDriverType,
-  type CloudflareDurableObjectSQLiteClient,
-  type CloudflareDurableObjectSQLiteConnection,
+import type {
+  CloudflareDurableObjectSQLiteClient,
+  CloudflareDurableObjectSQLiteConnection,
 } from '../connections';
-import { cloudflareDurableObjectSQLiteSQLExecutor } from '../execute';
 
 export type CloudflareDurableObjectSQLiteTransactionOptions = Omit<
   DatabaseTransactionOptions,
@@ -38,11 +34,7 @@ type RunStorageTransaction = <Result>(
 ) => Promise<Result>;
 
 type TransactionContext = {
-  transaction: Pick<
-    CloudflareDurableObjectSQLiteTransaction,
-    'driverType' | 'connection' | 'execute'
-  >;
-  client: Promise<CloudflareDurableObjectSQLiteClient>;
+  connection: CloudflareDurableObjectSQLiteConnection;
   runStorageTransaction: RunStorageTransaction;
 };
 
@@ -70,7 +62,7 @@ const storageTransactionRunner = (): RunStorageTransaction => {
 };
 
 const deferredStorageTransaction = (
-  { client, runStorageTransaction }: TransactionContext,
+  { connection, runStorageTransaction }: TransactionContext,
   options: CloudflareDurableObjectSQLiteTransactionOptions,
 ): TransactionLifecycle => {
   const completion = Promise.withResolvers<void>();
@@ -80,7 +72,7 @@ const deferredStorageTransaction = (
     begin: async () => {
       const started = Promise.withResolvers<void>();
       execution = runStorageTransaction(
-        await client,
+        await connection.open(),
         options.allowNestedTransactions ?? false,
         () => {
           started.resolve();
@@ -116,10 +108,13 @@ const deferredTransaction = (
   options: CloudflareDurableObjectSQLiteTransactionOptions,
 ): CloudflareDurableObjectSQLiteTransaction => {
   rejectSQLTimeouts(options.timeouts);
-  return databaseTransaction(
-    { ...context.transaction, ...deferredStorageTransaction(context, options) },
-    options,
-  );
+  return transactionFactoryWithDbClient({
+    connection: () => context.connection,
+    initTransaction: () => ({
+      execute: context.connection.execute,
+      ...deferredStorageTransaction(context, options),
+    }),
+  }).transaction(options);
 };
 
 const executeInStorageTransaction = async <Result = never>(
@@ -137,21 +132,21 @@ const executeInStorageTransaction = async <Result = never>(
 
   try {
     return await context.runStorageTransaction(
-      await context.client,
+      await context.connection.open(),
       options.allowNestedTransactions ?? false,
       async () => {
-        const transaction = databaseTransaction(
-          {
-            ...context.transaction,
+        const transaction = transactionFactoryWithDbClient({
+          connection: () => context.connection,
+          initTransaction: () => ({
+            execute: context.connection.execute,
             begin: () => Promise.resolve(),
             commit: () => Promise.resolve(),
             rollback: () => {
               hasRolledBack = true;
               return Promise.resolve();
             },
-          },
-          options,
-        );
+          }),
+        }).transaction(options);
         result = await executeInTransaction(
           {
             ...transaction,
@@ -181,29 +176,16 @@ const executeInStorageTransaction = async <Result = never>(
 
 export const cloudflareDurableObjectSQLiteTransactionFactory =
   (
-    serializer: JSONSerializer,
     defaultOptions?: CloudflareDurableObjectSQLiteTransactionOptions,
   ): ConnectionTransactionFactory<CloudflareDurableObjectSQLiteConnection> =>
-  (connect, connection) => {
+  (connection) => {
     const runStorageTransaction = storageTransactionRunner();
 
     const contextFor = (
       options: CloudflareDurableObjectSQLiteTransactionOptions,
     ): TransactionContext => {
       Abort.throwIfAborted(options);
-      const client = connect({ abort: Abort.from(options) });
-      return {
-        transaction: {
-          driverType: CloudflareDurableObjectSQLiteDriverType,
-          connection: connection(),
-          execute: sqlExecutor(
-            cloudflareDurableObjectSQLiteSQLExecutor(serializer),
-            { connect: () => client },
-          ),
-        },
-        client,
-        runStorageTransaction,
-      };
+      return { connection: connection(), runStorageTransaction };
     };
 
     return {

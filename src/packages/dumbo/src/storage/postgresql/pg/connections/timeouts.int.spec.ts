@@ -13,7 +13,7 @@ import {
   it,
 } from 'vitest';
 import {
-  databaseTransaction,
+  transactionFactoryWithDbClient,
   JSONSerializer,
   LockNotAvailableError,
   schemaComponent,
@@ -21,7 +21,13 @@ import {
   SQL,
   sqlMigration,
 } from '../../../../core';
-import { endPgPool, getPgPool, pgPool, pgTransaction } from '.';
+import {
+  endPgPool,
+  getPgPool,
+  pgPool,
+  pgTransaction,
+  type PgConnection,
+} from '.';
 import { schemaComponentMigrator } from '../../../../core';
 
 describe('PostgreSQL driver timeout options', () => {
@@ -361,15 +367,13 @@ describe('PostgreSQL driver timeout options', () => {
       max: 2,
     });
     const connection = await pool.connection();
-    const transaction = databaseTransaction(
-      pgTransaction(
-        () => connection,
-        JSONSerializer,
-      )({
-        getClient: () => Promise.resolve(native),
-        options: {},
+    const transaction = transactionFactoryWithDbClient<PgConnection>({
+      connection: () => ({
+        ...connection,
+        open: () => Promise.resolve(native as unknown as pg.PoolClient),
       }),
-    );
+      initTransaction: pgTransaction(JSONSerializer),
+    }).transaction();
     const backendPid = () =>
       single(
         transaction.execute.query<{ pid: number }>(

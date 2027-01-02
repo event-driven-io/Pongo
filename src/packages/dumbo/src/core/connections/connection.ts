@@ -142,9 +142,6 @@ export interface WithConnectionFactory<
 export type ConnectionTransactionFactory<
   ConnectionType extends AnyConnection = AnyConnection,
 > = (
-  connect: (
-    context?: AbortContext,
-  ) => Promise<InferDbClientFromConnection<ConnectionType>>,
   connection: () => ConnectionType,
 ) => WithDatabaseTransactionFactory<ConnectionType>;
 
@@ -209,7 +206,7 @@ export const createAmbientConnection = <
     driverType,
     open,
     close,
-    ...transactionFactory(open, () => typedConnection),
+    ...transactionFactory(() => typedConnection),
     execute: sqlExecutor(executor({ serializer }), { connect: open }),
     _connectionOptions: options.connectionOptions ?? {},
   };
@@ -273,7 +270,7 @@ export const createTransientConnection = <
     driverType,
     open: openIfNotAborted,
     close,
-    ...transactionFactory(openIfNotAborted, () => typedConnection),
+    ...transactionFactory(() => typedConnection),
     execute: sqlExecutor(executor({ serializer }), {
       connect: openIfNotAborted,
     }),
@@ -336,7 +333,7 @@ export const createConnection = <
       );
       return Promise.resolve();
     },
-    ...transactionFactory(getClient, () => typedConnection),
+    ...transactionFactory(() => typedConnection),
     execute: sqlExecutor(executor({ serializer }), { connect: getClient }),
     _connectionOptions: options.connectionOptions ?? {},
   };

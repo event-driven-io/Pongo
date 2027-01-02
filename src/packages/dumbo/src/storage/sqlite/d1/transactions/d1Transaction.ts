@@ -5,14 +5,8 @@ import {
   sqlExecutor,
   type DatabaseTransaction,
   type DatabaseTransactionOptions,
-  type DbClientTransactionContext,
 } from '../../../../core';
-import {
-  D1DriverType,
-  type D1Client,
-  type D1Connection,
-  type D1SessionOptions,
-} from '../connections';
+import type { D1Client, D1Connection, D1SessionOptions } from '../connections';
 import { d1SQLExecutor } from '../execute';
 
 export type D1Transaction = DatabaseTransaction<
@@ -38,13 +32,10 @@ export class D1TransactionNotSupportedError extends Error {
   }
 }
 
-export const d1Transaction = (connection: () => D1Connection) => {
+export const d1Transaction = () => {
   let openTransactions = 0;
 
-  return ({
-    getClient,
-    options,
-  }: DbClientTransactionContext<D1Client, D1TransactionOptions>) => {
+  return (connection: D1Connection, options: D1TransactionOptions) => {
     rejectSQLTimeouts(options.timeouts);
     let sessionClient: D1Client | null = null;
 
@@ -55,8 +46,6 @@ export const d1Transaction = (connection: () => D1Connection) => {
     };
 
     return {
-      driverType: D1DriverType,
-      connection: connection(),
       execute: sqlExecutor(d1SQLExecutor(), {
         connect: () => {
           if (!sessionClient) {
@@ -77,7 +66,7 @@ export const d1Transaction = (connection: () => D1Connection) => {
 
         openTransactions++;
         try {
-          const client = await getClient();
+          const client = await connection.open();
           sessionClient = await client.withSession(options.d1Session);
         } catch (error) {
           openTransactions--;

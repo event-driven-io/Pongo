@@ -35,10 +35,8 @@ const executor = () =>
     formatter: SQLFormatter({}),
   }) satisfies DbSQLExecutor;
 
-const initTransaction = (connection: () => AnyConnection) => () => {
+const initTransaction = () => {
   const transaction = {
-    driverType: fakeDriverType,
-    connection: connection(),
     execute: {
       explain: () => Promise.resolve(emptySQLQueryPlan()),
       query: () => Promise.resolve({ rowCount: 0, rows: [] }),
@@ -58,12 +56,11 @@ const initTransaction = (connection: () => AnyConnection) => () => {
 };
 
 const transactionFactory: ConnectionTransactionFactory<AnyConnection> = (
-  connect,
   connection,
 ) =>
   transactionFactoryWithDbClient<AnyConnection, DatabaseTransactionOptions>({
-    connect,
-    initTransaction: initTransaction(connection),
+    connection,
+    initTransaction,
   });
 
 const connectionFactories: Array<[string, () => AnyConnection]> = [

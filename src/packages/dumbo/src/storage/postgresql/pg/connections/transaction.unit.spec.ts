@@ -36,13 +36,10 @@ const fakePgClient = (shownStatementTimeout = '5s') => {
 };
 
 const transactionFor = (client: PgClient, options: PgTransactionOptions) =>
-  pgTransaction(
-    () => ({}) as PgConnection,
-    JSONSerializer,
-  )({
-    getClient: () => Promise.resolve(client),
+  pgTransaction(JSONSerializer)(
+    { open: () => Promise.resolve(client) } as unknown as PgConnection,
     options,
-  });
+  );
 
 describe('pg transaction', () => {
   describe('without statementTimeoutMS', () => {

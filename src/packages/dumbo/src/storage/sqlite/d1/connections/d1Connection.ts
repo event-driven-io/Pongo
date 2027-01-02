@@ -72,11 +72,11 @@ export const d1Connection = (options: D1ConnectionOptions) => {
           'client' in options && options.client
             ? options.client
             : d1Client(options),
-        transactionFactory: (connect, connection) => {
-          const initTransaction = d1Transaction(connection);
+        transactionFactory: (connection) => {
+          const initTransaction = d1Transaction();
           const ownSession = () =>
             transactionFactoryWithDbClient({
-              connect,
+              connection,
               defaultOptions: options.transactionOptions,
               initTransaction,
             });

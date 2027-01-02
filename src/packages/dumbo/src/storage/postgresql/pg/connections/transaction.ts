@@ -7,7 +7,6 @@ import {
   tracer,
   type DatabaseTransaction,
   type DatabaseTransactionOptions,
-  type DbClientTransactionContext,
   type JSONSerializer,
 } from '../../../../core';
 import { mapPostgresError } from '../../core/errors/errorMapper';
@@ -18,13 +17,12 @@ import {
   restoreTimeoutsSQL,
   setTimeouts,
 } from '../execute/timeouts';
-import {
-  PgDriverType,
-  type PgConnection,
-  type PgTimeouts,
-  type PgClientOrPoolClient,
-  type PgPoolOrClient,
-  type PgPoolClient,
+import type {
+  PgConnection,
+  PgTimeouts,
+  PgClientOrPoolClient,
+  PgPoolOrClient,
+  PgPoolClient,
 } from './connection';
 
 export type PgTransaction = DatabaseTransaction<
@@ -89,20 +87,16 @@ const executeCommit = async (
 };
 
 export const pgTransaction =
-  <ConnectionType extends PgConnection = PgConnection>(
-    connection: () => ConnectionType,
+  (
     serializer: JSONSerializer,
     onTimeoutRestoreError?: (error: unknown) => void,
   ) =>
-  ({
-    getClient: getSource,
-    options,
-  }: DbClientTransactionContext<PgPoolOrClient, PgTransactionOptions>) => {
+  (connection: PgConnection, options: PgTransactionOptions) => {
     let previousTimeouts: Awaited<ReturnType<typeof setTimeouts>>;
     let leasedClient: PgPoolClient | undefined;
     let timeoutRestoreFailed = false;
     const getClient = async (): Promise<PgClientOrPoolClient> => {
-      const source = await getSource();
+      const source = (await connection.open()) as PgPoolOrClient;
       if (!isPgNativePool(source)) return source;
       leasedClient ??= await source.connect();
       return leasedClient;
@@ -124,8 +118,6 @@ export const pgTransaction =
     };
 
     return {
-      driverType: PgDriverType,
-      connection: connection(),
       execute,
       begin: async () => {
         // Wait for the client so closing the connection after a rejected begin releases it.
